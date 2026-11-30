@@ -84,7 +84,7 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
 fn fast_edit_spec() -> ToolSpec {
     ToolSpec {
         name: "fast_edit",
-        description: "Hand a detailed, execution-ready edit plan for the open note to superfast Fireworks editor(s). You do all thinking and planning; they execute mechanically at high speed with live colored cursors and atomic tracked edits. Leave zero guesswork for the fast model: for each step name the section, provide an exact unique anchor_quote from <live_note> so the cursor lands immediately, and write concrete instructions with exact changes, facts/numbers/links, voice/tone constraints, and what to leave untouched. Use 1 step for a focused edit (including tiny fixes or selection edits) or 2 to 4 non-overlapping steps to edit multiple sections in parallel. On a long outline note, read needed lines with read_document first and include exact target markdown in instructions.",
+        description: "Hand a detailed, execution-ready edit plan for the open note to superfast Fireworks editor(s). You do all thinking and planning; they execute mechanically at high speed with live colored cursors and atomic tracked edits. Leave zero guesswork for the fast model: for each step name the section, provide an exact unique anchor_quote from the live note so the cursor lands immediately and long notes automatically slice around that section, and write concrete instructions with exact changes, facts/numbers/links, voice/tone constraints, and what to leave untouched. Use 1 step for a focused edit (including tiny fixes or selection edits) or 2 to 4 non-overlapping steps to edit multiple sections in parallel. On a long outline note, read needed lines with read_document first so your anchor_quote and instructions match the live text.",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -377,6 +377,17 @@ pub(super) async fn live_note_view(app: &tauri::AppHandle, run_id: &str) -> Opti
         note.header,
         reading::view(&note.markdown, None, None)
     ))
+}
+
+/// Full raw Markdown of the open live note (without `reading::view` outline
+/// truncation), used by `fast_edit` workers so they can see and slice around
+/// their target section even in long notes.
+pub(super) async fn live_note_markdown(app: &tauri::AppHandle, run_id: &str) -> Option<String> {
+    let note = tokio::time::timeout(Duration::from_secs(5), live_note(app, run_id))
+        .await
+        .ok()?
+        .ok()?;
+    Some(note.markdown)
 }
 
 async fn find_in_note(app: &tauri::AppHandle, run_id: &str, ctx: &RunContext, args: &Value) -> ToolOutput {

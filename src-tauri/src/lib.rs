@@ -172,6 +172,9 @@ pub struct Settings {
     /// The Engine Room model fast editors run on (`er:` ID).
     #[serde(rename = "agentFastEditorModel")]
     pub agent_fast_editor_model: Option<String>,
+    /// Optional model override for background follow-along check-ins, writing help, and starters.
+    #[serde(rename = "agentCompanionModel")]
+    pub agent_companion_model: Option<String>,
     #[serde(rename = "foldersEnabled")]
     pub folders_enabled: Option<bool>,
     #[serde(rename = "ignoredPatterns")]

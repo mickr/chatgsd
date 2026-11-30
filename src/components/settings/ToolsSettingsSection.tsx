@@ -295,6 +295,58 @@ function FastEditorSettings() {
   );
 }
 
+/** Model for background follow-along check-ins, writing suggestions, and starters. */
+function FollowAlongSettings() {
+  const agent = useAgent();
+  const fastModels = agent.engineRoomModels;
+  const chatGptModels = agent.models.filter((model) => modelProvider(model.id) === "chatgpt");
+  const antigravityModels = agent.models.filter((model) => modelProvider(model.id) === "antigravity");
+  const hasAny = fastModels.length > 0 || chatGptModels.length > 0 || antigravityModels.length > 0;
+  return (
+    <div className="mt-4 rounded-[10px] border border-border p-4 space-y-3">
+      <div className="space-y-1.5">
+        <label htmlFor="follow-along-model" className="block text-sm font-medium">
+          Follow-along model
+        </label>
+        <p id="follow-along-description" className="text-xs text-text-muted leading-relaxed">
+          Powers background check-ins, writing suggestions, and starters as you write.
+          Pick an Engine Room Fast model for quick follow-along while keeping ChatGPT or Antigravity for editing.
+        </p>
+        <Select
+          id="follow-along-model"
+          aria-describedby="follow-along-description"
+          value={agent.companionModel}
+          disabled={!hasAny}
+          onChange={(event) => agent.setCompanionModel(event.target.value)}
+        >
+          <option value="">Same as chat model</option>
+          {fastModels.length > 0 && (
+            <optgroup label="Engine Room (Fast)">
+              {fastModels.map((model) => (
+                <option key={model.id} value={model.id}>{model.label}</option>
+              ))}
+            </optgroup>
+          )}
+          {chatGptModels.length > 0 && (
+            <optgroup label="ChatGPT">
+              {chatGptModels.map((model) => (
+                <option key={model.id} value={model.id}>{model.label}</option>
+              ))}
+            </optgroup>
+          )}
+          {antigravityModels.length > 0 && (
+            <optgroup label="Antigravity">
+              {antigravityModels.map((model) => (
+                <option key={model.id} value={model.id}>{model.label}</option>
+              ))}
+            </optgroup>
+          )}
+        </Select>
+      </div>
+    </div>
+  );
+}
+
 /** Internet access and the researcher role that does the web work. */
 function InternetAccessSettings() {
   const agent = useAgent();
@@ -510,6 +562,7 @@ export function ToolsSettingsSection() {
           </p>
           <ComputerPermissions />
         </div>
+        <FollowAlongSettings />
         <InternetAccessSettings />
       </section>
 

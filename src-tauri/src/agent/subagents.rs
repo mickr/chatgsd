@@ -1300,7 +1300,7 @@ pub async fn fast_edit_tool(
     }
 
     let (live_note, writer_profile) =
-        tokio::join!(tools::live_note_view(app, &ctx.run_id), profile::context(app));
+        tokio::join!(tools::live_note_markdown(app, &ctx.run_id), profile::context(app));
 
     let worker_ids: Vec<String> = requests.iter().map(|req| req.worker_id.clone()).collect();
     for req in requests {

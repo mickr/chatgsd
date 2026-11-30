@@ -442,6 +442,34 @@ describe("AgentProvider Engine Room", () => {
     expect(lastRun().fastEditorModel).toBeNull();
   });
 
+  it("routes follow-along check-ins to a configured Engine Room Fast model without calling ChatGPT Decisions", async () => {
+    editor.commands.setContent("A short draft about rockets and timelines.");
+    await openPanel();
+    act(() => current.setModel("gpt-x"));
+    act(() => current.setCompanionModel(FLASH.id));
+    await settle();
+    expect(notes.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentCompanionModel: FLASH.id }));
+    expect(current.companionModel).toBe(FLASH.id);
+    expect(current.canFollowAlong).toBe(true);
+
+    vi.mocked(agent.reviewWriting).mockClear();
+    await act(async () => { await current.startCompanion(); });
+    expect(agent.reviewWriting).not.toHaveBeenCalled();
+    expect(lastRun()).toMatchObject({ readOnly: true, model: FLASH.id, fastEditorModel: null });
+    await finish();
+
+    // Regular chat messages still run on the selected chat model with fast editor handoff.
+    await act(async () => { await current.send("Rewrite the intro"); });
+    expect(lastRun()).toMatchObject({ readOnly: false, model: "gpt-x", fastEditorModel: FLASH.id });
+    await finish();
+
+    // Clearing returns follow-along to the chat model.
+    act(() => current.setCompanionModel(""));
+    await settle();
+    expect(current.companionModel).toBe("");
+    expect(notes.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentCompanionModel: undefined }));
+  });
+
   it("shows an expired Engine Room session as signed out after a run fails to authenticate", async () => {
     await openPanel();
     act(() => current.setModel(FLASH.id));

@@ -48,6 +48,7 @@ beforeEach(async () => {
     engineRoomStatus: SIGNED_OUT, engineRoomLoading: false, engineRoomError: null, engineRoomBusy: false,
     refreshEngineRoomStatus: vi.fn(() => Promise.resolve()),
     engineRoomModels: [], fastEditorHandoff: true, fastEditorModel: "",
+    companionModel: "", setCompanionModel: vi.fn(), canFollowAlong: false,
   };
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
@@ -324,4 +325,31 @@ it("refreshes and signs out of Engine Room from the card", async () => {
   expect(state.agent.refreshEngineRoomStatus).toHaveBeenCalledWith(true);
   await submit(card, "Sign out");
   expect(signOutEngineRoom).toHaveBeenCalledTimes(1);
+});
+
+it("lets the writer pick a Fireworks Fast model for follow-along check-ins", async () => {
+  const setCompanionModel = vi.fn();
+  state.agent = {
+    ...state.agent,
+    engineRoomStatus: SIGNED_IN,
+    engineRoomModels: ENGINE_ROOM_MODELS,
+    models: [{ id: "gpt-6-luna", label: "GPT-6-Luna" }, ...ENGINE_ROOM_MODELS],
+    companionModel: "",
+    setCompanionModel,
+  };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  const select = container.querySelector<HTMLSelectElement>("#follow-along-model")!;
+  expect(select.value).toBe("");
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    "Same as chat model",
+    "DeepSeek V4.1 Flash",
+    "GLM 5.3 Fast",
+    "Kimi K3 Fast",
+    "GPT-6-Luna",
+  ]);
+  act(() => {
+    select.value = "er:deepseek-v4p1-flash";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(setCompanionModel).toHaveBeenCalledWith("er:deepseek-v4p1-flash");
 });

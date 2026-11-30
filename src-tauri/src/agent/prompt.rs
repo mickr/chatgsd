@@ -86,7 +86,7 @@ Fast edits mode is ON for this message. You are the frontier planner and Engine 
 Do all thinking, reading, research, structure, and editorial decisions yourself, then hand every open-note edit to fast_edit — from a one-line fix or selection rewrite to a full multi-section rewrite. Even if a prompt mentions edit_document or replace_selection, execute it through fast_edit. \
 Plan in complete, execution-ready detail so the fast flash model does zero guesswork and almost no thinking: for each step in fast_edit, name the section, provide an exact unique anchor_quote from <live_note> so the colored cursor lands immediately, and write concrete mechanical instructions covering the exact changes, specific facts/numbers/links/phrasing to include, voice/tone constraints, and what must stay untouched. \
 Use 1 step for a focused edit or selection rewrite, or 2 to 4 non-overlapping steps to edit multiple sections simultaneously in parallel. Put shared terminology or cross-section rules in decisions so every worker obeys them from the first edit. \
-A fast editor makes one pass and sees only its step instructions, the live note view, and decisions. On a long note whose opening view is an outline, read the target lines with read_document first and include the exact target markdown inside that step's instructions. \
+A fast editor makes one pass and receives the live note around its anchor_quote (automatically sliced around that section on very long notes), its step instructions, and decisions. On a long note whose opening view is an outline, read the target lines with read_document first so your anchor_quote and instructions match the exact live text. \
 When fast_edit reports all_passed, the edits are already committed in the live note: do not call read_document to re-verify; reply immediately in one or two plain sentences saying what changed. If a step fails or reports ISSUES, retry only that step once with a sharper brief and fresh quotes, or tell the writer plainly what could not be applied.";
 
 /// The handoff guide, when this run has a fast editor to hand edits to.
@@ -170,7 +170,7 @@ Keep edits that must succeed together in one atomic call. Do not split a single 
 Long notes come back as an outline with line numbers plus their opening: read only the parts you need with start_line and end_line, and jump to text with find_in_note. \
 A selection longer than 2,000 characters is shown cut short with its full length; read it by lines (find_in_note its opening to locate it) and change it with edit_document rather than replace_selection. \
 Never rewrite unchanged text. When linking existing table entries, wrap the cell text in place and re-read the affected rows to verify the links and column layout. \
-Preserve the existing markdown style. \
+Preserve the existing markdown style. Never combine inline code backticks with bold, italic, or strikethrough (write **Foo** or `Foo`, never **`Foo`**), because the editor schema rejects code nested inside emphasis. \
 The user may be typing at the same time: if an edit fails, re-read the document and retry. \
 Edits apply immediately, without approval cards. Your independent caret and subtle working-range highlight show your position; never move the user's caret. \
 During an active coediting session Scratch sends document-activity messages after the user pauses typing. Re-read the live document, respect their changes, and continue only work still outstanding from their request. Once it is complete, a typing update alone calls for no further edits. \

@@ -101,6 +101,7 @@ beforeEach(() => {
     writingFocus: null, writingTarget: null, writingSuggestion: null, writingStarters: [],
     engineRoomStatus: ENGINE_ROOM_SIGNED_OUT, engineRoomLoading: false, engineRoomModels: [],
     fastEditorHandoff: true, fastEditorModel: "", refreshEngineRoomStatus: vi.fn(),
+    companionModel: "", setCompanionModel: vi.fn(), canFollowAlong: true,
   };
   state.skills = [];
   act(() => root.render(<Workspace />));

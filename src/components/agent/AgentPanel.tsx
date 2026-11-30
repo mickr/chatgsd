@@ -703,7 +703,7 @@ export function AgentPanel({
             <span role="status" aria-live="polite" className="text-text-muted">
               {presence.label}
             </span>
-            {(agent.coediting || running || (codexReady && provider === "chatgpt")) && (
+            {(agent.coediting || running || agent.canFollowAlong) && (
               <button
                 type="button"
                 className="agent-panel-link"
