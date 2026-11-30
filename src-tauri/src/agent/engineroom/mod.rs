@@ -69,8 +69,6 @@ async fn or_cancelled<T>(cancel: &mut oneshot::Receiver<()>, work: impl Future<O
     }
 }
 
-// MARK: Actions
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Edit {
     old_text: String,
@@ -128,7 +126,6 @@ fn edits_in(value: &Value) -> Result<Vec<Edit>, String> {
     }
 }
 
-/// Clips `text` to at most `max_chars` Unicode scalar values, keeping the opening.
 fn clip_head(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
@@ -142,7 +139,6 @@ fn clip_head(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Clips `text` to at most `max_chars` Unicode scalar values, keeping the newest tail.
 fn clip_tail(text: &str, max_chars: usize) -> String {
     let total = text.chars().count();
     if total <= max_chars {
@@ -232,9 +228,6 @@ fn parse_action(text: &str) -> Result<Action, String> {
     }
 }
 
-// MARK: Conversation runner
-
-/// The actions this run may take, from the tools the rules name.
 fn protocol(read_only: bool, web_search: bool) -> String {
     let offer_tool = tools::catalog(false, false).into_iter().find(|tool| tool.name == "offer_writing_help");
     let offer_schema = offer_tool
@@ -541,8 +534,6 @@ pub async fn run(
     }
     Err(other("The agent didn't settle on an answer. Send the request again."))
 }
-
-// MARK: Fast editor workers
 
 #[derive(Debug, PartialEq)]
 struct WorkerPlan {

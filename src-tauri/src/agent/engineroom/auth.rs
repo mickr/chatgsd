@@ -134,8 +134,6 @@ impl Stored {
     }
 }
 
-// MARK: Wire formats
-
 #[derive(Deserialize)]
 struct Capabilities {
     #[serde(default)]
@@ -162,8 +160,6 @@ struct SignUpStartReply {
     email: String,
     expires_in_seconds: u64,
 }
-
-// MARK: Transport
 
 /// The one client every gateway request goes through. It never follows a redirect.
 pub(super) fn http() -> Result<&'static reqwest::Client, String> {
@@ -366,8 +362,6 @@ async fn check(server_url: &str, token: &str) -> Checked {
     }
 }
 
-// MARK: Storage
-
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|error| error.to_string())?.join("agent").join("engineroom"))
 }
@@ -430,8 +424,6 @@ fn chosen_server(typed: Option<&str>, stored: &Stored) -> Result<String, String>
     }
 }
 
-// MARK: Backend callers
-
 pub async fn credentials(app: &tauri::AppHandle) -> Result<Credentials, AgentError> {
     let auth = |message: &str| AgentError { kind: AgentErrorKind::Auth, message: message.to_owned() };
     let stored = load(&root(app).map_err(|error| auth(&error))?).await.map_err(|error| auth(&error))?;
@@ -473,8 +465,6 @@ pub async fn handle_unauthorized(app: &tauri::AppHandle, token: &str, notice: Op
         }
     }
 }
-
-// MARK: Commands
 
 #[tauri::command]
 pub async fn engineroom_status(app: tauri::AppHandle, refresh: Option<bool>) -> EngineRoomStatus {

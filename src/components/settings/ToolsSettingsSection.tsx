@@ -255,7 +255,6 @@ function EngineRoomIntegrationCard() {
   );
 }
 
-/** Whether ChatGPT and Antigravity planners hand edits to an Engine Room model, and which. */
 function FastEditorSettings() {
   const agent = useAgent();
   return (

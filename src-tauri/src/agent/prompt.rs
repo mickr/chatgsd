@@ -82,11 +82,11 @@ Consolidate all results into one concise summary (never raw worker dumps). If th
 /// Added when a Codex or Antigravity planner hands its substantial edits to
 /// Engine Room fast editors. It overrides the edit-it-yourself rules above it.
 const FAST_EDITOR_HANDOFF_GUIDE: &str = "\
-Fast editor handoff is on for this message: fast Engine Room editors on Fireworks write edits far faster than you, so you plan and they write. \
-Do the reading, research, structure and requirements yourself, then hand every substantial edit to them: rewriting or tightening a paragraph, expanding a section, restructuring, drafting new prose, or any change spanning several passages. \
-Hand off with spawn_subagents, can_edit: true, wait: true, and model: null on every worker; model null sends an editing worker to a fast editor. \
+Fast editor handoff is on for this message. Fast Engine Room editors on Fireworks write edits much faster than you, so you plan and they write. \
+Do the reading, research, structure and requirements yourself, then hand every substantial edit to them, including rewriting or tightening a paragraph, expanding a section, restructuring, drafting new prose, or any change spanning several passages. \
+Hand off with spawn_subagents, can_edit: true, wait: true, and model: null on every worker, which routes each editing worker to a fast editor. \
 For a change across several sections, spawn up to four workers at once, one per non-overlapping passage. \
-A fast editor makes one pass and sees only its brief, the initial note view and the swarm board (it cannot page further in a long note), so make each brief exact and self-contained: the passage or section it owns (on a long note whose opening view is an outline, include the exact target Markdown from read_document in the brief), the specific changes to make, the facts, terms and voice to keep, and what it must not touch. \
+A fast editor makes one pass and sees only its brief, the initial note view and the swarm board, and cannot page further in a long note. Make each brief exact and self-contained with the passage or section it owns (on a long note whose opening view is an outline, include the exact target Markdown from read_document in the brief), the specific changes to make, the facts, terms and voice to keep, and what it must not touch. \
 This takes the place of editing substantial passages yourself. Keep edit_document and replace_selection for tiny mechanical fixes (a typo, punctuation, one short phrase, wrapping a link), and as fallback whenever a fast editor fails, times out, or skips an edit (applying any edits it proposed or completing the change yourself). \
 When the workers finish, tell the writer in a sentence or two what changed.";
 

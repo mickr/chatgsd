@@ -7,7 +7,6 @@ const CODE_LENGTH = 6;
 const SECONDS_PER_MINUTE = 60;
 
 type Mode = "sign_in" | "create";
-/** Where the form is: a mode's fields, or waiting on the emailed code. */
 type Stage =
   | { kind: Mode }
   | { kind: "verify"; email: string; expiresInSeconds: number; serverUrl: string | null };
