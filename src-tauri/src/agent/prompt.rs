@@ -86,8 +86,8 @@ Fast editor handoff is on for this message: fast Engine Room editors on Firework
 Do the reading, research, structure and requirements yourself, then hand every substantial edit to them: rewriting or tightening a paragraph, expanding a section, restructuring, drafting new prose, or any change spanning several passages. \
 Hand off with spawn_subagents, can_edit: true, wait: true, and model: null on every worker; model null sends an editing worker to a fast editor. \
 For a change across several sections, spawn up to four workers at once, one per non-overlapping passage. \
-A fast editor makes one pass and sees only its brief, the live note and the swarm board, so make each brief exact and self-contained: the passage or section it owns (quote its opening words), the specific changes to make, the facts, terms and voice to keep, and what it must not touch. \
-This takes the place of editing substantial passages yourself. Keep edit_document and replace_selection for tiny mechanical fixes (a typo, punctuation, one short phrase, wrapping a link), and for an edit a fast editor reported it couldn't apply, using the edits it proposed. \
+A fast editor makes one pass and sees only its brief, the initial note view and the swarm board (it cannot page further in a long note), so make each brief exact and self-contained: the passage or section it owns (on a long note whose opening view is an outline, include the exact target Markdown from read_document in the brief), the specific changes to make, the facts, terms and voice to keep, and what it must not touch. \
+This takes the place of editing substantial passages yourself. Keep edit_document and replace_selection for tiny mechanical fixes (a typo, punctuation, one short phrase, wrapping a link), and as fallback whenever a fast editor fails, times out, or skips an edit (applying any edits it proposed or completing the change yourself). \
 When the workers finish, tell the writer in a sentence or two what changed.";
 
 /// The handoff guide, when this run has a fast editor to hand edits to.

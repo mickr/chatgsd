@@ -316,6 +316,12 @@ export const engineRoomSignUpStart = (
 export const engineRoomSignUpVerify = (email: string, code: string, serverUrl: string | null = null) =>
   invoke<EngineRoomStatus>("engineroom_sign_up_verify", { email, code, serverUrl });
 export const engineRoomSignOut = () => invoke<EngineRoomStatus>("engineroom_sign_out");
+export const onEngineRoomSessionChanged = (
+  handler: (status: EngineRoomStatus) => void,
+) =>
+  listen<EngineRoomStatus>("engineroom:session-changed", ({ payload }) =>
+    handler(payload),
+  );
 export const startRun = (request: StartRunRequest) =>
   invoke<{ runId: string }>("agent_start_run", { request });
 /** Hands the working agent a message without stopping it. */

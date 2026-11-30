@@ -828,6 +828,25 @@ export function AgentProvider({
     };
   }, [ready, codexReady, antigravityReady, engineRoomReady, modelsRequest]);
   // A saved model the account can no longer use falls back to the first listed.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    if (typeof agent.onEngineRoomSessionChanged === "function") {
+      void agent
+        .onEngineRoomSessionChanged((next) => {
+          if (active) setEngineRoomStatus(next);
+        })
+        .then((stop) => {
+          if (active) unlisten = stop;
+          else stop();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
   const model = models.some((item) => item.id === savedModel)
     ? (savedModel ?? "")
     : (models[0]?.id ?? "");
@@ -1606,8 +1625,8 @@ export function AgentProvider({
     const message = text.trim();
     const id = currentNote && conversationsRef.current[currentNote.id]?.runId;
     const run = id ? runs.current.get(id) : undefined;
-    // A background check has no request to steer, and a run still starting has nowhere to send it.
-    if (!message || !id || !run || run.suggestion || run.cancelRequested || id.startsWith("pending:")) return false;
+    // A background check has no request to steer, only Codex consumes steer messages, and a run still starting has nowhere to send it.
+    if (!message || !id || !run || run.suggestion || run.cancelRequested || id.startsWith("pending:") || agent.modelProvider(model) !== "chatgpt") return false;
     try {
       await agent.steerRun(id, message);
     } catch (error) {
@@ -1619,7 +1638,7 @@ export function AgentProvider({
       items: [...conversation.items, { id: crypto.randomUUID(), type: "user", text: message }],
     }));
     return true;
-  }, [currentNote, updateConversation]);
+  }, [currentNote, model, updateConversation]);
   const stop = useCallback(async () => {
     reviewVersion.current++;
     setAssessingWriting(false);
@@ -2199,7 +2218,8 @@ export function AgentProvider({
     dismissWritingSuggestion();
   }, [editor, currentSuggestion, dismissWritingSuggestion]);
   const reviewWriting = useCallback(async (whole = false) => {
-    if (!editor || editor.isDestroyed || !ready || modelsLoading || modelsError || !model) return;
+    // Decisions reads ChatGPT working memory, so keep check-ins on ChatGPT models.
+    if (!editor || editor.isDestroyed || !codexReady || modelsLoading || modelsError || !model || agent.modelProvider(model) !== "chatgpt") return;
     const document = editor.state.doc;
     const session = editor.storage.scratchDocument.session;
     const { passage, ranges } = writingPassage(editor, whole);
@@ -2267,7 +2287,7 @@ export function AgentProvider({
     } finally {
       if (version === reviewVersion.current) setAssessingWriting(false);
     }
-  }, [editor, ready, modelsLoading, modelsError, model, conversation.items, send, currentNote, updateConversation,
+  }, [editor, codexReady, modelsLoading, modelsError, model, conversation.items, send, currentNote, updateConversation,
     notesFolder, email, memory, openRequest, continueRequest, pendingQuestion, engaged]);
   const showWritingOffer = useCallback(() => {
     if (!editor || !currentOffer || currentOffer.stale) return;
@@ -2558,14 +2578,14 @@ export function AgentProvider({
   }, [editor, ready, codexReady, modelsLoading, model, webAccess, currentNote, currentOffer, conversation.items, prepareCompanionMessage, send,
     updateConversation, saveConversation, keepConversation, recordTraceMemory]);
   const startCompanion = useCallback(async () => {
-    if (!editor || !ready) return;
+    if (!editor || !codexReady || (model && agent.modelProvider(model) !== "chatgpt")) return;
     const session = editor.storage.scratchDocument.session;
     setCoeditingSession((current) => current?.documentSession === session && !current.halted
       ? current : { documentSession: session, openRequest: false });
     if (currentNote) updateConversation(currentNote.id, (conversation) => ({ ...conversation, cancelled: false, error: null }));
     openingReview.current = session;
     if (!conversation.runId && !currentSuggestion) await reviewWriting(true);
-  }, [editor, ready, conversation.runId, currentSuggestion, reviewWriting, currentNote, updateConversation]);
+  }, [editor, codexReady, model, conversation.runId, currentSuggestion, reviewWriting, currentNote, updateConversation]);
   // As soon as the agent is following a note it writes the starters, which the
   // writer sees first, and then takes its one look at the whole note.
   const openingReview = useRef<number | null>(null);

@@ -35,6 +35,7 @@ tool call. Never call `set_expression` or `read_document` before an edit.";
 pub(super) struct WarmSession {
     pub acp_session_id: String,
     pub read_only: bool,
+    pub instructions_hash: u64,
     pub last_used: u64,
 }
 
@@ -694,12 +695,19 @@ impl AcpClient {
         Ok(())
     }
 
-    fn record_warm_session(&mut self, chat_session_id: &str, acp_session_id: &str, read_only: bool) -> Vec<String> {
+    fn record_warm_session(
+        &mut self,
+        chat_session_id: &str,
+        acp_session_id: &str,
+        read_only: bool,
+        instructions_hash: u64,
+    ) -> Vec<String> {
         self.sessions.insert(
             chat_session_id.to_owned(),
             WarmSession {
                 acp_session_id: acp_session_id.to_owned(),
                 read_only,
+                instructions_hash,
                 last_used: self.session_tick,
             },
         );
@@ -725,9 +733,10 @@ impl AcpClient {
         system_prompt: &str,
     ) -> Result<EnsuredSession, String> {
         self.session_tick += 1;
+        let target_hash = hash_str(system_prompt);
         if let Some(key) = chat_session_id {
             if let Some(existing) = self.sessions.get_mut(key) {
-                if existing.read_only == read_only {
+                if existing.read_only == read_only && existing.instructions_hash == target_hash {
                     existing.last_used = self.session_tick;
                     return Ok(EnsuredSession {
                         acp_session_id: existing.acp_session_id.clone(),
@@ -740,7 +749,6 @@ impl AcpClient {
                 self.close_session(&old_id).await;
             }
         }
-        let target_hash = hash_str(system_prompt);
         let claimed = match &self.standby {
             Some(standby)
                 if standby.read_only == read_only
@@ -757,7 +765,7 @@ impl AcpClient {
             (self.create_session(system_prompt).await?, false)
         };
         if let Some(key) = chat_session_id {
-            let evicted = self.record_warm_session(key, &acp_session_id, read_only);
+            let evicted = self.record_warm_session(key, &acp_session_id, read_only, target_hash);
             for old in evicted {
                 self.close_session(&old).await;
             }

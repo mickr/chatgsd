@@ -9,7 +9,10 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+
+pub const SESSION_CHANGED_EVENT: &str = "engineroom:session-changed";
+const SESSION_CHANGED: &str = "Your Engine Room session changed or signed out. Send the request again.";
 
 const STATE_FILE: &str = "state.json";
 const LOGIN: &str = "api/v1/chatgsd/auth/login";
@@ -406,14 +409,17 @@ async fn update(root: &Path, change: impl FnOnce(&mut Stored)) -> Result<Stored,
 
 /// Ends the session only if it still holds `token`, so a refusal of an older
 /// token never signs out a session started since.
-async fn end_session(root: &Path, token: &str, notice: Option<String>) -> Result<Stored, String> {
-    update(root, |stored| {
+async fn end_session(root: &Path, token: &str, notice: Option<String>) -> Result<(Stored, bool), String> {
+    let mut cleared = false;
+    let stored = update(root, |stored| {
         if stored.session.as_ref().is_some_and(|session| session.token == token) {
             stored.session = None;
             stored.notice = notice;
+            cleared = true;
         }
     })
-    .await
+    .await?;
+    Ok((stored, cleared))
 }
 
 /// The gateway a command should use: the one the user typed, else the last one used.
@@ -437,14 +443,34 @@ pub async fn credentials(app: &tauri::AppHandle) -> Result<Credentials, AgentErr
     })
 }
 
+/// Fails if the writer signed out or switched gateways since `expected` was captured.
+pub async fn ensure_current_session(app: &tauri::AppHandle, expected: &Credentials) -> Result<(), AgentError> {
+    let current = credentials(app).await.map_err(|_| AgentError {
+        kind: AgentErrorKind::Auth,
+        message: SESSION_CHANGED.to_owned(),
+    })?;
+    if current.server_url != expected.server_url || current.token != expected.token {
+        return Err(AgentError {
+            kind: AgentErrorKind::Auth,
+            message: SESSION_CHANGED.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 pub async fn is_ready(app: &tauri::AppHandle) -> bool {
     credentials(app).await.is_ok()
 }
 
-/// Signs out after the gateway refused `token`, so the next status reads `signed_out`.
+/// Signs out after the gateway refused `token`, so the next status reads `signed_out`
+/// and the frontend immediately drops Engine Room readiness and models.
 pub async fn handle_unauthorized(app: &tauri::AppHandle, token: &str, notice: Option<String>) {
     if let Ok(root) = root(app) {
-        let _ = end_session(&root, token, Some(notice.unwrap_or_else(|| EXPIRED.to_owned()))).await;
+        if let Ok((stored, cleared)) = end_session(&root, token, Some(notice.unwrap_or_else(|| EXPIRED.to_owned()))).await {
+            if cleared {
+                let _ = app.emit(SESSION_CHANGED_EVENT, stored.status());
+            }
+        }
     }
 }
 
@@ -473,7 +499,14 @@ pub async fn engineroom_status(app: tauri::AppHandle, refresh: Option<bool>) -> 
     let server_url = stored.server_url();
     let refreshed = match check(&server_url, &session.token).await {
         Checked::Unknown => return stored.status(),
-        Checked::Refused(notice) => end_session(&root, &session.token, Some(notice.unwrap_or_else(|| EXPIRED.to_owned()))).await,
+        Checked::Refused(notice) => end_session(&root, &session.token, Some(notice.unwrap_or_else(|| EXPIRED.to_owned())))
+            .await
+            .map(|(stored, cleared)| {
+                if cleared {
+                    let _ = app.emit(SESSION_CHANGED_EVENT, stored.status());
+                }
+                stored
+            }),
         Checked::Current(me) => {
             update(&root, |stored| {
                 if let Some(current) = stored.session.as_mut().filter(|current| current.token == session.token) {
@@ -706,10 +739,12 @@ mod tests {
         assert!(!serde_json::to_string(&status).unwrap().contains("1|tok"), "the token never reaches the frontend");
 
         // A refusal of an older token leaves a newer session alone.
-        let kept = end_session(&root, "0|old", Some("expired".into())).await.unwrap();
+        let (kept, cleared) = end_session(&root, "0|old", Some("expired".into())).await.unwrap();
+        assert!(!cleared);
         assert_eq!(kept.status().status, "ready");
 
-        let ended = end_session(&root, "1|tok", Some(EXPIRED.into())).await.unwrap();
+        let (ended, cleared) = end_session(&root, "1|tok", Some(EXPIRED.into())).await.unwrap();
+        assert!(cleared);
         let status = ended.status();
         assert_eq!((status.status.as_str(), status.detail.as_deref()), ("signed_out", Some(EXPIRED)));
         let reloaded = load(&root).await.unwrap();

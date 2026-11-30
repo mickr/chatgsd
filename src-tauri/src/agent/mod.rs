@@ -175,8 +175,8 @@ struct Run {
     task: tauri::async_runtime::JoinHandle<()>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
     context: RunContext,
-    /// Messages the user sends while the run works reach it here.
-    steer: tokio::sync::mpsc::UnboundedSender<String>,
+    /// Messages the user sends while the run works reach Codex here. `None` on engines that don't support mid-turn steering.
+    steer: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 }
 #[derive(Default)]
 pub struct AgentState {
@@ -439,7 +439,7 @@ pub async fn agent_start_run(
                 // Codex runs stop by abort; the others stop their stream on this signal.
                 cancel: (provider != Provider::Codex).then_some(cancel_tx),
                 context: ctx,
-                steer,
+                steer: (provider == Provider::Codex).then_some(steer),
             },
         );
     let _ = start.send(());
@@ -459,7 +459,10 @@ pub fn agent_steer_run(run_id: String, text: String, state: State<'_, AgentState
     if run.context.read_only {
         return Err("A background check can't be steered".into());
     }
-    run.steer.send(text.to_owned()).map_err(|_| finished())
+    let Some(steer) = run.steer.as_ref() else {
+        return Err("Steering isn't supported for this model. Stop the run and send a new message.".into());
+    };
+    steer.send(text.to_owned()).map_err(|_| finished())
 }
 #[tauri::command]
 pub fn agent_cancel_run(app: tauri::AppHandle, run_id: String, state: State<'_, AgentState>) {

@@ -364,8 +364,8 @@ export function AgentPanel({
   }, [currentNote?.id]);
   const { pendingQuestion, answerQuestion } = agent;
   const waiting = !!pendingQuestion;
-  // While the agent works on a request, a message redirects it instead of waiting its turn.
-  const steering = running && !agent.companionChecking && !waiting;
+  // While Codex works on a request, a message redirects it instead of waiting its turn.
+  const steering = running && !agent.companionChecking && !waiting && provider === "chatgpt";
   // Text is flowing while the latest reply grew moments ago. A reply that has
   // stopped growing, or an older one under a new run, gets the working
   // indicator instead of a caret promising words that aren't coming.

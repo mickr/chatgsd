@@ -263,10 +263,16 @@ async fn request_completion(credentials: &Credentials, model: Option<&str>, syst
     finished(reply.content.as_deref().unwrap_or_default(), reply.finish_reason.as_deref())
 }
 
-pub async fn complete(app: &tauri::AppHandle, model: Option<&str>, system: &str, messages: &[Turn]) -> Result<String, AgentError> {
-    let credentials = auth::credentials(app).await?;
-    let result = request_completion(&credentials, model, system, messages).await;
-    settle(app, &credentials, result).await
+pub async fn complete_with(
+    app: &tauri::AppHandle,
+    credentials: &Credentials,
+    model: Option<&str>,
+    system: &str,
+    messages: &[Turn],
+) -> Result<String, AgentError> {
+    auth::ensure_current_session(app, credentials).await?;
+    let result = request_completion(credentials, model, system, messages).await;
+    settle(app, credentials, result).await
 }
 
 /// Splits a byte stream into server-sent event lines, holding a line (and any
@@ -411,18 +417,19 @@ async fn stream_completion<F: FnMut(&str)>(
 }
 
 /// The same request streamed: `on_text` hears the reply as it builds, and
-/// `cancel` stops it at once. Returns the whole reply, as `complete` would.
-pub async fn complete_streaming<F: FnMut(&str)>(
+/// `cancel` stops it at once. Returns the whole reply, as `complete_with` would.
+pub async fn complete_streaming_with<F: FnMut(&str)>(
     app: &tauri::AppHandle,
+    credentials: &Credentials,
     model: Option<&str>,
     system: &str,
     messages: &[Turn],
     on_text: F,
     cancel: Option<&mut oneshot::Receiver<()>>,
 ) -> Result<String, AgentError> {
-    let credentials = auth::credentials(app).await?;
-    let result = stream_completion(&credentials, model, system, messages, on_text, cancel).await;
-    settle(app, &credentials, result).await
+    auth::ensure_current_session(app, credentials).await?;
+    let result = stream_completion(credentials, model, system, messages, on_text, cancel).await;
+    settle(app, credentials, result).await
 }
 
 // MARK: Web search
@@ -502,10 +509,10 @@ async fn request_web_search(credentials: &Credentials, query: &str) -> Result<St
     evidence(query, &body)
 }
 
-pub async fn web_search(app: &tauri::AppHandle, query: &str) -> Result<String, AgentError> {
-    let credentials = auth::credentials(app).await?;
-    let result = request_web_search(&credentials, query).await;
-    settle(app, &credentials, result).await
+pub async fn web_search_with(app: &tauri::AppHandle, credentials: &Credentials, query: &str) -> Result<String, AgentError> {
+    auth::ensure_current_session(app, credentials).await?;
+    let result = request_web_search(credentials, query).await;
+    settle(app, credentials, result).await
 }
 
 // MARK: Streamed replies
