@@ -36,7 +36,7 @@ const MAX_PINNED_LEDGER = 7000;
 /** Separates what the writer said from the passage they had selected, in a "you" entry. */
 const SELECTED_PASSAGE = "\nSelected passage: ";
 const NOTE_TOOLS = new Set(["read_notes", "search_notes", "find_in_note", "list_notes", "note_links", "search_projects", "list_projects"]);
-const EDIT_TOOLS = new Set(["edit_document", "replace_selection", "edit_note"]);
+const EDIT_TOOLS = new Set(["edit_document", "replace_selection", "fast_edit", "edit_note"]);
 
 export function displayInstruction(text: string): string {
   // Older saved conversations used the edit-only preamble.
@@ -66,6 +66,14 @@ const normal = (value: string) => value.replace(/\s+/g, " ").trim();
 
 function editedParts(name: string, input: unknown): { written: string; replaced: string } {
   if (name === "replace_selection") return { written: String(field(input, "new_text") ?? ""), replaced: "" };
+  if (name === "fast_edit") {
+    const steps = field(input, "steps");
+    const instructions = Array.isArray(steps)
+      ? steps.map(step => String(field(step, "instructions") ?? "")).filter(Boolean).join("\n\n")
+      : "";
+    const goal = String(field(input, "goal") ?? "").trim();
+    return { written: instructions || goal, replaced: "" };
+  }
   const edits = field(input, "edits");
   if (!Array.isArray(edits)) return { written: "", replaced: "" };
   return {

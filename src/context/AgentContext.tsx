@@ -1242,7 +1242,7 @@ export function AgentProvider({
       if (event.type === "tool_result" &&
           conversationsRef.current[run.noteId]?.items.some((item) =>
             item.type === "tool" && item.id === `${payload.runId}:${event.callId}` &&
-            ["edit_document", "replace_selection", "edit_note"].includes(item.name)))
+            ["edit_document", "replace_selection", "fast_edit", "edit_note"].includes(item.name)))
         saveConversation(run.noteId);
       // Keep the offer if the run is interrupted before its reply.
       if (event.type === "skill_offer") saveConversation(run.noteId);

@@ -28,6 +28,10 @@ pub const MODEL_PREFIX: &str = "agy:";
 pub(super) const ACCOUNT_KEY: &str = "antigravity";
 
 static CLIENT: Mutex<Option<AcpClient>> = Mutex::const_new(None);
+/// Separate warm client for fast-editor planner runs (`fast_edit` in place of
+/// `edit_document` and `replace_selection`), so toggling Fast Edits never drops
+/// warm `CLIENT` sessions or restarts `agy`.
+static PLANNER_CLIENT: Mutex<Option<AcpClient>> = Mutex::const_new(None);
 /// Separate warm client for background read-only check-ins so they never block
 /// interactive user edits on `CLIENT`.
 static CHECKIN_CLIENT: Mutex<Option<AcpClient>> = Mutex::const_new(None);
@@ -136,21 +140,27 @@ async fn ensure_client<'a>(
 
 async fn clear_clients() {
     *CLIENT.lock().await = None;
+    *PLANNER_CLIENT.lock().await = None;
     *CHECKIN_CLIENT.lock().await = None;
     *COMPUTER_CLIENT.lock().await = None;
     WORKER_POOL.lock().await.clear();
     *LOGIN_SESSION.lock().await = None;
 }
 
-/// Drops any warm Antigravity ACP session cached for `session_id` so switching
-/// back from another engine (e.g. Codex) re-imports the latest panel transcript.
-pub(super) async fn invalidate_session(session_id: &str) {
-    let mut guard = CLIENT.lock().await;
+async fn invalidate_client_session(slot: &Mutex<Option<AcpClient>>, session_id: &str) {
+    let mut guard = slot.lock().await;
     if let Some(client) = guard.as_mut() {
         if client.is_alive() {
             client.drop_session(session_id).await;
         }
     }
+}
+
+/// Drops any warm Antigravity ACP session cached for `session_id` so switching
+/// back from another engine (e.g. Codex) re-imports the latest panel transcript.
+pub(super) async fn invalidate_session(session_id: &str) {
+    invalidate_client_session(&CLIENT, session_id).await;
+    invalidate_client_session(&PLANNER_CLIENT, session_id).await;
 }
 
 fn warm_worker_pool(app: &tauri::AppHandle) {
@@ -282,6 +292,7 @@ pub async fn antigravity_sign_in_complete(
     })?;
     session.complete(&code).await?;
     *CLIENT.lock().await = None;
+    *PLANNER_CLIENT.lock().await = None;
     *CHECKIN_CLIENT.lock().await = None;
     *COMPUTER_CLIENT.lock().await = None;
     Ok(status(&app).await)
@@ -316,10 +327,22 @@ fn system_instructions(
     let mut template_ctx = ctx.clone();
     template_ctx.note_title = "the open note".to_owned();
     template_ctx.note_id = "see current message".to_owned();
+    let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
+    let (edit_live_line, expression_line) = if fast_editor_handoff {
+        (
+            "The live note is already supplied in <live_note> on every turn (identical to read_document). Plan edits directly from <live_note> and call fast_edit without calling read_document first, unless <live_note> is an outline and you need unseen lines.",
+            "Skip set_expression on edit turns—the agent face updates automatically while fast editors work, and your first tool call should be fast_edit with a complete, execution-ready plan.",
+        )
+    } else {
+        (
+            "The live note is already supplied in <live_note> on every turn (identical to read_document). Edit directly with edit_document or replace_selection without calling read_document first, unless <live_note> is an outline and you need unseen lines or an edit fails because the user typed concurrently.",
+            "Skip set_expression on edit turns—the agent face updates automatically while you edit, and your first tool call should be edit_document or replace_selection.",
+        )
+    };
     let base = prompt::instructions(&template_ctx, enabled_skills, computer_available)
         .replace(
             "Always read_document before editing; it has the live text, including unsaved typing.",
-            "The live note is already supplied in <live_note> on every turn (identical to read_document). Edit directly with edit_document or replace_selection without calling read_document first, unless <live_note> is an outline and you need unseen lines or an edit fails because the user typed concurrently.",
+            edit_live_line,
         )
         .replace(
             "Read the live note with read_document before deciding whether to offer help.",
@@ -327,7 +350,7 @@ fn system_instructions(
         )
         .replace(
             "Call set_expression at the start and at meaningful shifts, choosing expression, sentiment (-1 to 1) and intensity (0 to 1) semantically from the conversation and task context.",
-            "Skip set_expression on edit turns—the agent face updates automatically while you edit, and your first tool call should be edit_document or replace_selection.",
+            expression_line,
         );
     format!("{base}\n\n{BASE_BRIDGE_RULES}")
 }
@@ -392,19 +415,25 @@ pub async fn run(
         None => Vec::new(),
     };
     let computer_available = !computer_tools.is_empty();
+    let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
     let instructions = system_instructions(&ctx, &enabled_skills, computer_available);
-    let (tools, permitted) = mcp_tool_list(ctx.read_only, ctx.web_access, &computer_tools);
+    let (tools, permitted) =
+        mcp_tool_list(ctx.read_only, ctx.web_access, fast_editor_handoff, &computer_tools);
     let memory = memory_result.map_err(other)?;
     let snapshot = serde_json::to_string(&memory).map_err(|error| other(error.to_string()))?;
 
     let pool = if ctx.read_only {
         &CHECKIN_CLIENT
     } else if computer_available {
-        // The conversation's warm session on `CLIENT` hasn't seen this turn;
+        // The conversation's warm session on `CLIENT`/`PLANNER_CLIENT` hasn't seen this turn;
         // drop it so the next turn there re-imports the transcript.
         invalidate_session(&session_id).await;
         &COMPUTER_CLIENT
+    } else if fast_editor_handoff {
+        invalidate_client_session(&CLIENT, &session_id).await;
+        &PLANNER_CLIENT
     } else {
+        invalidate_client_session(&PLANNER_CLIENT, &session_id).await;
         &CLIENT
     };
     let wanted = permitted.clone();
@@ -1010,5 +1039,35 @@ mod tests {
         let pool = [Some(&reviewer), None, Some(&editor)];
         assert_eq!(reusable_worker_index(&lists(&pool, &editor)), Some(2));
         assert_eq!(reusable_worker_index(&lists(&pool, &web_editor)), Some(1));
+    }
+
+    #[test]
+    fn planner_system_instructions_steer_antigravity_to_fast_edit() {
+        let mut ctx = RunContext {
+            run_id: "r1".into(),
+            note_id: "n1".into(),
+            note_title: "Draft".into(),
+            selection: None,
+            read_only: false,
+            computer_access: false,
+            web_access: false,
+            research_model: None,
+            research_brief: None,
+            notes_folder: std::path::PathBuf::new(),
+            ui_guide: String::new(),
+            skill: None,
+            model: Some("agy:gemini-3-pro".into()),
+            service_tier: None,
+            fast_editor_model: None,
+            fast_editor_credentials: None,
+        };
+        let direct = system_instructions(&ctx, &[], false);
+        assert!(direct.contains("your first tool call should be edit_document or replace_selection"));
+        assert!(!direct.contains("your first tool call should be fast_edit"));
+
+        ctx.fast_editor_model = Some("er:deepseek-v4p1-flash".into());
+        let planner = system_instructions(&ctx, &[], false);
+        assert!(planner.contains("your first tool call should be fast_edit"));
+        assert!(!planner.contains("your first tool call should be edit_document or replace_selection"));
     }
 }

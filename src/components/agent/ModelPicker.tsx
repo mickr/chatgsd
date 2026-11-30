@@ -486,7 +486,7 @@ export function ModelPicker({
                     <span className="model-picker-priority-title">Fast editor</span>
                     <span className="model-picker-priority-desc">
                       {view.fastEditor.enabled
-                        ? `Hands edits to ${view.fastEditor.label}`
+                        ? `Plans here, edits on ${view.fastEditor.label}`
                         : "Edits stay with this model"}
                     </span>
                   </span>

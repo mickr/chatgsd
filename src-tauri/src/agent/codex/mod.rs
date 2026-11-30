@@ -195,8 +195,9 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
         .await
         .map_err(other)?
         .ok_or_else(|| auth("Sign in with ChatGPT to use Codex"))?;
+    let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
     let saved = if ctx.read_only {
-        conversations::CodexConversation { thread_id: None, tool_catalog_version: tools::CATALOG_VERSION, legacy_context: None, continuation: None, resync_transcript: false }
+        conversations::CodexConversation { thread_id: None, tool_catalog_version: tools::CATALOG_VERSION, fast_editor_handoff: false, legacy_context: None, continuation: None, resync_transcript: false }
     } else {
         conversations::begin(app, &ctx.notes_folder, &ctx.note_id, &session_id, user_prompt).await.map_err(other)?;
         if fresh { conversations::initialize_codex(app, &ctx.notes_folder, &session_id, &account).await.map_err(other)?; }
@@ -209,16 +210,21 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
             native_skills(app, &mut server).await.map_err(other)?;
         }
     }
-    let mut functions: Vec<_> = tools::catalog(!ctx.read_only || ctx.web_access, ctx.read_only).into_iter().map(|tool| dynamic_tool(tool.name, tool.description, tool.parameters)).collect();
+    let mut functions: Vec<_> = tools::catalog(!ctx.read_only || ctx.web_access, ctx.read_only, fast_editor_handoff).into_iter().map(|tool| dynamic_tool(tool.name, tool.description, tool.parameters)).collect();
     if let Some(computer) = computer.as_ref() {
         let computer_tools = computer.lock().await.tools();
         functions.extend(computer_tools.into_iter().map(|tool| dynamic_tool(tool["name"].as_str().unwrap_or_default(), tool["description"].as_str().unwrap_or_default(), tool["parameters"].clone())));
     }
     let permitted: HashSet<String> = functions.iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect();
+    let live_note_edit_line = if fast_editor_handoff {
+        "The live note is already supplied in <live_note> on every turn (identical to read_document). Go straight to fast_edit, offer_writing_help, or your direct answer without calling read_document first, unless <live_note> is an outline and you need unseen lines."
+    } else {
+        "The live note is already supplied in <live_note> on every turn (identical to read_document). Go straight to edit_document, replace_selection, spawn_subagents, offer_writing_help, or your direct answer without calling read_document first, unless <live_note> is an outline and you need unseen lines or an edit fails because the writer typed concurrently."
+    };
     let instructions = prompt::instructions(ctx, &enabled_skills, computer.is_some())
         .replace(
             "Always read_document before editing; it has the live text, including unsaved typing.",
-            "The live note is already supplied in <live_note> on every turn (identical to read_document). Go straight to edit_document, replace_selection, spawn_subagents, offer_writing_help, or your direct answer without calling read_document first, unless <live_note> is an outline and you need unseen lines or an edit fails because the writer typed concurrently.",
+            live_note_edit_line,
         )
         .replace(
             "Read the live note with read_document before deciding whether to offer help.",
@@ -231,9 +237,11 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
     let sandbox_mode = if allow_shell { "workspace-write" } else { "read-only" };
     let mut params = json!({"cwd":server.cwd,"model":model,"sandbox":sandbox_mode,"approvalPolicy":"on-request","baseInstructions":instructions});
     // Dynamic tools belong to the native thread, and thread/resume cannot
-    // replace them. Import readable history once when the catalog changes or
-    // when another engine ran turns in this conversation.
-    let refresh_tools = saved.thread_id.is_some() && saved.tool_catalog_version < tools::CATALOG_VERSION;
+    // replace them. Import readable history once when the catalog changes,
+    // when Fast Edits mode toggles, or when another engine ran turns in this conversation.
+    let refresh_tools = saved.thread_id.is_some()
+        && (saved.tool_catalog_version < tools::CATALOG_VERSION
+            || saved.fast_editor_handoff != fast_editor_handoff);
     let resync_transcript = saved.resync_transcript;
     let mut historical = String::new();
     if !ctx.read_only && !resync_transcript && (ctx.computer_access || refresh_tools) {
@@ -313,7 +321,13 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
     let mut recovered = false;
     // Steering that arrived too late for a turn, sent as the next one.
     let mut undelivered = Vec::<String>::new();
-    if !ctx.read_only && !ctx.computer_access { conversations::save_codex_thread(app, &ctx.notes_folder, &session_id, &account, &thread, saved.thread_id.as_deref(), tools::CATALOG_VERSION).await.map_err(other)?; }
+    if !ctx.read_only && !ctx.computer_access {
+        let catalog = conversations::CodexCatalog {
+            version: tools::CATALOG_VERSION,
+            fast_editor_handoff,
+        };
+        conversations::save_codex_thread(app, &ctx.notes_folder, &session_id, &account, &thread, saved.thread_id.as_deref(), catalog).await.map_err(other)?;
+    }
     let mut transcript = format!("User:\n{user_prompt}\n");
     let mut checkpoint = tokio::time::Instant::now();
     save_computer_context(app, ctx, &session_id, &account, saved.continuation.as_deref(), &transcript, &HashMap::new()).await?;

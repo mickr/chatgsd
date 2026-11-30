@@ -127,9 +127,10 @@ impl Drop for McpServer {
 pub(super) fn mcp_tool_list(
     read_only: bool,
     web_access: bool,
+    fast_editor_handoff: bool,
     computer_tools: &[Value],
 ) -> (Vec<Value>, HashSet<String>) {
-    let specs = tools::catalog(!read_only || web_access, read_only);
+    let specs = tools::catalog(!read_only || web_access, read_only, fast_editor_handoff);
     let mut permitted = HashSet::with_capacity(specs.len() + computer_tools.len());
     let mut list = Vec::with_capacity(specs.len() + computer_tools.len());
     for spec in specs {
@@ -297,7 +298,7 @@ async fn dispatch_rpc(
                 let guard = active.read().await;
                 match guard.as_ref() {
                     Some(run) => run.tools.clone(),
-                    None => mcp_tool_list(default_read_only, false, &[]).0,
+                    None => mcp_tool_list(default_read_only, false, false, &[]).0,
                 }
             };
             listed.lock().expect("listed tools mutex").get_or_insert_with(|| {
@@ -435,11 +436,16 @@ mod tests {
     // tools; a session that doesn't list them leaves it unable to follow them.
     #[test]
     fn a_conversation_lists_the_web_and_service_tools_its_instructions_name() {
-        let listed = |read_only, web_access| mcp_tool_list(read_only, web_access, &[]).1;
+        let listed = |read_only, web_access| mcp_tool_list(read_only, web_access, false, &[]).1;
         let conversation = listed(false, false);
-        for name in ["research", "offer_skill", "mcp_tools", "mcp_call", "list_projects", "search_projects"] {
+        for name in ["research", "offer_skill", "mcp_tools", "mcp_call", "list_projects", "search_projects", "edit_document", "replace_selection"] {
             assert!(conversation.contains(name), "{name} is listed whether or not this message has internet access");
         }
+        assert!(!conversation.contains("fast_edit"));
+        let planner = mcp_tool_list(false, false, true, &[]).1;
+        assert!(planner.contains("fast_edit"));
+        assert!(!planner.contains("edit_document"));
+        assert!(!planner.contains("replace_selection"));
         assert!(listed(true, true).contains("research"));
         assert!(!listed(true, false).contains("research"), "a check-in without internet access can't research");
         assert!(!listed(true, true).contains("mcp_call"), "a check-in never reaches connected services");
@@ -450,8 +456,8 @@ mod tests {
             "description": "List open apps",
             "parameters": { "type": "object", "properties": {} }
         })];
-        assert!(mcp_tool_list(false, false, &cua).1.contains("cua_list_apps"));
-        assert!(!mcp_tool_list(true, false, &cua).1.contains("cua_list_apps"));
+        assert!(mcp_tool_list(false, false, false, &cua).1.contains("cua_list_apps"));
+        assert!(!mcp_tool_list(true, false, false, &cua).1.contains("cua_list_apps"));
     }
 
     #[tokio::test]

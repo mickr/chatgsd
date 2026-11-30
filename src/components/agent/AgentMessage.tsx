@@ -73,6 +73,11 @@ function toolLabel(item: Extract<TranscriptItem, { type: "tool" }>) {
     const short = cmd.replace(/\s+/g, " ").trim();
     return short ? `Run: ${short.length > 64 ? `${short.slice(0, 63)}…` : short}` : "Run command";
   }
+  if (item.name === "fast_edit") {
+    const count = Array.isArray(input.steps) ? input.steps.length : 1;
+    const goal = typeof input.goal === "string" && input.goal.trim() ? `: ${input.goal.trim()}` : "";
+    return `${item.ok ? "Fast edited" : "Fast editing"} ${count} ${count === 1 ? "section" : "sections"}${goal}`;
+  }
   if (item.name === "spawn_subagents") {
     const count = Array.isArray(input.workers) ? input.workers.length : 1;
     const goal = typeof input.goal === "string" && input.goal.trim() ? `: ${input.goal.trim()}` : "";

@@ -74,6 +74,8 @@ export function inlineActivity(conversation: Conversation, waiting: boolean, sta
     if (item.type === "tool" && item.ok === undefined && item.output === undefined) {
       if (["edit_document", "replace_selection", "edit_note"].includes(item.name))
         return { state: "editing", label: "Editing your note" };
+      if (item.name === "fast_edit")
+        return { state: "editing", label: "Fast editing your note" };
       if (["research", "web_search", "web_fetch"].includes(item.name))
         return { state: "researching", label: "Researching" };
       if (item.name === "shell_command" || item.name === "run_command")

@@ -79,16 +79,15 @@ Reserve a BLOCKED verdict in worker briefs for risk to the writer's text, not fo
 Tell the user briefly what agents you are spinning up, check on them with check_subagents, collect results with drain_subagents (mode \"all\" for coverage or \"first\" for races), stop unneeded workers with stop_subagents, and pass cleanup: true once settled. \
 Consolidate all results into one concise summary (never raw worker dumps). If the user drains or stops workers from the UI, respect that immediately, summarize what completed, and note any gaps.";
 
-/// Added when a Codex or Antigravity planner hands its substantial edits to
-/// Engine Room fast editors. It overrides the edit-it-yourself rules above it.
+/// Added when a Codex or Antigravity planner hands all open-note edits to
+/// Engine Room fast editors. Overrides the direct-editing rules above it.
 const FAST_EDITOR_HANDOFF_GUIDE: &str = "\
-Fast editor handoff is on for this message. Fast Engine Room editors on Fireworks write edits much faster than you, so you plan and they write. \
-Do the reading, research, structure and requirements yourself, then hand every substantial edit to them, including rewriting or tightening a paragraph, expanding a section, restructuring, drafting new prose, or any change spanning several passages. \
-Hand off with spawn_subagents, can_edit: true, wait: true, and model: null on every worker, which routes each editing worker to a fast editor. \
-For a change across several sections, spawn up to four workers at once, one per non-overlapping passage. \
-A fast editor makes one pass and sees only its brief, the initial note view and the swarm board, and cannot page further in a long note. Make each brief exact and self-contained with the passage or section it owns (on a long note whose opening view is an outline, include the exact target Markdown from read_document in the brief), the specific changes to make, the facts, terms and voice to keep, and what it must not touch. \
-This takes the place of editing substantial passages yourself. Keep edit_document and replace_selection for tiny mechanical fixes (a typo, punctuation, one short phrase, wrapping a link), and as fallback whenever a fast editor fails, times out, or skips an edit (applying any edits it proposed or completing the change yourself). \
-When the workers finish, tell the writer in a sentence or two what changed.";
+Fast edits mode is ON for this message. You are the frontier planner and Engine Room fast editors on Fireworks execute ALL edits to the open note; you do not have edit_document or replace_selection. \
+Do all thinking, reading, research, structure, and editorial decisions yourself, then hand every open-note edit to fast_edit — from a one-line fix or selection rewrite to a full multi-section rewrite. Even if a prompt mentions edit_document or replace_selection, execute it through fast_edit. \
+Plan in complete, execution-ready detail so the fast flash model does zero guesswork and almost no thinking: for each step in fast_edit, name the section, provide an exact unique anchor_quote from <live_note> so the colored cursor lands immediately, and write concrete mechanical instructions covering the exact changes, specific facts/numbers/links/phrasing to include, voice/tone constraints, and what must stay untouched. \
+Use 1 step for a focused edit or selection rewrite, or 2 to 4 non-overlapping steps to edit multiple sections simultaneously in parallel. Put shared terminology or cross-section rules in decisions so every worker obeys them from the first edit. \
+A fast editor makes one pass and sees only its step instructions, the live note view, and decisions. On a long note whose opening view is an outline, read the target lines with read_document first and include the exact target markdown inside that step's instructions. \
+When fast_edit reports all_passed, the edits are already committed in the live note: do not call read_document to re-verify; reply immediately in one or two plain sentences saying what changed. If a step fails or reports ISSUES, retry only that step once with a sharper brief and fresh quotes, or tell the writer plainly what could not be applied.";
 
 /// The handoff guide, when this run has a fast editor to hand edits to.
 fn fast_editor_handoff(ctx: &RunContext) -> Option<&'static str> {

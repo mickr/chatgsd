@@ -14,7 +14,7 @@ const MAX_LIST_LIMIT: u64 = 100;
 const SEARCH_RESULT_LIMIT: usize = 8;
 
 /// Increment when saved native threads need a new dynamic tool catalog.
-pub const CATALOG_VERSION: u32 = 8;
+pub const CATALOG_VERSION: u32 = 9;
 
 pub struct ToolSpec {
     pub name: &'static str,
@@ -22,8 +22,11 @@ pub struct ToolSpec {
     pub parameters: Value,
 }
 /// The agent's tools for one message. Web tools are listed only when the
-/// message was sent with internet access on.
-pub fn catalog(web_access: bool, read_only: bool) -> Vec<ToolSpec> {
+/// message was sent with internet access on. When `fast_editor_handoff` is
+/// true, direct note-editing tools (`edit_document`, `replace_selection`) are
+/// replaced by `fast_edit` so the frontier harness plans and Fireworks fast
+/// editors execute every open-note edit.
+pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> Vec<ToolSpec> {
     let mut tools = vec![
         ToolSpec { name: "set_expression", description: "Set the agent face's expressive UI metadata from conversation and task context, not the user's psychological state or task completion. expression is neutral, curious, focused, uncertain, pleased or concerned; sentiment is a number from -1 to 1; intensity is a number from 0 to 1. Use at the start and meaningful shifts alongside useful work, never repetitive animation calls.", parameters: json!({"type":"object","properties":{"expression":{"type":"string","enum":["neutral","curious","focused","uncertain","pleased","concerned"]},"sentiment":{"type":"number"},"intensity":{"type":"number"}},"required":["expression","sentiment","intensity"],"additionalProperties":false}) },
         ToolSpec { name: "remember_work", description: "Save or update one durable, note-specific commitment or writer choice. Use the revision from the current working memory. Reuse the same short kebab-case key across updates. Include the writer's goal, a unique exact quote from the current note if applicable, and the concrete next step or condition for returning. Use done only with evidence. Never save credentials, access grants, or private reasoning.", parameters: json!({
@@ -69,15 +72,51 @@ pub fn catalog(web_access: bool, read_only: bool) -> Vec<ToolSpec> {
             ToolSpec { name: "offer_skill", description: "Show the user a card offering to save a skill from the web, given the URL of its SKILL.md. research lists the skills published by the sites it consulted. Offer a skill only when it fits what the user is working on, and only once. The user decides on the card; this returns right away.", parameters: json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}) },
         ]);
     }
-    if read_only { tools.retain(|tool| companion_tool(tool.name)); }
+    if read_only {
+        tools.retain(|tool| companion_tool(tool.name));
+    } else if fast_editor_handoff {
+        tools.retain(|tool| !matches!(tool.name, "edit_document" | "replace_selection"));
+        tools.push(fast_edit_spec());
+    }
     tools
+}
+
+fn fast_edit_spec() -> ToolSpec {
+    ToolSpec {
+        name: "fast_edit",
+        description: "Hand a detailed, execution-ready edit plan for the open note to superfast Fireworks editor(s). You do all thinking and planning; they execute mechanically at high speed with live colored cursors and atomic tracked edits. Leave zero guesswork for the fast model: for each step name the section, provide an exact unique anchor_quote from <live_note> so the cursor lands immediately, and write concrete instructions with exact changes, facts/numbers/links, voice/tone constraints, and what to leave untouched. Use 1 step for a focused edit (including tiny fixes or selection edits) or 2 to 4 non-overlapping steps to edit multiple sections in parallel. On a long outline note, read needed lines with read_document first and include exact target markdown in instructions.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "goal": { "type": "string" },
+                "decisions": { "type": ["string", "null"] },
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "section": { "type": "string" },
+                            "anchor_quote": { "type": "string" },
+                            "instructions": { "type": "string" }
+                        },
+                        "required": ["section", "anchor_quote", "instructions"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["goal", "decisions", "steps"],
+            "additionalProperties": false
+        }),
+    }
 }
 
 /// Tools available to parallel subagent workers: read-only workspace tools,
 /// internal swarm coordination (`claim_section`, `swarm_message`), and live
 /// tracked `edit_document` when `can_edit` is enabled.
 pub fn subagent_catalog(web_access: bool, can_edit: bool) -> Vec<ToolSpec> {
-    let mut tools: Vec<ToolSpec> = catalog(web_access, false)
+    let mut tools: Vec<ToolSpec> = catalog(web_access, false, false)
         .into_iter()
         .filter(|tool| subagent_tool(tool.name, can_edit))
         .collect();
@@ -192,12 +231,23 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
             )),
             Err(error) => error,
         },
+        "edit_document" | "replace_selection" if !ctx.read_only && ctx.fast_editor_model.is_some() => {
+            ToolOutput::error(
+                "Fast edits mode is on: do not edit the open note directly. Call fast_edit with a detailed, execution-ready plan so the fast editor applies the changes.",
+            )
+        }
         "edit_document" | "replace_selection" | "offer_writing_help" => {
             state
                 .bridge
                 .execute(app, run_id, name, args, Some(EDITOR_TOOL_TIMEOUT))
                 .await
         }
+        "fast_edit" if ctx.fast_editor_model.is_some() => {
+            subagents::fast_edit_tool(app, &ctx, args).await
+        }
+        "fast_edit" => ToolOutput::error(
+            "Fast edits mode is off for this message. Edit the open note directly with edit_document or replace_selection.",
+        ),
         // Waits for the user, however long they take; Stop cancels the run.
         "ask_user" => state.bridge.execute(app, run_id, name, args, None).await,
         "list_projects" => projects::list(app, &args).await,
@@ -581,18 +631,34 @@ mod tests {
 
     #[test]
     fn companion_runs_expose_only_current_note_observation() {
-        let regular = catalog(true, false);
-        let offline = catalog(false, true);
+        let regular = catalog(true, false, false);
+        let offline = catalog(false, true, false);
         assert!(!offline.iter().any(|tool| tool.name == "research"));
         assert!(offline.iter().any(|tool| tool.name == "offer_writing_help"));
-        let companion = catalog(true, true);
+        let companion = catalog(true, true, true);
         assert_eq!(companion.iter().map(|tool| tool.name).collect::<Vec<_>>(), ["set_expression", "read_document", "offer_writing_help", "research"]);
         for tool in regular {
             assert_eq!(companion_tool(tool.name), matches!(tool.name, "read_document" | "set_expression" | "offer_writing_help" | "research"));
         }
-        for name in ["edit_document", "replace_selection", "edit_note", "ask_user", "read_notes", "list_projects", "search_projects", "mcp_tools", "mcp_call", "cua_click", "unknown"] {
+        for name in ["edit_document", "replace_selection", "fast_edit", "edit_note", "ask_user", "read_notes", "list_projects", "search_projects", "mcp_tools", "mcp_call", "cua_click", "unknown"] {
             assert!(!companion_tool(name), "{name} must not run during an unsolicited check-in");
         }
+    }
+
+    #[test]
+    fn fast_editor_handoff_replaces_direct_edit_tools_with_fast_edit() {
+        let direct: Vec<&str> = catalog(true, false, false).into_iter().map(|t| t.name).collect();
+        assert!(direct.contains(&"edit_document"));
+        assert!(direct.contains(&"replace_selection"));
+        assert!(!direct.contains(&"fast_edit"));
+
+        let planner: Vec<&str> = catalog(true, false, true).into_iter().map(|t| t.name).collect();
+        assert!(!planner.contains(&"edit_document"));
+        assert!(!planner.contains(&"replace_selection"));
+        assert!(planner.contains(&"fast_edit"));
+        assert!(planner.contains(&"read_document"));
+        assert!(planner.contains(&"offer_writing_help"));
+        assert!(planner.contains(&"spawn_subagents"));
     }
 
     #[test]
@@ -615,7 +681,11 @@ mod tests {
                 }
             }
         }
-        for tool in catalog(true, false).into_iter().chain(subagent_catalog(true, true)) {
+        for tool in catalog(true, false, false)
+            .into_iter()
+            .chain(catalog(true, false, true))
+            .chain(subagent_catalog(true, true))
+        {
             check_enums(&tool.parameters, tool.name);
         }
     }
@@ -649,6 +719,7 @@ mod tests {
             }
         }
         let swarm_names = [
+            "fast_edit",
             "spawn_subagents",
             "check_subagents",
             "drain_subagents",
@@ -656,7 +727,7 @@ mod tests {
             "claim_section",
             "swarm_message",
         ];
-        let all_tools: Vec<_> = catalog(true, false)
+        let all_tools: Vec<_> = catalog(true, false, true)
             .into_iter()
             .chain(subagent_catalog(true, true))
             .collect();

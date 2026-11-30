@@ -124,6 +124,27 @@ pub(super) struct WorkerRequest {
     pub brief: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Pre-assigned `(section, anchor_quote)` from `fast_edit` so the worker
+    /// claims its colored cursor concurrently with the Fireworks request.
+    pub preclaimed_section: Option<(String, String)>,
+}
+
+const MAX_FAST_EDIT_STEPS: usize = 4;
+
+#[derive(Deserialize)]
+struct FastEditArgs {
+    #[serde(default)]
+    goal: String,
+    #[serde(default)]
+    decisions: Option<String>,
+    steps: Vec<FastEditStep>,
+}
+
+#[derive(Deserialize)]
+struct FastEditStep {
+    section: String,
+    anchor_quote: String,
+    instructions: String,
 }
 
 #[derive(Deserialize)]
@@ -660,6 +681,19 @@ fn post_to_board(
     );
 }
 
+/// Reads the current swarm board directly from memory for fast workers.
+/// Returns an empty string when no decisions or notes have been posted yet.
+pub(super) fn read_board_snapshot(app: &tauri::AppHandle, run_id: &str) -> String {
+    let Some(swarm) = app.state::<AgentState>().subagents.get_run(run_id) else {
+        return String::new();
+    };
+    let guard = swarm.state.lock().expect("swarm state mutex");
+    if guard.board.is_empty() {
+        return String::new();
+    }
+    board_markdown(&guard, BOARD_IN_REPORT_CHARS)
+}
+
 /// Tool handler: the coordinator's `swarm_message`. Posts as "Coordinator", so
 /// it can seed canonical terminology before spawning and answer worker questions.
 pub async fn coordinator_message_tool(
@@ -1040,6 +1074,7 @@ pub async fn spawn_tool(app: &tauri::AppHandle, ctx: &RunContext, args: Value) -
                 brief: brief.to_owned(),
                 model,
                 effort,
+                preclaimed_section: None,
             });
         }
         swarm.bump(&mut guard);
@@ -1126,6 +1161,239 @@ pub async fn spawn_tool(app: &tauri::AppHandle, ctx: &RunContext, args: Value) -
     tools::ToolOutput::ok(
         serde_json::to_string_pretty(&summary).unwrap_or_else(|_| summary.to_string()),
     )
+}
+
+fn strip_verdict_header(output: &str) -> &str {
+    let trimmed = output.trim();
+    if let Some((first, rest)) = trimmed.split_once('\n') {
+        if extract_outcome(first).is_some() {
+            return rest.trim();
+        }
+    }
+    trimmed
+}
+
+/// Tool handler: `fast_edit`. Runs 1 to 4 Fireworks fast editors concurrently
+/// from a frontier planner's concrete, execution-ready edit plan.
+pub async fn fast_edit_tool(
+    app: &tauri::AppHandle,
+    ctx: &RunContext,
+    args: Value,
+) -> tools::ToolOutput {
+    let Some(fast_model) = ctx.fast_editor_model.clone() else {
+        return tools::ToolOutput::error(
+            "Fast edits mode is off for this run. Edit the open note directly with edit_document or replace_selection.",
+        );
+    };
+    let parsed: FastEditArgs = match serde_json::from_value(args) {
+        Ok(parsed) => parsed,
+        Err(error) => return tools::ToolOutput::error(format!("Invalid fast_edit arguments: {error}")),
+    };
+    if parsed.steps.is_empty() {
+        return tools::ToolOutput::error("Provide at least one edit step in steps.");
+    }
+    if parsed.steps.len() > MAX_FAST_EDIT_STEPS {
+        return tools::ToolOutput::error(format!(
+            "At most {MAX_FAST_EDIT_STEPS} parallel fast_edit steps are allowed per call."
+        ));
+    }
+
+    let mut validated_steps = Vec::with_capacity(parsed.steps.len());
+    for (index, step) in parsed.steps.into_iter().enumerate() {
+        let section = step.section.trim().to_owned();
+        let anchor_quote = step.anchor_quote.trim().to_owned();
+        let instructions = step.instructions.trim().to_owned();
+        if section.is_empty() || anchor_quote.is_empty() || instructions.is_empty() {
+            return tools::ToolOutput::error(format!(
+                "Step #{} requires nonempty section, anchor_quote, and instructions.",
+                index + 1
+            ));
+        }
+        validated_steps.push((section, anchor_quote, instructions));
+    }
+
+    let state_handle = app.state::<AgentState>();
+    let swarm = state_handle.subagents.ensure_run(&ctx.run_id);
+    let swarm_id = format!("swarm-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let goal = {
+        let trimmed = parsed.goal.trim();
+        (!trimmed.is_empty()).then(|| clip_chars(trimmed, 200))
+    };
+    let decisions = parsed
+        .decisions
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|d| clip_chars(d, MAX_BOARD_MESSAGE_CHARS));
+
+    let mut requests = Vec::with_capacity(validated_steps.len());
+    let mut initial_events = Vec::with_capacity(validated_steps.len());
+
+    let (board, mut rx) = {
+        let mut guard = swarm.state.lock().expect("swarm state mutex");
+        if guard.total_spawned + validated_steps.len() > MAX_WORKERS_PER_RUN {
+            return tools::ToolOutput::error(format!(
+                "This run has reached its limit of {MAX_WORKERS_PER_RUN} total subagents."
+            ));
+        }
+        let now = now_ms();
+        if let Some(decision_text) = decisions {
+            let note = SwarmNote {
+                from: "Planner".into(),
+                role: "Planner".into(),
+                color: None,
+                kind: BoardKind::Decision,
+                message: decision_text,
+                timestamp_ms: now,
+            };
+            post_to_board(app, &ctx.run_id, &swarm, &mut guard, note);
+        }
+        for (section, anchor_quote, instructions) in validated_steps {
+            guard.total_spawned += 1;
+            let worker_id = format!("w{}", guard.total_spawned);
+            let color = WORKER_COLORS[(guard.total_spawned - 1) % WORKER_COLORS.len()].to_owned();
+            let name = clip_chars(&section, 64);
+            let record = WorkerRecord {
+                swarm_id: swarm_id.clone(),
+                goal: goal.clone(),
+                worker_id: worker_id.clone(),
+                name: name.clone(),
+                role: "Fast editor".into(),
+                color: color.clone(),
+                can_edit: true,
+                section: Some(name.clone()),
+                model: Some(fast_model.clone()),
+                status: SubagentStatus::Spawning,
+                activity: Some("Starting fast editor".into()),
+                outcome: None,
+                output: None,
+                steps: 0,
+                checked_at: None,
+                updated_at: now,
+                cancel: None,
+                task: None,
+            };
+            initial_events.push(record.snapshot());
+            guard.order.push(worker_id.clone());
+            guard.workers.insert(worker_id.clone(), record);
+            requests.push(WorkerRequest {
+                worker_id,
+                name,
+                role: "Fast editor".into(),
+                color,
+                can_edit: true,
+                brief: instructions,
+                model: Some(fast_model.clone()),
+                effort: None,
+                preclaimed_section: Some((section, anchor_quote)),
+            });
+        }
+        swarm.bump(&mut guard);
+        (guard.board.clone(), swarm.subscribe())
+    };
+
+    for event in initial_events {
+        events::emit(app, &ctx.run_id, AgentEvent::Subagent(event));
+    }
+    if !board.is_empty() {
+        events::emit(app, &ctx.run_id, AgentEvent::SwarmBoard { entries: board });
+    }
+
+    let (live_note, writer_profile) =
+        tokio::join!(tools::live_note_view(app, &ctx.run_id), profile::context(app));
+
+    let worker_ids: Vec<String> = requests.iter().map(|req| req.worker_id.clone()).collect();
+    for req in requests {
+        let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
+        let worker_app = app.clone();
+        let worker_ctx = ctx.clone();
+        let worker_swarm = Arc::clone(&swarm);
+        let worker_live_note = live_note.clone();
+        let worker_profile = writer_profile.clone();
+        let worker_id = req.worker_id.clone();
+
+        let task = tauri::async_runtime::spawn(async move {
+            run_worker_task(
+                worker_app,
+                worker_ctx,
+                worker_swarm,
+                req,
+                worker_live_note,
+                worker_profile,
+                cancel_rx,
+            )
+            .await;
+        });
+
+        let mut guard = swarm.state.lock().expect("swarm state mutex");
+        if let Some(worker) = guard.workers.get_mut(&worker_id) {
+            if worker.status.is_active() {
+                worker.cancel = Some(cancel_tx);
+                worker.task = Some(task);
+            } else {
+                let _ = cancel_tx.send(());
+                task.abort();
+            }
+        } else {
+            let _ = cancel_tx.send(());
+            task.abort();
+        }
+    }
+
+    let timed_out = wait_for_workers(&swarm, &worker_ids, false, DEFAULT_WORKER_TIMEOUT_SECS, &mut rx).await;
+
+    let (all_passed, any_passed, payload) = {
+        let guard = swarm.state.lock().expect("swarm state mutex");
+        let mut steps = Vec::with_capacity(worker_ids.len());
+        let mut passed_count = 0usize;
+        for id in &worker_ids {
+            let Some(worker) = guard.workers.get(id) else { continue };
+            let passed = worker.status == SubagentStatus::Completed
+                && worker.outcome.as_deref() == Some("PASS");
+            if passed {
+                passed_count += 1;
+            }
+            let report = worker
+                .output
+                .as_deref()
+                .map(strip_verdict_header)
+                .map(|text| clip_chars(text, MAX_TOOL_OUTPUT_CHARS))
+                .unwrap_or_default();
+            let mut step = json!({
+                "section": worker.name,
+                "outcome": worker.outcome.as_deref().unwrap_or(worker.status.as_str()),
+                "report": report,
+            });
+            if !passed {
+                step["status"] = json!(worker.status.as_str());
+            }
+            steps.push(step);
+        }
+        let all_passed = !timed_out && passed_count == worker_ids.len();
+        let any_passed = passed_count > 0;
+        let body = if all_passed {
+            json!({
+                "status": "all_passed",
+                "instruction": "All edits are already committed in the live note. Do not call read_document to re-verify; reply immediately in one or two plain sentences saying what changed.",
+                "steps": steps,
+            })
+        } else {
+            json!({
+                "status": "needs_attention",
+                "timed_out": timed_out,
+                "instruction": "Some steps did not pass cleanly. Retry only the failed step(s) once with fast_edit using fresh exact quotes, or tell the writer plainly what could not be applied.",
+                "steps": steps,
+            })
+        };
+        (all_passed, any_passed, body)
+    };
+
+    let serialized = serde_json::to_string(&payload).unwrap_or_else(|_| payload.to_string());
+    if all_passed || any_passed {
+        tools::ToolOutput::ok(serialized)
+    } else {
+        tools::ToolOutput::error(serialized)
+    }
 }
 
 async fn run_worker_task(
@@ -1351,6 +1619,53 @@ pub async fn check_tool(app: &tauri::AppHandle, run_id: &str, args: Value) -> to
     )
 }
 
+/// Waits until `ids` settle (all terminal, or any completed when `first_only`)
+/// or `timeout_secs` elapses. Returns `true` on timeout.
+async fn wait_for_workers(
+    swarm: &RunSwarm,
+    ids: &[String],
+    first_only: bool,
+    timeout_secs: u64,
+    rx: &mut watch::Receiver<u64>,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+    loop {
+        let settled = {
+            let guard = swarm.state.lock().expect("swarm state mutex");
+            if first_only {
+                let any_completed = ids.iter().any(|id| {
+                    guard
+                        .workers
+                        .get(id)
+                        .is_some_and(|w| w.status == SubagentStatus::Completed)
+                });
+                let all_terminal = ids.iter().all(|id| {
+                    guard
+                        .workers
+                        .get(id)
+                        .is_none_or(|w| w.status.is_terminal())
+                });
+                any_completed || all_terminal
+            } else {
+                ids.iter().all(|id| {
+                    guard
+                        .workers
+                        .get(id)
+                        .is_none_or(|w| w.status.is_terminal())
+                })
+            }
+        };
+        if settled {
+            return false;
+        }
+        match tokio::time::timeout_at(deadline, rx.changed()).await {
+            Ok(Ok(())) => continue,
+            Ok(Err(_)) => return false,
+            Err(_) => return true,
+        }
+    }
+}
+
 /// Tool handler: `drain_subagents`
 pub async fn drain_tool(app: &tauri::AppHandle, run_id: &str, args: Value) -> tools::ToolOutput {
     let requested = parse_worker_ids(&args);
@@ -1407,48 +1722,7 @@ async fn drain_internal(
     }
 
     let first_only = mode.eq_ignore_ascii_case("first");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-    let mut timed_out = false;
-
-    loop {
-        let settled = {
-            let guard = swarm.state.lock().expect("swarm state mutex");
-            if first_only {
-                let any_completed = ids.iter().any(|id| {
-                    guard
-                        .workers
-                        .get(id)
-                        .is_some_and(|w| w.status == SubagentStatus::Completed)
-                });
-                let all_terminal = ids.iter().all(|id| {
-                    guard
-                        .workers
-                        .get(id)
-                        .is_none_or(|w| w.status.is_terminal())
-                });
-                any_completed || all_terminal
-            } else {
-                ids.iter().all(|id| {
-                    guard
-                        .workers
-                        .get(id)
-                        .is_none_or(|w| w.status.is_terminal())
-                })
-            }
-        };
-        if settled {
-            break;
-        }
-        let wait = tokio::time::timeout_at(deadline, rx.changed()).await;
-        match wait {
-            Ok(Ok(())) => continue,
-            Ok(Err(_)) => break,
-            Err(_) => {
-                timed_out = true;
-                break;
-            }
-        }
-    }
+    let timed_out = wait_for_workers(&swarm, &ids, first_only, timeout_secs, &mut rx).await;
 
     let (restored_events, summary) = {
         let mut guard = swarm.state.lock().expect("swarm state mutex");

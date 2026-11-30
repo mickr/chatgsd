@@ -93,7 +93,7 @@ it("lets a ChatGPT planner switch its fast editor and marks the trigger while it
   openPopover();
   const toggle = fastEditorSwitch()!;
   expect(toggle.getAttribute("aria-checked")).toBe("true");
-  expect(toggle.textContent).toContain("Hands edits to DeepSeek V4.1 Flash");
+  expect(toggle.textContent).toContain("Plans here, edits on DeepSeek V4.1 Flash");
   act(() => toggle.click());
   expect(onToggleFastEditor).toHaveBeenCalledWith(false);
 

@@ -269,8 +269,8 @@ function FastEditorSettings() {
         />
       </label>
       <p id="fast-editor-description" className="text-xs text-text-muted leading-relaxed">
-        Let ChatGPT and Antigravity plan changes and delegate substantial edits to Fireworks Fast workers.
-        Tiny fixes and fallbacks stay direct.
+        ChatGPT and Antigravity plan edits in detail and hand all open-note editing to Fireworks Fast models.
+        Turn off to let the selected model edit directly.
       </p>
       {agent.fastEditorHandoff && (
         <div className="space-y-1.5">

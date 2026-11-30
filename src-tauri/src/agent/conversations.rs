@@ -153,6 +153,8 @@ struct CodexThread {
     thread_id: Option<String>,
     #[serde(default)]
     tool_catalog_version: u32,
+    #[serde(default)]
+    fast_editor_handoff: bool,
     migration_pending: bool,
     #[serde(default)]
     resync_from_transcript: bool,
@@ -161,18 +163,29 @@ struct CodexThread {
 }
 
 impl CodexThread {
-    fn save_native_thread(&mut self, thread_id: &str, previous_thread: Option<&str>, version: u32) -> Result<(), String> {
+    fn save_native_thread(
+        &mut self,
+        thread_id: &str,
+        previous_thread: Option<&str>,
+        version: u32,
+        fast_editor_handoff: bool,
+    ) -> Result<(), String> {
         // Compare the pointer read before migration: concurrent runs must never
         // replace a newer thread and silently discard its intervening turns.
         if self.thread_id.as_deref() != previous_thread {
             return Err("This conversation changed while its tools were being refreshed. Its saved history was not replaced; retry the message.".into());
         }
         let replacing = self.thread_id.as_deref().is_some_and(|existing| existing != thread_id);
-        if replacing && !self.resync_from_transcript && version <= self.tool_catalog_version {
+        if replacing
+            && !self.resync_from_transcript
+            && version <= self.tool_catalog_version
+            && fast_editor_handoff == self.fast_editor_handoff
+        {
             return Err("This conversation already has a different Codex thread with current tools. Its saved history was not replaced.".into());
         }
         self.thread_id = Some(thread_id.to_owned());
         self.tool_catalog_version = self.tool_catalog_version.max(version);
+        self.fast_editor_handoff = fast_editor_handoff;
         Ok(())
     }
 }
@@ -181,6 +194,7 @@ impl CodexThread {
 pub struct CodexConversation {
     pub thread_id: Option<String>,
     pub tool_catalog_version: u32,
+    pub fast_editor_handoff: bool,
     pub legacy_context: Option<String>,
     pub continuation: Option<String>,
     /// True when another engine (e.g. Antigravity) ran turns in this session,
@@ -454,6 +468,7 @@ pub async fn initialize_codex(
         accounts: BTreeMap::from([(account, CodexThread {
             thread_id: None,
             tool_catalog_version: 0,
+            fast_editor_handoff: false,
             migration_pending: false,
             resync_from_transcript: false,
             continuation: None,
@@ -516,6 +531,7 @@ pub async fn load_codex(
         return Ok(CodexConversation {
             thread_id: thread.and_then(|thread| thread.thread_id.clone()),
             tool_catalog_version: thread.map_or(0, |thread| thread.tool_catalog_version),
+            fast_editor_handoff: thread.is_some_and(|thread| thread.fast_editor_handoff),
             legacy_context,
             continuation: thread.and_then(|thread| thread.continuation.clone()),
             resync_transcript: true,
@@ -525,6 +541,7 @@ pub async fn load_codex(
         return Ok(CodexConversation {
             thread_id: thread.and_then(|thread| thread.thread_id.clone()),
             tool_catalog_version: thread.map_or(0, |thread| thread.tool_catalog_version),
+            fast_editor_handoff: thread.is_some_and(|thread| thread.fast_editor_handoff),
             legacy_context: None,
             continuation: thread.and_then(|thread| thread.continuation.clone()),
             resync_transcript: false,
@@ -544,10 +561,18 @@ pub async fn load_codex(
     Ok(CodexConversation {
         thread_id: thread.and_then(|thread| thread.thread_id.clone()),
         tool_catalog_version: thread.map_or(0, |thread| thread.tool_catalog_version),
+        fast_editor_handoff: thread.is_some_and(|thread| thread.fast_editor_handoff),
         legacy_context,
         continuation: thread.and_then(|thread| thread.continuation.clone()),
         resync_transcript: false,
     })
+}
+
+/// The Codex tool catalog shape attached to a native thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodexCatalog {
+    pub version: u32,
+    pub fast_editor_handoff: bool,
 }
 
 /// Save before starting the first turn. A crash leaves migration pending, not
@@ -559,7 +584,7 @@ pub async fn save_codex_thread(
     account: &str,
     thread_id: &str,
     previous_thread: Option<&str>,
-    tool_catalog_version: u32,
+    catalog: CodexCatalog,
 ) -> Result<(), String> {
     if thread_id.trim().is_empty() {
         return Err("Codex returned an empty conversation ID.".into());
@@ -576,12 +601,13 @@ pub async fn save_codex_thread(
         std::collections::btree_map::Entry::Vacant(entry) => entry.insert(CodexThread {
             thread_id: None,
             tool_catalog_version: 0,
+            fast_editor_handoff: false,
             migration_pending: has_import_source(&store, session_id).await?,
             resync_from_transcript: false,
             continuation: None,
         }),
     };
-    entry.save_native_thread(thread_id, previous_thread, tool_catalog_version)?;
+    entry.save_native_thread(thread_id, previous_thread, catalog.version, catalog.fast_editor_handoff)?;
     store.write(&path, &threads).await
 }
 
@@ -606,6 +632,7 @@ pub async fn save_codex_continuation(
         std::collections::btree_map::Entry::Vacant(entry) => entry.insert(CodexThread {
             thread_id: None,
             tool_catalog_version: 0,
+            fast_editor_handoff: false,
             migration_pending: has_import_source(&store, session_id).await?,
             resync_from_transcript: false,
             continuation: None,
@@ -1277,15 +1304,18 @@ mod tests {
             "continuation":"Saved computer turn"
         })).unwrap();
         assert_eq!(thread.tool_catalog_version, 0, "pre-version files require a catalog refresh");
-        thread.save_native_thread("updated-thread", Some("old-thread"), 1).unwrap();
+        thread.save_native_thread("updated-thread", Some("old-thread"), 1, false).unwrap();
         let mut restored: CodexThread = serde_json::from_slice(&serde_json::to_vec(&thread).unwrap()).unwrap();
         assert_eq!(restored.tool_catalog_version, 1);
         assert_eq!(restored.thread_id.as_deref(), Some("updated-thread"));
         assert!(restored.migration_pending, "pending legacy import is only consumed after a successful turn");
         assert_eq!(restored.continuation.as_deref(), Some("Saved computer turn"));
-        restored.save_native_thread("updated-thread", Some("updated-thread"), 1).unwrap();
-        assert!(restored.save_native_thread("another-thread", Some("updated-thread"), 1).is_err(),
+        restored.save_native_thread("updated-thread", Some("updated-thread"), 1, false).unwrap();
+        assert!(restored.save_native_thread("another-thread", Some("updated-thread"), 1, false).is_err(),
             "a current catalog must resume its existing thread");
+        restored.save_native_thread("planner-thread", Some("updated-thread"), 1, true).unwrap();
+        assert!(restored.fast_editor_handoff);
+        assert_eq!(restored.thread_id.as_deref(), Some("planner-thread"));
     }
 
     #[test]
@@ -1293,11 +1323,11 @@ mod tests {
         let mut thread: CodexThread = serde_json::from_value(serde_json::json!({
             "thread_id":"old-thread", "migration_pending":false
         })).unwrap();
-        thread.save_native_thread("winner-thread", Some("old-thread"), 1).unwrap();
-        assert!(thread.save_native_thread("late-thread", Some("old-thread"), 1).is_err());
+        thread.save_native_thread("winner-thread", Some("old-thread"), 1, false).unwrap();
+        assert!(thread.save_native_thread("late-thread", Some("old-thread"), 1, false).is_err());
         assert_eq!(thread.thread_id.as_deref(), Some("winner-thread"));
         assert_eq!(thread.tool_catalog_version, 1);
-        assert!(thread.save_native_thread("unowned-thread", None, 2).is_err());
+        assert!(thread.save_native_thread("unowned-thread", None, 2, false).is_err());
     }
 
     #[test]
@@ -1306,6 +1336,7 @@ mod tests {
             ("first@example.com".into(), CodexThread {
                 thread_id: Some("durable-thread".into()),
                 tool_catalog_version: 1,
+                fast_editor_handoff: false,
                 migration_pending: false,
                 resync_from_transcript: false,
                 continuation: Some("Exact ephemeral turn text".into()),
@@ -1313,6 +1344,7 @@ mod tests {
             ("second@example.com".into(), CodexThread {
                 thread_id: None,
                 tool_catalog_version: 0,
+                fast_editor_handoff: false,
                 migration_pending: true,
                 resync_from_transcript: false,
                 continuation: Some("Different account".into()),
@@ -1359,11 +1391,12 @@ mod tests {
         let mut thread = CodexThread {
             thread_id: Some("old-codex-thread".into()),
             tool_catalog_version: 8,
+            fast_editor_handoff: false,
             migration_pending: false,
             resync_from_transcript: true,
             continuation: None,
         };
-        thread.save_native_thread("fresh-codex-thread", Some("old-codex-thread"), 8).unwrap();
+        thread.save_native_thread("fresh-codex-thread", Some("old-codex-thread"), 8, false).unwrap();
         assert_eq!(thread.thread_id.as_deref(), Some("fresh-codex-thread"));
         assert_eq!(thread.tool_catalog_version, 8);
     }
