@@ -1704,3 +1704,15 @@ export function AntigravityIcon({
     </svg>
   );
 }
+
+/** Engine Room: a flame for its Fireworks Fast models. */
+export function EngineRoomIcon({
+  className = "w-4.5 h-4.5",
+}: IconProps) {
+  return (
+    <svg className={className} fill="currentColor" fillRule="evenodd" viewBox="0 0 24 24">
+      <title>Engine Room icon</title>
+      <path d="M12.6 2c.5 3.2 2.4 5 4.2 6.9C18.4 10.6 19.5 12.5 19.5 15a7.5 7.5 0 0 1-15 0c0-2.5 1.2-4.5 2.8-6 .2 1.8 1 3.1 2.3 3.9C9.3 8.6 10.6 4.9 12.6 2Zm-.6 11.4c-1.5 1.4-2.5 2.6-2.5 4.1a2.5 2.5 0 0 0 5 0c0-1.5-1-2.7-2.5-4.1Z" />
+    </svg>
+  );
+}

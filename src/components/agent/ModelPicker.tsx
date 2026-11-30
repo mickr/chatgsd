@@ -6,10 +6,19 @@ import {
   ChatGPTIcon,
   CheckIcon,
   ChevronDownIcon,
+  EngineRoomIcon,
 } from "../icons";
 import { Tooltip } from "../ui";
-import { isAntigravityModel, type ModelInfo } from "../../services/agent";
+import { modelProvider, type AgentProvider, type ModelInfo } from "../../services/agent";
 import "./ModelPicker.css";
+
+/** Each engine in the order its tab appears; `tab` is the short label that keeps three tabs on one line. */
+const PROVIDERS: { id: AgentProvider; name: string; tab: string; Icon: typeof ChatGPTIcon }[] = [
+  { id: "chatgpt", name: "ChatGPT", tab: "ChatGPT", Icon: ChatGPTIcon },
+  { id: "antigravity", name: "Antigravity", tab: "Antigravity", Icon: AntigravityIcon },
+  { id: "engineroom", name: "Engine Room", tab: "Fast", Icon: EngineRoomIcon },
+];
+const providerInfo = (id: AgentProvider) => PROVIDERS.find((provider) => provider.id === id) ?? PROVIDERS[0];
 
 const EFFORT_LABELS: Record<string, string> = {
   none: "Off",
@@ -33,7 +42,7 @@ const EFFORT_FULL_LABELS: Record<string, string> = {
   ultra: "Ultra",
 };
 
-const POPOVER_WIDTH = 280;
+const POPOVER_WIDTH = 304;
 const CLOSE_MS = 95;
 const METER_HEIGHTS = [4, 6, 8, 10];
 
@@ -68,12 +77,19 @@ function ThinkingMeter({ efforts, current }: { efforts: string[]; current: strin
 
 interface PopoverSnapshot {
   model: string;
-  tab: "chatgpt" | "antigravity";
+  tab: AgentProvider;
   effort: string;
   efforts: string[];
   priorityMode: boolean;
   supportsPriority: boolean;
   priorityDescription: string | null;
+  fastEditor: FastEditor | null;
+}
+
+/** Engine Room taking a planner's edits: on or off, and the model it would use. */
+export interface FastEditor {
+  enabled: boolean;
+  label: string;
 }
 
 export interface ModelPickerProps {
@@ -90,6 +106,9 @@ export interface ModelPickerProps {
   supportsPriority: boolean;
   priorityDescription: string | null;
   onTogglePriority?: (enabled: boolean) => void;
+  /** Null unless Engine Room is ready with a model to hand edits to. */
+  fastEditor: FastEditor | null;
+  onToggleFastEditor?: (enabled: boolean) => void;
 }
 
 export function ModelPicker({
@@ -106,6 +125,8 @@ export function ModelPicker({
   supportsPriority,
   priorityDescription,
   onTogglePriority,
+  fastEditor,
+  onToggleFastEditor,
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -116,19 +137,19 @@ export function ModelPicker({
   const popoverRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | null>(null);
 
-  const usingAntigravity = isAntigravityModel(model);
-  const chatgptModels = useMemo(
-    () => models.filter((item) => !isAntigravityModel(item.id)),
+  const provider = providerInfo(modelProvider(model));
+  // Only engines with models get a tab.
+  const groups = useMemo(
+    () =>
+      PROVIDERS.map((info) => ({
+        ...info,
+        models: models.filter((item) => modelProvider(item.id) === info.id),
+      })).filter((group) => group.models.length > 0),
     [models],
   );
-  const antigravityModels = useMemo(
-    () => models.filter((item) => isAntigravityModel(item.id)),
-    [models],
-  );
-  const hasBothProviders = chatgptModels.length > 0 && antigravityModels.length > 0;
-  const [tab, setTab] = useState<"chatgpt" | "antigravity">(
-    usingAntigravity ? "antigravity" : "chatgpt",
-  );
+  const [tab, setTab] = useState<AgentProvider>(provider.id);
+  // Planning on ChatGPT or Antigravity; an Engine Room model makes its own edits.
+  const handoff = provider.id === "engineroom" ? null : fastEditor;
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimer.current !== null) {
@@ -154,7 +175,7 @@ export function ModelPicker({
   const openMenu = useCallback(() => {
     clearCloseTimer();
     setClosingSnapshot(null);
-    setTab(usingAntigravity ? "antigravity" : "chatgpt");
+    setTab(provider.id);
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
       const margin = 10;
@@ -165,7 +186,7 @@ export function ModelPicker({
     setMounted(true);
     // Flip `open` on the next frame so the CSS enter transition plays cleanly once.
     requestAnimationFrame(() => setOpen(true));
-  }, [clearCloseTimer, usingAntigravity]);
+  }, [clearCloseTimer, provider.id]);
 
   const toggleMenu = useCallback(() => {
     if (open) closeMenu();
@@ -217,7 +238,7 @@ export function ModelPicker({
     return (
       <div className="model-picker-root">
         <span className="text-sm font-medium pl-1 py-0.5 text-text">
-          {usingAntigravity ? "Antigravity" : "ChatGPT"}
+          {provider.name}
         </span>
       </div>
     );
@@ -225,7 +246,7 @@ export function ModelPicker({
 
   const displayName =
     activeModel?.label ??
-    (modelsLoading ? "Loading models…" : usingAntigravity ? "Antigravity" : "ChatGPT");
+    (modelsLoading ? "Loading models…" : provider.name);
 
   const priorityTooltip = priorityMode
     ? `Priority on${priorityDescription ? ` · ${priorityDescription}` : ""}`
@@ -241,13 +262,11 @@ export function ModelPicker({
     priorityMode,
     supportsPriority,
     priorityDescription,
+    fastEditor: handoff,
   };
 
-  const visibleModels = hasBothProviders
-    ? view.tab === "antigravity"
-      ? antigravityModels
-      : chatgptModels
-    : models;
+  const visibleGroup = groups.find((group) => group.id === view.tab) ?? groups[0];
+  const visibleModels = visibleGroup?.models ?? models;
 
   const handleSelectModel = (modelId: string) => {
     closeMenu({
@@ -258,6 +277,7 @@ export function ModelPicker({
       priorityMode,
       supportsPriority,
       priorityDescription,
+      fastEditor: handoff,
     });
     if (modelId !== model) {
       onSelectModel(modelId);
@@ -282,23 +302,27 @@ export function ModelPicker({
             <span className="model-picker-title-line">
               <span
                 className="model-picker-provider-glyph"
-                data-provider={usingAntigravity ? "antigravity" : "chatgpt"}
+                data-provider={provider.id}
                 aria-hidden="true"
               >
-                {usingAntigravity ? (
-                  <AntigravityIcon className="w-3.5 h-3.5" />
-                ) : (
-                  <ChatGPTIcon className="w-3.5 h-3.5" />
-                )}
+                <provider.Icon className="w-3.5 h-3.5" />
               </span>
               <span className="model-picker-name">{displayName}</span>
             </span>
-            {efforts.length > 1 && effort && (
+            {((efforts.length > 1 && effort) || handoff?.enabled) && (
               <span className="model-picker-meta-line">
-                <span className="model-picker-meta-item">
-                  <ThinkingMeter efforts={efforts} current={effort} />
-                  <span>{fullEffortLabel(effort)}</span>
-                </span>
+                {efforts.length > 1 && effort && (
+                  <span className="model-picker-meta-item">
+                    <ThinkingMeter efforts={efforts} current={effort} />
+                    <span>{fullEffortLabel(effort)}</span>
+                  </span>
+                )}
+                {handoff?.enabled && (
+                  <span className="model-picker-meta-item" data-fast-editor="true">
+                    <EngineRoomIcon className="w-2.5 h-2.5" />
+                    <span>Fast edits</span>
+                  </span>
+                )}
               </span>
             )}
           </span>
@@ -333,32 +357,27 @@ export function ModelPicker({
             className="model-picker-popover"
             style={{ top: coords.top, left: coords.left, width: POPOVER_WIDTH }}
           >
-            {hasBothProviders && (
+            {groups.length > 1 && (
               <div className="model-picker-tabs" role="tablist" aria-label="Provider">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={view.tab === "chatgpt"}
-                  data-provider="chatgpt"
-                  data-active={view.tab === "chatgpt" ? "true" : undefined}
-                  className="model-picker-tab"
-                  onClick={() => setTab("chatgpt")}
-                >
-                  <ChatGPTIcon className="w-3.5 h-3.5" />
-                  <span>ChatGPT</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={view.tab === "antigravity"}
-                  data-provider="antigravity"
-                  data-active={view.tab === "antigravity" ? "true" : undefined}
-                  className="model-picker-tab"
-                  onClick={() => setTab("antigravity")}
-                >
-                  <AntigravityIcon className="w-3.5 h-3.5" />
-                  <span>Antigravity</span>
-                </button>
+                {groups.map((group) => {
+                  const active = group.id === visibleGroup?.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      title={group.name}
+                      data-provider={group.id}
+                      data-active={active ? "true" : undefined}
+                      className="model-picker-tab"
+                      onClick={() => setTab(group.id)}
+                    >
+                      <group.Icon className="w-3.5 h-3.5" />
+                      <span>{group.tab}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -440,6 +459,35 @@ export function ModelPicker({
                     <span className="model-picker-priority-title">Priority</span>
                     <span className="model-picker-priority-desc">
                       {view.priorityDescription || "Faster responses"}
+                    </span>
+                  </span>
+                  <span className="model-picker-switch" aria-hidden="true">
+                    <span className="model-picker-switch-thumb" />
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {view.fastEditor && (
+              <div className="model-picker-section">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={view.fastEditor.enabled}
+                  data-active={view.fastEditor.enabled ? "true" : undefined}
+                  data-tone="fast"
+                  className="model-picker-priority-row"
+                  onClick={() => onToggleFastEditor?.(!view.fastEditor?.enabled)}
+                >
+                  <span className="model-picker-priority-badge" aria-hidden="true">
+                    <EngineRoomIcon className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="model-picker-priority-copy">
+                    <span className="model-picker-priority-title">Fast editor</span>
+                    <span className="model-picker-priority-desc">
+                      {view.fastEditor.enabled
+                        ? `Hands edits to ${view.fastEditor.label}`
+                        : "Edits stay with this model"}
                     </span>
                   </span>
                   <span className="model-picker-switch" aria-hidden="true">

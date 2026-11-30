@@ -29,6 +29,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../services/agent", async (importOriginal) => ({
   ...(await importOriginal<typeof agent>()),
   getStatus: vi.fn(),
+  getEngineRoomStatus: vi.fn(),
+  engineRoomSignIn: vi.fn(),
+  engineRoomSignUpStart: vi.fn(),
+  engineRoomSignUpVerify: vi.fn(),
   listModels: vi.fn(),
   startRun: vi.fn(),
   reviewWriting: vi.fn(),
@@ -89,6 +93,13 @@ const READY: agent.AgentStatus = {
   status: "ready",
   detail: null,
   account: { email: "me@example.com", planUsage: true, planNoticeSeen: true },
+};
+const ENGINE_ROOM_SIGNED_OUT: agent.EngineRoomStatus = {
+  status: "signed_out", serverUrl: "https://engineroom.sh", account: null, webSearch: false, detail: null,
+};
+const ENGINE_ROOM_READY: agent.EngineRoomStatus = {
+  status: "ready", serverUrl: "https://engineroom.sh",
+  account: { name: "Ada", email: "ada@example.com" }, webSearch: true, detail: null,
 };
 let editor: Editor;
 
@@ -151,6 +162,7 @@ beforeEach(async () => {
     modified: 0,
   };
   vi.mocked(agent.getStatus).mockResolvedValue(READY);
+  vi.mocked(agent.getEngineRoomStatus).mockResolvedValue(ENGINE_ROOM_SIGNED_OUT);
   vi.mocked(agent.classifyInlineContext).mockResolvedValue({ intent: "suggest", confidence: 0.95, route: "fast" });
   vi.mocked(agent.reviewWriting).mockResolvedValue({ focus: null, anchor: null, route: "fast" });
   vi.mocked(agent.listModels).mockResolvedValue([{ id: "gpt-x", label: "GPT X" }]);
@@ -345,6 +357,119 @@ describe("AgentProvider model list", () => {
     expect(current.modelsError).toBeNull();
     expect(current.models).toEqual([{ id: "gpt-x", label: "GPT X" }]);
     expect(current.model).toBe("gpt-x");
+  });
+});
+
+describe("AgentProvider Engine Room", () => {
+  const FLASH = { id: "er:deepseek-v4p1-flash", label: "DeepSeek V4.1 Flash", provider: "engineroom" as const };
+  const KIMI = { id: "er:kimi-k3-fast", label: "Kimi K3 Fast", provider: "engineroom" as const };
+  const finish = async () => {
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } }));
+    await settle();
+  };
+  const lastRun = () => vi.mocked(agent.startRun).mock.lastCall![0];
+  beforeEach(() => {
+    vi.mocked(agent.getEngineRoomStatus).mockResolvedValue(ENGINE_ROOM_READY);
+    vi.mocked(agent.listModels).mockResolvedValue([{ id: "gpt-x", label: "GPT X" }, FLASH, KIMI]);
+  });
+
+  it("chats and edits on Engine Room alone, without ChatGPT or Antigravity", async () => {
+    vi.mocked(agent.getStatus).mockResolvedValue({ status: "signed_out", detail: null, account: null });
+    vi.mocked(agent.listModels).mockResolvedValue([FLASH, KIMI]);
+    await openPanel();
+    expect(agent.listModels).toHaveBeenLastCalledWith(false, true);
+    expect(current.model).toBe(FLASH.id);
+    expect(await act(() => current.send("Tighten the intro"))).toBe(true);
+    expect(lastRun()).toMatchObject({ readOnly: false, model: FLASH.id, fastEditorModel: null });
+    // Working memory is Engine Room's, not a ChatGPT account's.
+    expect(agent.getNoteMemory).toHaveBeenLastCalledWith("/notes", "trip", "engineroom");
+  });
+
+  it("hands a ChatGPT planner's edits to the chosen fast editor until handoff is turned off", async () => {
+    await openPanel();
+    expect(current.fastEditorHandoff).toBe(true);
+    expect(current.engineRoomModels).toEqual([FLASH, KIMI]);
+    expect(current.fastEditorModel).toBe(FLASH.id);
+    await act(async () => { await current.send("Rewrite the plan"); });
+    expect(lastRun()).toMatchObject({ model: "gpt-x", fastEditorModel: FLASH.id });
+    await finish();
+
+    act(() => current.setFastEditorModel(KIMI.id));
+    await settle();
+    expect(notes.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentFastEditorModel: KIMI.id }));
+    await act(async () => { await current.send("And the packing list"); });
+    expect(lastRun().fastEditorModel).toBe(KIMI.id);
+    await finish();
+
+    act(() => current.setFastEditorHandoff(false));
+    await settle();
+    expect(notes.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentFastEditorHandoff: false }));
+    await act(async () => { await current.send("One more pass"); });
+    expect(lastRun()).toMatchObject({ model: "gpt-x", fastEditorModel: null });
+  });
+
+  it("keeps the fast editor out of check-ins, runs on an Engine Room model, and runs while signed out of it", async () => {
+    await openPanel();
+    await act(async () => { await current.send("Check in", undefined, "companion", { checkIn: true }); });
+    expect(lastRun()).toMatchObject({ readOnly: true, fastEditorModel: null });
+    await finish();
+
+    act(() => current.setModel(KIMI.id));
+    await act(async () => { await current.send("Edit it yourself"); });
+    expect(lastRun()).toMatchObject({ model: KIMI.id, fastEditorModel: null });
+    await finish();
+
+    act(() => current.setModel("gpt-x"));
+    vi.mocked(agent.getEngineRoomStatus).mockResolvedValue(ENGINE_ROOM_SIGNED_OUT);
+    await act(() => current.refreshEngineRoomStatus());
+    await settle();
+    await act(async () => { await current.send("Plan only"); });
+    expect(lastRun()).toMatchObject({ model: "gpt-x", fastEditorModel: null });
+  });
+
+  it("restores a saved handoff choice and fast editor model when the folder's settings load", async () => {
+    const saved = { ...await notes.getSettings(), agentFastEditorHandoff: false, agentFastEditorModel: KIMI.id };
+    vi.mocked(notes.getSettings).mockResolvedValueOnce(saved);
+    act(() => root.unmount());
+    root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root.render(<AgentProvider editorRef={{ current: editor }} editor={editor}><Probe /></AgentProvider>);
+    });
+    await openPanel();
+    expect(current.fastEditorHandoff).toBe(false);
+    expect(current.fastEditorModel).toBe(KIMI.id);
+    await act(async () => { await current.send("Rewrite the plan"); });
+    expect(lastRun().fastEditorModel).toBeNull();
+  });
+
+  it("shows an expired Engine Room session as signed out after a run fails to authenticate", async () => {
+    await openPanel();
+    act(() => current.setModel(FLASH.id));
+    await act(async () => { await current.send("Tighten the intro"); });
+    vi.mocked(agent.getEngineRoomStatus).mockResolvedValue({
+      ...ENGINE_ROOM_SIGNED_OUT, detail: "Your Engine Room session expired. Sign in again.",
+    });
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "error", kind: "auth", message: "Session expired." } }));
+    await settle();
+    expect(current.engineRoomStatus).toMatchObject({ status: "signed_out", detail: "Your Engine Room session expired. Sign in again." });
+    // Signed out, the model list no longer asks Engine Room.
+    expect(agent.listModels).toHaveBeenLastCalledWith(false, false);
+    expect(current.conversation.error).toMatchObject({ kind: "auth" });
+  });
+
+  it("keeps a refused sign-in's message and signs in with a verified code", async () => {
+    vi.mocked(agent.engineRoomSignIn).mockRejectedValueOnce(new Error("Wrong email or password."));
+    expect(await act(() => current.signInEngineRoom("ada@example.com", "nope"))).toBe(false);
+    expect(current.engineRoomError).toBe("Wrong email or password.");
+    expect(current.engineRoomBusy).toBe(false);
+
+    vi.mocked(agent.engineRoomSignUpStart).mockResolvedValueOnce({ email: "ada@example.com", expiresInSeconds: 600 });
+    vi.mocked(agent.engineRoomSignUpVerify).mockResolvedValueOnce(ENGINE_ROOM_READY);
+    expect(await act(() => current.startEngineRoomSignUp("Ada", "ada@example.com", "pw"))).toMatchObject({ expiresInSeconds: 600 });
+    expect(current.engineRoomError).toBeNull();
+    expect(await act(() => current.verifyEngineRoomSignUp("ada@example.com", "123456"))).toBe(true);
+    expect(agent.engineRoomSignUpVerify).toHaveBeenCalledWith("ada@example.com", "123456", null);
+    expect(current.engineRoomStatus?.status).toBe("ready");
   });
 });
 

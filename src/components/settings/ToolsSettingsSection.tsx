@@ -2,16 +2,17 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Button, Select } from "../ui";
-import { AntigravityIcon, SpinnerIcon, ChatGPTIcon } from "../icons";
+import { AntigravityIcon, SpinnerIcon, ChatGPTIcon, EngineRoomIcon } from "../icons";
 import { useAgent } from "../../context/AgentContext";
 import { AboutYouSettings } from "./AboutYouSettings";
 import { AntigravitySignIn } from "../agent/AntigravitySignIn";
+import { EngineRoomSignIn } from "../agent/EngineRoomSignIn";
 import { ContinueWithChatGPT, ManageUsage, PlanNotice } from "../agent/ChatGPTAccount";
 import { ComputerPermissions } from "../agent/ComputerPermissions";
 import { mod } from "../../lib/platform";
 import * as cliService from "../../services/cli";
 import type { CliStatus } from "../../services/cli";
-import { errorMessage, isAntigravityModel, researchBriefDefault } from "../../services/agent";
+import { errorMessage, modelProvider, researchBriefDefault } from "../../services/agent";
 
 type CliState = {
   status: CliStatus | null;
@@ -184,9 +185,122 @@ function AntigravityIntegrationCard() {
   );
 }
 
+const ENGINE_ROOM_STATUS_LABELS = { ready: "Ready", signed_out: "Signed out", error: "Unavailable" } as const;
+
+function EngineRoomIntegrationCard() {
+  const agent = useAgent();
+  const status = agent.engineRoomStatus;
+  const ready = status?.status === "ready";
+  const statusLabel = agent.engineRoomLoading
+    ? "Checking…"
+    : status
+      ? ENGINE_ROOM_STATUS_LABELS[status.status]
+      : agent.engineRoomError ? ENGINE_ROOM_STATUS_LABELS.error : "Checking…";
+  return (
+    <div className="mt-3 rounded-[10px] border border-border p-4 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <EngineRoomIcon className="w-4.5 h-4.5" />
+          <h3 className="text-sm font-medium">Engine Room</h3>
+        </div>
+        <span className="text-xs text-text-muted">{statusLabel}</span>
+      </div>
+      <p className="text-xs text-text-muted leading-relaxed">
+        Fireworks FAST models through your Engine Room gateway. Use them directly for instant edits, or let ChatGPT
+        and Antigravity plan and hand off edits to fast workers.
+      </p>
+      {status?.detail && <p className="text-xs text-text-muted">{status.detail}</p>}
+      {status?.status === "signed_out" && <EngineRoomSignIn />}
+      {!ready && status?.status !== "signed_out" && agent.engineRoomError && (
+        <p role="alert" className="text-xs text-red-500">{agent.engineRoomError}</p>
+      )}
+      {ready && status.account && (
+        <>
+          <div className="text-xs space-y-1">
+            <p>
+              {status.account.name}
+              <span className="text-text-muted"> · {status.account.email}</span>
+            </p>
+            <p className="text-text-muted">
+              {status.serverUrl.replace(/^https:\/\//, "")} · Web search {status.webSearch ? "on" : "off"}
+            </p>
+          </div>
+          {agent.engineRoomError && <p role="alert" className="text-xs text-red-500">{agent.engineRoomError}</p>}
+          <FastEditorSettings />
+        </>
+      )}
+      {(status ? status.status !== "signed_out" : !!agent.engineRoomError) && (
+        <div className="flex items-center justify-between text-xs">
+          <button
+            type="button"
+            className="text-text-muted hover:text-text"
+            disabled={agent.engineRoomLoading || agent.engineRoomBusy}
+            onClick={() => { void agent.refreshEngineRoomStatus(true); }}
+          >
+            {ready ? "Refresh" : "Try again"}
+          </button>
+          {ready && (
+            <button
+              type="button"
+              className="text-text-muted hover:text-text"
+              disabled={agent.engineRoomBusy}
+              onClick={() => { void agent.signOutEngineRoom(); }}
+            >
+              {agent.engineRoomBusy ? "Signing out…" : "Sign out"}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Whether ChatGPT and Antigravity planners hand edits to an Engine Room model, and which. */
+function FastEditorSettings() {
+  const agent = useAgent();
+  return (
+    <div className="pt-3 border-t border-border border-dashed space-y-3">
+      <label className="flex items-center justify-between gap-4 text-sm font-medium">
+        Fast editor handoff
+        <input
+          type="checkbox"
+          checked={agent.fastEditorHandoff}
+          onChange={(event) => agent.setFastEditorHandoff(event.target.checked)}
+          aria-describedby="fast-editor-description"
+        />
+      </label>
+      <p id="fast-editor-description" className="text-xs text-text-muted leading-relaxed">
+        Let ChatGPT and Antigravity plan changes and delegate substantial edits to Fireworks Fast workers.
+        Tiny fixes and fallbacks stay direct.
+      </p>
+      {agent.fastEditorHandoff && (
+        <div className="space-y-1.5">
+          <label htmlFor="fast-editor-model" className="block text-xs font-medium">Fast editor model</label>
+          <Select
+            id="fast-editor-model"
+            value={agent.fastEditorModel}
+            disabled={!agent.engineRoomModels.length}
+            onChange={(event) => agent.setFastEditorModel(event.target.value)}
+          >
+            {agent.engineRoomModels.length ? (
+              agent.engineRoomModels.map((model) => (
+                <option key={model.id} value={model.id}>{model.label}</option>
+              ))
+            ) : (
+              <option value="">{agent.modelsLoading ? "Loading models…" : "No models available"}</option>
+            )}
+          </Select>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Internet access and the researcher role that does the web work. */
 function InternetAccessSettings() {
   const agent = useAgent();
+  // The researcher is a Codex role, so it runs on ChatGPT models only.
+  const researchModels = agent.models.filter((model) => modelProvider(model.id) === "chatgpt");
   const [defaultBrief, setDefaultBrief] = useState("");
   // What's being typed; null while the field shows the saved brief.
   const [draft, setDraft] = useState<string | null>(null);
@@ -242,15 +356,13 @@ function InternetAccessSettings() {
             <Select
               id="research-model"
               value={agent.researchModel}
-              disabled={!agent.models.some((model) => !isAntigravityModel(model.id))}
+              disabled={!researchModels.length}
               onChange={(event) => agent.setResearchModel(event.target.value)}
             >
-              {agent.models.some((model) => !isAntigravityModel(model.id)) ? (
-                agent.models
-                  .filter((model) => !isAntigravityModel(model.id))
-                  .map((model) => (
-                    <option key={model.id} value={model.id}>{model.label}</option>
-                  ))
+              {researchModels.length ? (
+                researchModels.map((model) => (
+                  <option key={model.id} value={model.id}>{model.label}</option>
+                ))
               ) : (
                 <option value="">
                   {agent.modelsLoading ? "Loading models…" : "Available after signing in"}
@@ -307,6 +419,7 @@ export function ToolsSettingsSection() {
   }, []);
 
   useEffect(() => { void agent.refreshStatus(); }, [agent.refreshStatus]);
+  useEffect(() => { void agent.refreshEngineRoomStatus(true); }, [agent.refreshEngineRoomStatus]);
 
   const handleInstallCli = async () => {
     dispatchCli({ type: "operating" });
@@ -348,16 +461,17 @@ export function ToolsSettingsSection() {
           <button
             type="button"
             className="text-xs text-text-muted hover:text-text"
-            disabled={agent.statusLoading || agent.antigravityLoading}
+            disabled={agent.statusLoading || agent.antigravityLoading || agent.engineRoomLoading}
             onClick={() => {
               void agent.refreshStatus();
               if (agent.antigravityEnabled) void agent.refreshAntigravityStatus?.();
+              void agent.refreshEngineRoomStatus(true);
             }}
           >
             Refresh
           </button>
         </div>
-        <p className="text-sm text-text-muted mb-4">Work alongside Codex or Antigravity in your notes ({mod}J). Edits land directly while your caret stays yours.</p>
+        <p className="text-sm text-text-muted mb-4">Work alongside Codex, Antigravity, or Engine Room in your notes ({mod}J). Edits land directly while your caret stays yours.</p>
         {agent.statusLoading && <div className="flex items-center gap-2 p-3 text-sm text-text-muted"><SpinnerIcon className="w-4 h-4 animate-spin" />Checking your ChatGPT account…</div>}
         {agent.statusError && <p role="alert" className="text-sm text-red-500 mb-3">{agent.statusError}</p>}
         {agent.status && (
@@ -374,6 +488,7 @@ export function ToolsSettingsSection() {
           </div>
         )}
         <AntigravityIntegrationCard />
+        <EngineRoomIntegrationCard />
         <AboutYouSettings />
         <div className="mt-4 rounded-[10px] border border-border p-4 space-y-3">
           <label className="flex items-center justify-between gap-4 text-sm font-medium">

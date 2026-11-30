@@ -16,10 +16,11 @@ export interface ServiceTierInfo {
   name: string;
   description: string;
 }
+export type AgentProvider = "chatgpt" | "antigravity" | "engineroom";
 export interface ModelInfo {
   id: string;
   label: string;
-  provider?: "chatgpt" | "antigravity";
+  provider?: AgentProvider;
   efforts?: string[];
   defaultEffort?: string;
   serviceTiers?: ServiceTierInfo[];
@@ -40,6 +41,26 @@ export interface AntigravityInstallProgress {
 }
 export const isAntigravityModel = (id: string | null | undefined): boolean =>
   typeof id === "string" && id.startsWith("agy:");
+export const isEngineRoomModel = (id: string | null | undefined): boolean =>
+  typeof id === "string" && id.startsWith("er:");
+export const modelProvider = (id: string | null | undefined): AgentProvider =>
+  isEngineRoomModel(id) ? "engineroom" : isAntigravityModel(id) ? "antigravity" : "chatgpt";
+export interface EngineRoomAccount {
+  name: string;
+  email: string;
+}
+export interface EngineRoomStatus {
+  status: "ready" | "signed_out" | "error";
+  /** The gateway signed in to, or the one the next sign-in goes to. */
+  serverUrl: string;
+  account: EngineRoomAccount | null;
+  webSearch: boolean;
+  detail: string | null;
+}
+export interface EngineRoomSignUpChallenge {
+  email: string;
+  expiresInSeconds: number;
+}
 export interface RunContext {
   noteId: string;
   noteTitle: string;
@@ -66,6 +87,8 @@ export interface StartRunRequest {
   researchBrief: string | null;
   /** The skill the user invoked with `/name`, loaded into the request. */
   skill?: string;
+  /** Engine Room model that editing subagents run on; null keeps edits with the planner. */
+  fastEditorModel?: string | null;
   context: RunContext;
 }
 export type AgentErrorKind = "auth" | "usage_limit" | "not_eligible" | "other";
@@ -275,11 +298,24 @@ export const onAntigravityInstallProgress = (
   );
 export const setupComputerPermissions = (permission: ComputerPermission) =>
   invoke<string>("agent_computer_permissions", { permission });
-export const listModels = (includeAntigravity = false) =>
-  invoke<ModelInfo[]>(
-    "agent_list_models",
-    includeAntigravity ? { includeAntigravity: true } : undefined,
-  );
+export const listModels = (includeAntigravity = false, includeEngineroom = false) =>
+  invoke<ModelInfo[]>("agent_list_models", { includeAntigravity, includeEngineroom });
+/** `refresh` asks the gateway for the account and its capabilities; otherwise the saved session answers. */
+export const getEngineRoomStatus = (refresh = false) =>
+  invoke<EngineRoomStatus>("engineroom_status", { refresh });
+export const engineRoomSignIn = (email: string, password: string, serverUrl: string | null = null) =>
+  invoke<EngineRoomStatus>("engineroom_sign_in", { email, password, serverUrl });
+/** Emails a verification code; `engineRoomSignUpVerify` finishes the account with it. */
+export const engineRoomSignUpStart = (
+  name: string,
+  email: string,
+  password: string,
+  inviteCode: string | null = null,
+  serverUrl: string | null = null,
+) => invoke<EngineRoomSignUpChallenge>("engineroom_sign_up_start", { name, email, password, inviteCode, serverUrl });
+export const engineRoomSignUpVerify = (email: string, code: string, serverUrl: string | null = null) =>
+  invoke<EngineRoomStatus>("engineroom_sign_up_verify", { email, code, serverUrl });
+export const engineRoomSignOut = () => invoke<EngineRoomStatus>("engineroom_sign_out");
 export const startRun = (request: StartRunRequest) =>
   invoke<{ runId: string }>("agent_start_run", { request });
 /** Hands the working agent a message without stopping it. */

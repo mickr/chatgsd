@@ -69,6 +69,9 @@ export interface Settings {
   agentResearchModel?: string;
   agentResearchBrief?: string;
   agentAntigravityEnabled?: boolean;
+  /** Unset means on: ChatGPT and Antigravity planners hand substantial edits to an Engine Room model. */
+  agentFastEditorHandoff?: boolean;
+  agentFastEditorModel?: string;
   ignoredPatterns?: string[];
   customColorsLight?: CustomColors;
   customColorsDark?: CustomColors;

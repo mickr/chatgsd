@@ -35,6 +35,9 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: Root;
 let container: HTMLDivElement;
 let editor: Editor;
+const ENGINE_ROOM_SIGNED_OUT = {
+  status: "signed_out", serverUrl: "https://engineroom.sh", account: null, webSearch: false, detail: null,
+};
 
 function Workspace() {
   const [open, setOpen] = useState(false);
@@ -96,6 +99,8 @@ beforeEach(() => {
     stop: vi.fn().mockResolvedValue(undefined), startCompanion: vi.fn().mockResolvedValue(undefined),
     pendingQuestion: null, coediting: true, openRequest: false, companionChecking: false,
     writingFocus: null, writingTarget: null, writingSuggestion: null, writingStarters: [],
+    engineRoomStatus: ENGINE_ROOM_SIGNED_OUT, engineRoomLoading: false, engineRoomModels: [],
+    fastEditorHandoff: true, fastEditorModel: "", refreshEngineRoomStatus: vi.fn(),
   };
   state.skills = [];
   act(() => root.render(<Workspace />));
@@ -354,6 +359,23 @@ it("offers a runtime retry rather than sign-in when Codex cannot start", () => {
   const retry = buttons.find(button => button.textContent === "Try again")!;
   act(() => retry.click());
   expect(refreshStatus).toHaveBeenCalledOnce();
+  expect(state.agent.refreshEngineRoomStatus).toHaveBeenCalledOnce();
+});
+
+it("lets a writer signed in only to Engine Room chat without a ChatGPT sign-in", () => {
+  state.agent.status = { status: "signed_out", detail: null, account: null };
+  state.agent.engineRoomStatus = { ...ENGINE_ROOM_SIGNED_OUT, status: "ready", account: { name: "Ada", email: "ada@example.com" } };
+  state.agent.model = "er:deepseek-v4p1-flash";
+  state.agent.models = [{ id: "er:deepseek-v4p1-flash", label: "DeepSeek V4.1 Flash", provider: "engineroom" }];
+  state.agent.engineRoomModels = state.agent.models;
+  state.agent.fastEditorModel = "er:deepseek-v4p1-flash";
+  const input = openPanel();
+  expect(container.textContent).not.toContain("Sign in with ChatGPT");
+  expect(container.textContent).toContain("Using Engine Room");
+  expect(container.querySelector('[aria-label="Agent model"] [data-provider]')!.getAttribute("data-provider")).toBe("engineroom");
+  expect(input.disabled).toBe(false);
+  // No reason holds the composer back.
+  expect(container.querySelector('.agent-panel-composer p[role="status"]')).toBeNull();
 });
 
 function openPanel() {

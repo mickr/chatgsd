@@ -343,6 +343,31 @@ export interface AgentContextValue {
   signInAntigravity: () => Promise<void>;
   completeAntigravitySignIn: (code: string) => Promise<void>;
   cancelAntigravitySignIn: () => Promise<void>;
+  engineRoomStatus: agent.EngineRoomStatus | null;
+  engineRoomLoading: boolean;
+  engineRoomError: string | null;
+  /** Signing in, creating an account, or signing out of Engine Room. */
+  engineRoomBusy: boolean;
+  /** `refresh` checks the session with the gateway instead of reading the saved one. */
+  refreshEngineRoomStatus: (refresh?: boolean) => Promise<void>;
+  signInEngineRoom: (email: string, password: string, serverUrl?: string | null) => Promise<boolean>;
+  /** Emails a verification code; null when the gateway refused. */
+  startEngineRoomSignUp: (
+    name: string,
+    email: string,
+    password: string,
+    inviteCode?: string | null,
+    serverUrl?: string | null,
+  ) => Promise<agent.EngineRoomSignUpChallenge | null>;
+  verifyEngineRoomSignUp: (email: string, code: string, serverUrl?: string | null) => Promise<boolean>;
+  signOutEngineRoom: () => Promise<void>;
+  engineRoomModels: agent.ModelInfo[];
+  /** ChatGPT and Antigravity planners hand substantial edits to `fastEditorModel`. */
+  fastEditorHandoff: boolean;
+  setFastEditorHandoff: (enabled: boolean) => void;
+  /** The saved fast editor if Engine Room still lists it, else its first model; empty while none is listed. */
+  fastEditorModel: string;
+  setFastEditorModel: (model: string) => void;
   /** The current note's unanswered ask_user question while its run is active. */
   pendingQuestion: QuestionItem | null;
   answerQuestion: (answer: QuestionAnswer) => Promise<void>;
@@ -462,6 +487,12 @@ export function AgentProvider({
     useState<agent.AntigravityInstallProgress | null>(null);
   const [antigravitySigningIn, setAntigravitySigningIn] = useState(false);
   const [antigravityAuthUrl, setAntigravityAuthUrl] = useState<string | null>(null);
+  const [engineRoomStatus, setEngineRoomStatus] = useState<agent.EngineRoomStatus | null>(null);
+  const [engineRoomLoading, setEngineRoomLoading] = useState(false);
+  const [engineRoomError, setEngineRoomError] = useState<string | null>(null);
+  const [engineRoomBusy, setEngineRoomBusy] = useState(false);
+  const [fastEditorHandoff, updateFastEditorHandoff] = useState(true);
+  const [savedFastEditorModel, setSavedFastEditorModel] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [computerAccess, updateComputerAccess] = useState(true);
   const [webAccess, updateWebAccess] = useState(true);
@@ -510,15 +541,22 @@ export function AgentProvider({
     },
     [],
   );
+  const codexReady = status?.status === "ready";
+  const antigravityReady = antigravityEnabled && antigravityStatus?.status === "ready";
+  const engineRoomReady = engineRoomStatus?.status === "ready";
+  const ready = codexReady || antigravityReady || engineRoomReady;
   const activeModel = models.some((item) => item.id === savedModel)
     ? (savedModel ?? "")
     : (models[0]?.id ?? "");
-  const usingAntigravityMemory =
-    antigravityEnabled &&
-    antigravityStatus?.status === "ready" &&
-    (agent.isAntigravityModel(activeModel) ||
-      (!status?.account?.email && agent.isAntigravityModel(savedModel)));
-  const email = usingAntigravityMemory ? "antigravity" : status?.account?.email;
+  // Working memory belongs to the engine the conversation runs on. Before the
+  // model list arrives, a saved model stands in when ChatGPT has no account.
+  const memoryProvider = agent.modelProvider(activeModel) !== "chatgpt" || status?.account?.email
+    ? agent.modelProvider(activeModel)
+    : agent.modelProvider(savedModel);
+  const email =
+    memoryProvider === "antigravity" && antigravityReady ? "antigravity"
+      : memoryProvider === "engineroom" && engineRoomReady ? "engineroom"
+        : status?.account?.email;
   const noteId = currentNote?.id;
   const memoryScope = JSON.stringify([notesFolder, noteId, email]);
   const [savedMemory, setSavedMemory] = useState<{ scope: string; value: agent.NoteMemory } | null>(null);
@@ -653,9 +691,30 @@ export function AgentProvider({
       setAntigravityLoading(false);
     }
   }, []);
+  const refreshEngineRoomStatus = useCallback(async (refresh = false) => {
+    setEngineRoomLoading(true);
+    setEngineRoomError(null);
+    try {
+      setEngineRoomStatus(await agent.getEngineRoomStatus(refresh));
+    } catch (error) {
+      setEngineRoomError(agent.errorMessage(error));
+    } finally {
+      setEngineRoomLoading(false);
+    }
+  }, []);
   useEffect(() => {
     if (open) void refreshStatus();
   }, [open, refreshStatus]);
+  // An auth error may be Engine Room's (its model or a fast editor), which the
+  // backend has already signed out; reading the saved session shows that.
+  const refreshAccounts = useCallback(() => {
+    void refreshStatus();
+    void refreshEngineRoomStatus();
+  }, [refreshStatus, refreshEngineRoomStatus]);
+  // The saved session answers without the network, so mount reads it too.
+  useEffect(() => {
+    void refreshEngineRoomStatus();
+  }, [open, refreshEngineRoomStatus]);
   useEffect(() => {
     if (antigravityEnabled) void refreshAntigravityStatus();
   }, [antigravityEnabled, open, refreshAntigravityStatus]);
@@ -666,6 +725,8 @@ export function AgentProvider({
     updatePriorityMode(false);
     setSavedResearchModel(null);
     updateResearchBrief(null);
+    updateFastEditorHandoff(true);
+    setSavedFastEditorModel(null);
     setCoeditingSession(null);
     setWritingSuggestion(null);
     setWritingOffer(null);
@@ -697,6 +758,8 @@ export function AgentProvider({
         setSavedResearchModel(settings.agentResearchModel ?? null);
         updateResearchBrief(settings.agentResearchBrief ?? null);
         updateAntigravityEnabled(settings.agentAntigravityEnabled ?? false);
+        updateFastEditorHandoff(settings.agentFastEditorHandoff ?? true);
+        setSavedFastEditorModel(settings.agentFastEditorModel ?? null);
         updateWidth(
           clampPanelWidth(settings.agentPanelWidthPx ?? PANEL_DEFAULT),
         );
@@ -711,9 +774,6 @@ export function AgentProvider({
       active = false;
     };
   }, [notesFolder, editorRef]);
-  const codexReady = status?.status === "ready";
-  const antigravityReady = antigravityEnabled && antigravityStatus?.status === "ready";
-  const ready = codexReady || antigravityReady;
   const documentSession: number | undefined = editor?.storage.scratchDocument.session;
   // An open panel follows quietly; a message, Resume or Pause decides it for this document.
   const coediting = documentSession !== undefined && codexReady &&
@@ -753,7 +813,7 @@ export function AgentProvider({
     }
     setModelsLoading(true);
     agent
-      .listModels(antigravityReady)
+      .listModels(antigravityReady, engineRoomReady)
       .then((result) => {
         if (active) setModels(result);
       })
@@ -766,7 +826,7 @@ export function AgentProvider({
     return () => {
       active = false;
     };
-  }, [ready, codexReady, antigravityReady, modelsRequest]);
+  }, [ready, codexReady, antigravityReady, engineRoomReady, modelsRequest]);
   // A saved model the account can no longer use falls back to the first listed.
   const model = models.some((item) => item.id === savedModel)
     ? (savedModel ?? "")
@@ -786,12 +846,19 @@ export function AgentProvider({
   const priorityDescription = priorityTier?.description || null;
   // Research defaults to Luna, the light model, when the account lists one.
   const codexModels = useMemo(
-    () => models.filter((item) => !agent.isAntigravityModel(item.id)),
+    () => models.filter((item) => agent.modelProvider(item.id) === "chatgpt"),
     [models],
   );
   const researchModel = codexModels.some((item) => item.id === savedResearchModel)
     ? (savedResearchModel ?? "")
     : (codexModels.find((item) => item.id.includes("luna"))?.id ?? codexModels[0]?.id ?? "");
+  const engineRoomModels = useMemo(
+    () => models.filter((item) => agent.isEngineRoomModel(item.id)),
+    [models],
+  );
+  const fastEditorModel = engineRoomModels.some((item) => item.id === savedFastEditorModel)
+    ? (savedFastEditorModel ?? "")
+    : (engineRoomModels[0]?.id ?? "");
   useEffect(() => {
     if (!editor) return;
     let previous: { noteId: string | null; session: number } | null = null;
@@ -991,7 +1058,7 @@ export function AgentProvider({
           setCoeditingSession((session) => session?.documentSession === run.binding.documentSession ? haltedSession(run.binding.documentSession) : session);
         if ((event.type === "error" || event.stopReason === "cancelled") && reviewedPassages.current.session === run.binding.documentSession)
           reviewedPassages.current.passages = [];
-        if (event.type === "error" && event.kind === "auth") void refreshStatus();
+        if (event.type === "error" && event.kind === "auth") refreshAccounts();
         return;
       }
       updateConversation(run.noteId, (conversation) => {
@@ -1177,10 +1244,10 @@ export function AgentProvider({
               ? { ...conversation, items: conversation.items.slice(0, -1) } : conversation);
         saveConversation(run.noteId);
         if (event.type === "error" && event.kind === "auth")
-          void refreshStatus();
+          refreshAccounts();
       }
     },
-    [editorRef, refreshStatus, saveConversation, updateConversation, publishWritingOffer, recordTrace],
+    [editorRef, refreshAccounts, saveConversation, updateConversation, publishWritingOffer, recordTrace],
   );
   const processTool = useCallback(
     async (request: agent.ToolRequest) => {
@@ -1400,9 +1467,14 @@ export function AgentProvider({
       runs.current.set(temporaryId, run);
       const sessionId =
         conversationsRef.current[binding.noteId]?.sessionId ?? null;
-      const routedModel = options.route === "fast" && !agent.isAntigravityModel(model)
+      const routedModel = options.route === "fast" && agent.modelProvider(model) === "chatgpt"
         ? models.find((item) => item.id.includes("luna"))?.id ?? model
         : model;
+      // Check-ins never edit, and an Engine Room model makes its own edits.
+      const fastEditor = !readOnly && fastEditorHandoff && engineRoomReady && fastEditorModel &&
+        !agent.isEngineRoomModel(routedModel)
+        ? fastEditorModel
+        : null;
       const routedModelInfo = models.find((item) => item.id === routedModel);
       const routedEffort =
         !readOnly && effort && routedModelInfo?.efforts?.includes(effort)
@@ -1463,6 +1535,7 @@ export function AgentProvider({
           researchModel: mode === "companion" ? routedModel || null : researchModel || null,
           researchBrief,
           ...(!readOnly && options.skill ? { skill: options.skill } : {}),
+          fastEditorModel: fastEditor,
           context,
         });
         if (runs.current.get(temporaryId) !== run) {
@@ -1519,6 +1592,9 @@ export function AgentProvider({
       models,
       researchModel,
       researchBrief,
+      fastEditorHandoff,
+      engineRoomReady,
+      fastEditorModel,
       processEvent,
       processTool,
       ready,
@@ -1728,6 +1804,54 @@ export function AgentProvider({
       // Ignore cancel errors when no session is active.
     }
   }, []);
+  /** Runs one Engine Room account step, keeping its error for the form that started it. */
+  const engineRoomStep = useCallback(async <T,>(step: () => Promise<T>): Promise<T | null> => {
+    setEngineRoomBusy(true);
+    setEngineRoomError(null);
+    try {
+      return await step();
+    } catch (error) {
+      setEngineRoomError(agent.errorMessage(error));
+      return null;
+    } finally {
+      setEngineRoomBusy(false);
+    }
+  }, []);
+  const enterEngineRoom = useCallback(async (start: () => Promise<agent.EngineRoomStatus>) => {
+    const next = await engineRoomStep(start);
+    if (!next) return false;
+    setEngineRoomStatus(next);
+    if (next.status !== "ready") return false;
+    toast.success("Signed in to Engine Room");
+    return true;
+  }, [engineRoomStep]);
+  const signInEngineRoom = useCallback(
+    (email: string, password: string, serverUrl: string | null = null) =>
+      enterEngineRoom(() => agent.engineRoomSignIn(email, password, serverUrl)),
+    [enterEngineRoom],
+  );
+  const startEngineRoomSignUp = useCallback(
+    (name: string, email: string, password: string, inviteCode: string | null = null, serverUrl: string | null = null) =>
+      engineRoomStep(() => agent.engineRoomSignUpStart(name, email, password, inviteCode, serverUrl)),
+    [engineRoomStep],
+  );
+  const verifyEngineRoomSignUp = useCallback(
+    (email: string, code: string, serverUrl: string | null = null) =>
+      enterEngineRoom(() => agent.engineRoomSignUpVerify(email, code, serverUrl)),
+    [enterEngineRoom],
+  );
+  const signOutEngineRoom = useCallback(async () => {
+    const next = await engineRoomStep(agent.engineRoomSignOut);
+    if (next) setEngineRoomStatus(next);
+  }, [engineRoomStep]);
+  const setFastEditorHandoff = useCallback((enabled: boolean) => {
+    updateFastEditorHandoff(enabled);
+    persist({ agentFastEditorHandoff: enabled });
+  }, [persist]);
+  const setFastEditorModel = useCallback((next: string) => {
+    setSavedFastEditorModel(next);
+    persist({ agentFastEditorModel: next });
+  }, [persist]);
   const setResearchModel = useCallback((next: string) => {
     setSavedResearchModel(next);
     persist({ agentResearchModel: next });
@@ -2529,6 +2653,20 @@ export function AgentProvider({
       signInAntigravity,
       completeAntigravitySignIn,
       cancelAntigravitySignIn,
+      engineRoomStatus,
+      engineRoomLoading,
+      engineRoomError,
+      engineRoomBusy,
+      refreshEngineRoomStatus,
+      signInEngineRoom,
+      startEngineRoomSignUp,
+      verifyEngineRoomSignUp,
+      signOutEngineRoom,
+      engineRoomModels,
+      fastEditorHandoff,
+      setFastEditorHandoff,
+      fastEditorModel,
+      setFastEditorModel,
       pendingQuestion,
       answerQuestion,
       coediting,
@@ -2627,6 +2765,20 @@ export function AgentProvider({
       signInAntigravity,
       completeAntigravitySignIn,
       cancelAntigravitySignIn,
+      engineRoomStatus,
+      engineRoomLoading,
+      engineRoomError,
+      engineRoomBusy,
+      refreshEngineRoomStatus,
+      signInEngineRoom,
+      startEngineRoomSignUp,
+      verifyEngineRoomSignUp,
+      signOutEngineRoom,
+      engineRoomModels,
+      fastEditorHandoff,
+      setFastEditorHandoff,
+      fastEditorModel,
+      setFastEditorModel,
       pendingQuestion,
       answerQuestion,
       coediting,

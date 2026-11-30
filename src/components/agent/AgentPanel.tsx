@@ -1,6 +1,7 @@
 import { WorkingMemory } from "./WorkingMemory";
 import { McpServices } from "./McpServices";
 import { AntigravitySignIn } from "./AntigravitySignIn";
+import { EngineRoomSignIn } from "./EngineRoomSignIn";
 import {
   useCallback,
   useEffect,
@@ -39,6 +40,7 @@ import {
   AntigravityIcon,
   ChatGPTIcon,
   CheckIcon,
+  EngineRoomIcon,
   BookIcon,
   ArrowUpToLineIcon,
   EyeIcon,
@@ -68,7 +70,7 @@ import { AgentActions, type AgentAction } from "./AgentActions";
 import { WritingOfferCard, WritingOfferContext, hasWritingOfferCard, type WritingOfferControls } from "./WritingOfferCard";
 import { surfaceFromRecord, TraceLookupContext, TraceReopenContext } from "./ui/writingOfferContext";
 import { mapStepBlock, writingOfferChatText, type WritingRequest } from "../../lib/agent/writingOffers";
-import { isAntigravityModel } from "../../services/agent";
+import { modelProvider } from "../../services/agent";
 import { confidentIntent, inlineAgentPrompt, leavesRequestOpen, routeMessage, type ResponseMode } from "../../lib/agent/inlineDecision";
 import { agentPresence, displayInstruction } from "./InlineAgentActivity";
 import { InlineAgentFace } from "./InlineAgentFace";
@@ -249,29 +251,35 @@ export function AgentPanel({
   const draft = currentNote ? (drafts[currentNote.id] ?? "") : "";
   const codexReady = status?.status === "ready";
   const antigravityReady = !!agent.antigravityEnabled && agent.antigravityStatus?.status === "ready";
-  const anyReady = codexReady || antigravityReady;
-  const usingAntigravity = isAntigravityModel(agent.model);
+  const engineRoomReady = agent.engineRoomStatus?.status === "ready";
+  const anyReady = codexReady || antigravityReady || engineRoomReady;
+  const provider = modelProvider(agent.model);
+  const fastEditorLabel = engineRoomReady
+    ? agent.engineRoomModels.find((model) => model.id === agent.fastEditorModel)?.label
+    : undefined;
   const needsPlanNotice =
-    !usingAntigravity && status?.account?.planUsage && !status.account.planNoticeSeen;
-  const showChatGptSignIn = status?.status === "signed_out" && !antigravityReady;
+    provider === "chatgpt" && status?.account?.planUsage && !status.account.planNoticeSeen;
+  const showChatGptSignIn = status?.status === "signed_out" && !antigravityReady && !engineRoomReady;
   const reason = !currentNote
     ? "Open a note to start a conversation."
-    : !anyReady && (agent.statusLoading || agent.antigravityLoading)
-      ? agent.antigravityEnabled && !agent.statusLoading
+    : !anyReady && agent.statusLoading
+      ? "Checking your ChatGPT account…"
+      : !anyReady && agent.antigravityEnabled && agent.antigravityLoading
         ? "Checking Antigravity…"
-        : "Checking your ChatGPT account…"
-      : !anyReady && !status
-        ? (agent.statusError ?? "ChatGPT is unavailable. Try again.")
-        : !anyReady
-          ? (status?.detail ??
-            (status?.status === "signed_out"
-              ? "Sign in with ChatGPT to get started."
-              : "Codex is unavailable. Try again."))
-          : needsPlanNotice
-            ? "Confirm ChatGPT plan use above to continue."
-            : agent.modelsLoading
-              ? "Loading models…"
-              : agent.modelsError;
+        : !anyReady && agent.engineRoomLoading
+          ? "Checking Engine Room…"
+          : !anyReady && !status
+            ? (agent.statusError ?? "ChatGPT is unavailable. Try again.")
+            : !anyReady
+              ? (status?.detail ??
+                (status?.status === "signed_out"
+                  ? "Sign in with ChatGPT to get started."
+                  : "Codex is unavailable. Try again."))
+              : needsPlanNotice
+                ? "Confirm ChatGPT plan use above to continue."
+                : agent.modelsLoading
+                  ? "Loading models…"
+                  : agent.modelsError;
   useEffect(() => {
     const editor = agent.editor;
     if (!editor) {
@@ -485,7 +493,7 @@ export function AgentPanel({
       }
       const session = editor.storage.scratchDocument.session;
       agent.prepareCompanionMessage();
-      const decision = codexReady && !usingAntigravity && !skill && !mode
+      const decision = codexReady && provider === "chatgpt" && !skill && !mode
         ? await routeMessage(editor, text, conversation.items)
         : null;
       // The note changed while routing: this message was never meant for the new one.
@@ -624,6 +632,8 @@ export function AgentPanel({
             supportsPriority={!!agent.supportsPriority}
             priorityDescription={agent.priorityDescription ?? null}
             onTogglePriority={agent.setPriorityMode}
+            fastEditor={fastEditorLabel ? { enabled: agent.fastEditorHandoff, label: fastEditorLabel } : null}
+            onToggleFastEditor={agent.setFastEditorHandoff}
           />
           <DropdownMenu.Root>
             <Tooltip content="Earlier conversations">
@@ -817,10 +827,15 @@ export function AgentPanel({
           {conversation.error && (
             <section role="alert" className="agent-panel-error">
               <div className="flex items-center gap-2 text-xs font-medium">
-                {usingAntigravity ? (
+                {provider === "antigravity" ? (
                   <>
                     <AntigravityIcon className="w-4 h-4 text-[#4f7cff] dark:text-[#7aa2ff]" />
                     Antigravity
+                  </>
+                ) : provider === "engineroom" ? (
+                  <>
+                    <EngineRoomIcon className="w-4 h-4 text-[#7c3aed] dark:text-[#a78bfa]" />
+                    Engine Room
                   </>
                 ) : (
                   <>
@@ -850,8 +865,10 @@ export function AgentPanel({
               ) : conversation.error.kind === "usage_limit" ? (
                 <ManageUsage primary />
               ) : conversation.error.kind === "auth" ? (
-                usingAntigravity ? (
+                provider === "antigravity" ? (
                   <AntigravitySignIn />
+                ) : provider === "engineroom" ? (
+                  <EngineRoomSignIn />
                 ) : (
                   <ContinueWithChatGPT />
                 )
@@ -943,6 +960,7 @@ export function AgentPanel({
                 else {
                   void agent.refreshStatus();
                   if (agent.antigravityEnabled) void agent.refreshAntigravityStatus?.();
+                  void agent.refreshEngineRoomStatus();
                 }
               }}
             >
@@ -1101,9 +1119,13 @@ export function AgentPanel({
               </div>
             </div>
           </div>
-          {usingAntigravity ? (
+          {provider === "antigravity" ? (
             <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[10px] text-text-muted">
               <span>Using Antigravity plan</span>
+            </div>
+          ) : provider === "engineroom" ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[10px] text-text-muted">
+              <span>Using Engine Room</span>
             </div>
           ) : status?.account?.planUsage && (
             <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[10px] text-text-muted">

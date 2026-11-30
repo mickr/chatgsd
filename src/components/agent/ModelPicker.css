@@ -84,6 +84,16 @@
   color: #7aa2ff;
 }
 
+.model-picker-provider-glyph[data-provider="engineroom"],
+.model-picker-meta-item[data-fast-editor="true"] {
+  color: #7c3aed;
+}
+
+.dark .model-picker-provider-glyph[data-provider="engineroom"],
+.dark .model-picker-meta-item[data-fast-editor="true"] {
+  color: #a78bfa;
+}
+
 .model-picker-name {
   min-width: 0;
   flex: 1;
@@ -239,10 +249,9 @@
     0 0 0 1px rgba(250, 249, 249, 0.06);
 }
 
-/* Provider segmented switcher */
+/* Provider segmented switcher: equal tabs, except one whose label needs more never wraps or clips. */
 .model-picker-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   gap: 2px;
   padding: 3px;
   margin-bottom: 6px;
@@ -251,12 +260,14 @@
 }
 
 .model-picker-tab {
+  flex: 1 1 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   height: 26px;
   padding: 0 8px;
+  white-space: nowrap;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -288,6 +299,14 @@
 
 .dark .model-picker-tab[data-provider="antigravity"][data-active="true"] svg {
   color: #7aa2ff;
+}
+
+.model-picker-tab[data-provider="engineroom"][data-active="true"] svg {
+  color: #7c3aed;
+}
+
+.dark .model-picker-tab[data-provider="engineroom"][data-active="true"] svg {
+  color: #a78bfa;
 }
 
 /* Model list */
@@ -546,6 +565,33 @@
 
 .model-picker-priority-row[data-active="true"] .model-picker-switch-thumb {
   transform: translateX(13px);
+}
+
+/* Fast editor handoff: the priority row in Engine Room violet. */
+.model-picker-priority-row[data-tone="fast"][data-active="true"] {
+  background: color-mix(in srgb, #8b5cf6 9%, transparent);
+  border-color: color-mix(in srgb, #8b5cf6 24%, transparent);
+}
+
+.dark .model-picker-priority-row[data-tone="fast"][data-active="true"] {
+  background: color-mix(in srgb, #8b5cf6 12%, transparent);
+  border-color: color-mix(in srgb, #a78bfa 22%, transparent);
+}
+
+.model-picker-priority-row[data-tone="fast"][data-active="true"] .model-picker-priority-badge {
+  background: color-mix(in srgb, #8b5cf6 18%, transparent);
+  color: #6d28d9;
+  box-shadow: 0 0 12px color-mix(in srgb, #8b5cf6 20%, transparent);
+}
+
+.dark .model-picker-priority-row[data-tone="fast"][data-active="true"] .model-picker-priority-badge {
+  background: color-mix(in srgb, #a78bfa 18%, transparent);
+  color: #a78bfa;
+  box-shadow: 0 0 14px color-mix(in srgb, #8b5cf6 24%, transparent);
+}
+
+.model-picker-priority-row[data-tone="fast"][data-active="true"] .model-picker-switch {
+  background: #8b5cf6;
 }
 
 @media (prefers-reduced-motion: reduce) {
