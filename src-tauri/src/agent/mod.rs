@@ -5,6 +5,7 @@ mod compaction;
 mod computer;
 pub mod computer_permissions;
 pub mod conversations;
+pub mod engineroom;
 pub mod events;
 pub mod expression;
 pub mod note_edits;
@@ -51,6 +52,35 @@ pub struct RunContext {
     /// Parent run's model and service tier, inherited by subagents when unset.
     pub model: Option<String>,
     pub service_tier: Option<String>,
+    /// Engine Room model that editing subagents run on when the planner names
+    /// none. Set only for a Codex or Antigravity run with Engine Room ready.
+    pub fast_editor_model: Option<String>,
+}
+
+/// The engine a model ID runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Provider {
+    Codex,
+    Antigravity,
+    EngineRoom,
+}
+
+pub(super) fn provider_for(model: Option<&str>) -> Provider {
+    if engineroom::is_model(model) {
+        Provider::EngineRoom
+    } else if antigravity::is_model(model) {
+        Provider::Antigravity
+    } else {
+        Provider::Codex
+    }
+}
+
+/// The fast editor a run hands edits to: an Engine Room model, for a planner
+/// on another engine that can edit, while Engine Room is signed in.
+fn fast_editor_for(requested: Option<String>, read_only: bool, planner: Provider, engine_room_ready: bool) -> Option<String> {
+    requested.filter(|model| {
+        engineroom::is_model(Some(model)) && !read_only && planner != Provider::EngineRoom && engine_room_ready
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -132,6 +162,8 @@ pub struct StartRunRequest {
     research_brief: Option<String>,
     #[serde(default)]
     skill: Option<String>,
+    #[serde(default)]
+    fast_editor_model: Option<String>,
     context: RequestContext,
 }
 #[derive(Serialize)]
@@ -226,6 +258,7 @@ pub async fn agent_status(app: tauri::AppHandle) -> AgentStatus {
 pub async fn agent_list_models(
     app: tauri::AppHandle,
     include_antigravity: Option<bool>,
+    include_engineroom: Option<bool>,
 ) -> Result<Vec<ModelInfo>, String> {
     let mut models = Vec::new();
     let mut errors = Vec::new();
@@ -235,6 +268,12 @@ pub async fn agent_list_models(
     }
     if include_antigravity.unwrap_or(false) {
         match antigravity::list_models(&app).await {
+            Ok(list) => models.extend(list),
+            Err(error) => errors.push(error),
+        }
+    }
+    if include_engineroom.unwrap_or(false) {
+        match engineroom::client::list_models(&app).await {
             Ok(list) => models.extend(list),
             Err(error) => errors.push(error),
         }
@@ -294,13 +333,17 @@ pub async fn agent_start_run(
     let model = request.model.filter(|m| !m.is_empty());
     let effort = request.effort.filter(|e| !e.is_empty());
     let service_tier = request.service_tier.filter(|tier| !tier.is_empty());
+    let provider = provider_for(model.as_deref());
+    let wants_fast_editor = request.fast_editor_model.as_deref().is_some_and(|m| engineroom::is_model(Some(m)));
+    let engine_room_ready = wants_fast_editor && engineroom::auth::is_ready(&app).await;
+    let fast_editor_model = fast_editor_for(request.fast_editor_model, request.read_only, provider, engine_room_ready);
     let ctx = RunContext {
         run_id: run_id.clone(),
         note_id: request.context.note_id,
         note_title: request.context.note_title,
         selection: request.context.selection,
         read_only: request.read_only,
-        computer_access: request.computer_access && !request.read_only,
+        computer_access: request.computer_access && !request.read_only && provider != Provider::EngineRoom,
         web_access: request.web_access,
         research_model: request.research_model.filter(|model| !model.is_empty()),
         research_brief: request
@@ -314,11 +357,11 @@ pub async fn agent_start_run(
             .filter(|name| !name.is_empty() && !request.read_only),
         model: model.clone(),
         service_tier: service_tier.clone(),
+        fast_editor_model,
         notes_folder,
     };
     let task_ctx = ctx.clone();
     let task_app = app.clone();
-    let use_antigravity = antigravity::is_model(model.as_deref());
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
     // The gate ensures tools cannot arrive before the run and its context are registered.
     let (start, ready) = tokio::sync::oneshot::channel();
@@ -328,32 +371,38 @@ pub async fn agent_start_run(
             return;
         }
         let computer = computer::start_for_run(&task_app, &task_ctx).await;
-        let result = if use_antigravity {
-            antigravity::run(
-                task_app.clone(),
-                task_ctx.clone(),
-                antigravity::TurnOptions { model, effort },
-                request.session_id,
-                request.prompt,
-                computer.clone(),
-                cancel_rx,
-            )
-            .await
-        } else {
-            codex::run(
-                task_app.clone(),
-                task_ctx.clone(),
-                codex::TurnOptions {
-                    model,
-                    effort,
-                    service_tier,
-                },
-                request.session_id,
-                request.prompt,
-                computer.clone(),
-                steered,
-            )
-            .await
+        let result = match provider {
+            Provider::EngineRoom => {
+                engineroom::run(task_app.clone(), task_ctx.clone(), model, request.session_id, request.prompt, cancel_rx).await
+            }
+            Provider::Antigravity => {
+                antigravity::run(
+                    task_app.clone(),
+                    task_ctx.clone(),
+                    antigravity::TurnOptions { model, effort },
+                    request.session_id,
+                    request.prompt,
+                    computer.clone(),
+                    cancel_rx,
+                )
+                .await
+            }
+            Provider::Codex => {
+                codex::run(
+                    task_app.clone(),
+                    task_ctx.clone(),
+                    codex::TurnOptions {
+                        model,
+                        effort,
+                        service_tier,
+                    },
+                    request.session_id,
+                    request.prompt,
+                    computer.clone(),
+                    steered,
+                )
+                .await
+            }
         };
         computer::shutdown_shared(computer).await;
         let state = task_app.state::<AgentState>();
@@ -387,7 +436,8 @@ pub async fn agent_start_run(
             run_id.clone(),
             Run {
                 task,
-                cancel: use_antigravity.then_some(cancel_tx),
+                // Codex runs stop by abort; the others stop their stream on this signal.
+                cancel: (provider != Provider::Codex).then_some(cancel_tx),
                 context: ctx,
                 steer,
             },
@@ -441,4 +491,30 @@ pub fn agent_tool_respond(
     state
         .bridge
         .respond(&request_id, tools::ToolOutput { ok, text: output });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_route_to_the_engine_their_prefix_names() {
+        assert_eq!(provider_for(Some("er:glm-5p3-fast")), Provider::EngineRoom);
+        assert_eq!(provider_for(Some(engineroom::DEFAULT_MODEL_ID)), Provider::EngineRoom);
+        assert_eq!(provider_for(Some("agy:gemini-3-pro")), Provider::Antigravity);
+        assert_eq!(provider_for(Some("gpt-5.5")), Provider::Codex);
+        assert_eq!(provider_for(None), Provider::Codex);
+    }
+
+    #[test]
+    fn only_an_editing_planner_on_another_engine_gets_a_ready_fast_editor() {
+        let fast = || Some("er:glm-5p3-fast".to_owned());
+        assert_eq!(fast_editor_for(fast(), false, Provider::Codex, true), fast());
+        assert_eq!(fast_editor_for(fast(), false, Provider::Antigravity, true), fast());
+        assert_eq!(fast_editor_for(fast(), true, Provider::Codex, true), None, "check-ins never edit");
+        assert_eq!(fast_editor_for(fast(), false, Provider::EngineRoom, true), None, "Engine Room edits itself");
+        assert_eq!(fast_editor_for(fast(), false, Provider::Codex, false), None, "signed out of Engine Room");
+        assert_eq!(fast_editor_for(Some("gpt-5.5".into()), false, Provider::Codex, true), None);
+        assert_eq!(fast_editor_for(None, false, Provider::Codex, true), None);
+    }
 }

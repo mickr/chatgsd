@@ -166,6 +166,12 @@ pub struct Settings {
     /// Enable the local Antigravity (`agy acp`) integration alongside Codex.
     #[serde(rename = "agentAntigravityEnabled")]
     pub agent_antigravity_enabled: Option<bool>,
+    /// Hand substantial edits from ChatGPT or Antigravity to Engine Room fast editors.
+    #[serde(rename = "agentFastEditorHandoff")]
+    pub agent_fast_editor_handoff: Option<bool>,
+    /// The Engine Room model fast editors run on (`er:` ID).
+    #[serde(rename = "agentFastEditorModel")]
+    pub agent_fast_editor_model: Option<String>,
     #[serde(rename = "foldersEnabled")]
     pub folders_enabled: Option<bool>,
     #[serde(rename = "ignoredPatterns")]
@@ -3488,6 +3494,11 @@ pub fn run() {
             agent::antigravity::antigravity_sign_in_complete,
             agent::antigravity::antigravity_sign_in_cancel,
             agent::antigravity::antigravity_shutdown,
+            agent::engineroom::auth::engineroom_status,
+            agent::engineroom::auth::engineroom_sign_in,
+            agent::engineroom::auth::engineroom_sign_up_start,
+            agent::engineroom::auth::engineroom_sign_up_verify,
+            agent::engineroom::auth::engineroom_sign_out,
             read_file_direct,
             save_file_direct,
             import_file_to_folder,

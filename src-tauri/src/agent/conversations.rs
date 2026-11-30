@@ -899,6 +899,12 @@ async fn memory_view_account(app: &AppHandle, email: &str) -> Result<String, Str
         }
         return Ok(requested);
     }
+    if requested == super::engineroom::ACCOUNT_KEY {
+        if !super::engineroom::auth::is_ready(app).await {
+            return Err("Sign in to Engine Room to see this note's working memory.".into());
+        }
+        return Ok(requested);
+    }
     let status = super::codex::account::status(app).await;
     let account = account_key(&status.account.ok_or("Sign in to see this note's working memory.")?.email)?;
     if account != requested { return Err("The signed-in account changed.".into()); }

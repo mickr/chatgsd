@@ -3,15 +3,16 @@
 //! The main agent coordinates read-only subagent workers through four tools:
 //! `spawn_subagents`, `check_subagents`, `drain_subagents`, and `stop_subagents`.
 //! Each worker runs on its own ephemeral Codex or Antigravity process
-//! (`kill_on_drop(true)`), reports live progress over internal Tokio channels,
+//! (`kill_on_drop(true)`), or as Engine Room requests for a fast editor,
+//! reports live progress over internal Tokio channels,
 //! streams structured `AgentEvent::Subagent` updates to the frontend tree UI,
 //! and can be drained, stopped individually, stopped together, or cleaned up
 //! at any time by either the coordinator or the user.
 
 use super::{
-    antigravity, codex,
+    antigravity, codex, engineroom,
     events::{self, AgentEvent},
-    profile, tools, AgentState, RunContext,
+    profile, provider_for, tools, AgentState, Provider, RunContext,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -879,6 +880,17 @@ pub(super) async fn execute_worker_tool(
     }
 }
 
+/// The model a worker runs on: the one the coordinator named, else the run's
+/// fast editor for a worker that edits, else the coordinator's own.
+fn worker_model(requested: Option<&str>, can_edit: bool, ctx: &RunContext) -> Option<String> {
+    requested
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto") && !m.eq_ignore_ascii_case("inherit"))
+        .map(str::to_owned)
+        .or_else(|| if can_edit { ctx.fast_editor_model.clone() } else { None })
+        .or_else(|| ctx.model.clone())
+}
+
 fn target_ids(state: &SwarmState, requested: Option<&[String]>) -> Vec<String> {
     match requested {
         Some(ids) if !ids.is_empty() => ids
@@ -982,13 +994,8 @@ pub async fn spawn_tool(app: &tauri::AppHandle, ctx: &RunContext, args: Value) -
                     clip_chars(trimmed, 80)
                 }
             };
-            let model = item
-                .model
-                .as_deref()
-                .map(str::trim)
-                .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto") && !m.eq_ignore_ascii_case("inherit"))
-                .map(str::to_owned)
-                .or_else(|| ctx.model.clone());
+            let worker_can_edit = item.can_edit.unwrap_or(parsed.can_edit);
+            let model = worker_model(item.model.as_deref(), worker_can_edit, ctx);
             // Default swarm workers to low reasoning effort for fast TTFT unless explicitly overridden.
             let effort = item
                 .effort
@@ -1001,7 +1008,6 @@ pub async fn spawn_tool(app: &tauri::AppHandle, ctx: &RunContext, args: Value) -
             guard.total_spawned += 1;
             let worker_id = format!("w{}", guard.total_spawned);
             let color = WORKER_COLORS[(guard.total_spawned - 1) % WORKER_COLORS.len()].to_owned();
-            let worker_can_edit = item.can_edit.unwrap_or(parsed.can_edit);
             let record = WorkerRecord {
                 swarm_id: swarm_id.clone(),
                 goal: goal.clone(),
@@ -1166,33 +1172,21 @@ async fn run_worker_task(
         }
     });
 
-    let use_antigravity = antigravity::is_model(req.model.as_deref());
     let timeout = Duration::from_secs(DEFAULT_WORKER_TIMEOUT_SECS);
-    let run_future = async {
-        if use_antigravity {
-            antigravity::run_worker(
-                &app,
-                &ctx,
-                &req,
-                live_note.as_deref(),
-                &writer_profile,
-                Arc::clone(&progress),
-                cancel_rx,
-            )
-            .await
-        } else {
-            codex::run_worker(
-                &app,
-                &ctx,
-                &req,
-                live_note.as_deref(),
-                &writer_profile,
-                Arc::clone(&progress),
-                cancel_rx,
-            )
-            .await
-        }
+    let run_worker = match provider_for(req.model.as_deref()) {
+        Provider::EngineRoom => engineroom::run_worker,
+        Provider::Antigravity => antigravity::run_worker,
+        Provider::Codex => codex::run_worker,
     };
+    let run_future = run_worker(
+        &app,
+        &ctx,
+        &req,
+        live_note.as_deref(),
+        &writer_profile,
+        Arc::clone(&progress),
+        cancel_rx,
+    );
 
     let outcome = tokio::time::timeout(timeout, run_future).await;
     let snapshot = update_worker(&swarm, &req.worker_id, |worker| {
@@ -1686,12 +1680,14 @@ mod tests {
 
     #[test]
     fn board_groups_entries_by_kind_so_decisions_stay_findable() {
-        let mut state = SwarmState::default();
-        state.board = vec![
-            note("Intro", BoardKind::Update, "Started the opening."),
-            note("Coordinator", BoardKind::Decision, "Say \"config store\", never \"config-store\"."),
-            note("Appendix", BoardKind::Question, "Keep the ER diagram?\nIt is future-only."),
-        ];
+        let state = SwarmState {
+            board: vec![
+                note("Intro", BoardKind::Update, "Started the opening."),
+                note("Coordinator", BoardKind::Decision, "Say \"config store\", never \"config-store\"."),
+                note("Appendix", BoardKind::Question, "Keep the ER diagram?\nIt is future-only."),
+            ],
+            ..Default::default()
+        };
         let doc = board_markdown(&state, MAX_TOOL_OUTPUT_CHARS);
         let decisions = doc.find("## Decisions").expect("decisions section");
         let questions = doc.find("## Questions").expect("questions section");
@@ -1705,10 +1701,12 @@ mod tests {
 
     #[test]
     fn board_over_budget_drops_oldest_entries_first() {
-        let mut state = SwarmState::default();
-        state.board = (0..40)
-            .map(|i| note("Worker", BoardKind::Update, &format!("entry-{i:02} {}", "x".repeat(200))))
-            .collect();
+        let state = SwarmState {
+            board: (0..40)
+                .map(|i| note("Worker", BoardKind::Update, &format!("entry-{i:02} {}", "x".repeat(200))))
+                .collect(),
+            ..Default::default()
+        };
         let doc = board_markdown(&state, 2_000);
         assert!(doc.contains("entry-39"));
         assert!(!doc.contains("entry-00"));
@@ -1720,6 +1718,30 @@ mod tests {
         assert_eq!(BoardKind::parse(Some("Decision")), BoardKind::Decision);
         assert_eq!(BoardKind::parse(Some("fyi")), BoardKind::Update);
         assert_eq!(BoardKind::parse(None), BoardKind::Update);
+    }
+
+    fn run_context(model: Option<&str>, fast_editor_model: Option<&str>) -> RunContext {
+        RunContext {
+            run_id: "run".into(), note_id: "note".into(), note_title: "Kickoff".into(), selection: None,
+            read_only: false, computer_access: false, web_access: false, research_model: None, research_brief: None,
+            notes_folder: std::path::PathBuf::new(), ui_guide: String::new(), skill: None,
+            model: model.map(str::to_owned), service_tier: None, fast_editor_model: fast_editor_model.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn editing_workers_go_to_the_fast_editor_unless_the_coordinator_names_a_model() {
+        let ctx = run_context(Some("gpt-5.5"), Some("er:glm-5p3-fast"));
+        assert_eq!(worker_model(None, true, &ctx).as_deref(), Some("er:glm-5p3-fast"));
+        assert_eq!(worker_model(Some(" inherit "), true, &ctx).as_deref(), Some("er:glm-5p3-fast"));
+        assert_eq!(worker_model(Some("auto"), true, &ctx).as_deref(), Some("er:glm-5p3-fast"));
+        assert_eq!(worker_model(None, false, &ctx).as_deref(), Some("gpt-5.5"), "reviewers stay on the planner's model");
+        assert_eq!(worker_model(Some("agy:gemini-3-pro"), true, &ctx).as_deref(), Some("agy:gemini-3-pro"));
+        assert_eq!(worker_model(Some("er:default"), false, &ctx).as_deref(), Some("er:default"));
+
+        let without = run_context(Some("gpt-5.5"), None);
+        assert_eq!(worker_model(None, true, &without).as_deref(), Some("gpt-5.5"));
+        assert_eq!(worker_model(None, true, &run_context(None, None)), None);
     }
 
     #[test]
