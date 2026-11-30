@@ -672,4 +672,283 @@ describe("agent presence", () => {
     releaseRunBinding(editor, binding, false);
     expect(Object.keys(agentChangesKey.getState(editor.state)!.presence)).toEqual([]);
   });
+
+  it("parses inline code nested inside emphasis without throwing invalid mark collection", async () => {
+    const editor = openNote("- Open question about remotes.");
+    const result = await edit(editor, [{
+      old_text: "- Open question about remotes.",
+      new_text: "- **`PreviewFile` nested remotes**: handle nested paths.",
+    }]);
+    expect(result.ok, result.output).toBe(true);
+    expect(editor.getText()).toContain("PreviewFile nested remotes");
+  });
+
+  it("edits multi-row tables and adjacent sections without swallowing blocks into cells", async () => {
+    const original = [
+      "## Live Workflow Demos",
+      "",
+      "| Demo | What It Did | Verification |",
+      "| --- | --- | --- |",
+      "| COGS Roundup | Auto-invoked calculator | Checked math |",
+      "| Formula Draft | Built base formula | Reviewed spec |",
+      "",
+      "### Full Starter Toolkit",
+      "",
+      "Beyond the five live demos, the starter library covers **Supplier Matrix**.",
+    ].join("\n");
+    const editor = openNote(original);
+    const before = serializeDocument(editor);
+    const replacement = [
+      "| Demo | What It Did | Verification |",
+      "| --- | --- | --- |",
+      "| COGS Roundup | Auto-invoked Python script for COGS | Verified against master sheet |",
+      "| Formula Draft | Drafted lemonade spec | Checked compliance |",
+      "| Status Email | Drafted client update | Reviewed voice |",
+      "",
+      "### Full Starter Toolkit",
+      "",
+      "Beyond the live demos, the starter library covers **Supplier Matrix** and audits.",
+    ].join("\n");
+    const tableStart = before.indexOf("| Demo");
+    const result = await edit(editor, [{
+      old_text: before.slice(tableStart),
+      new_text: replacement,
+    }]);
+    expect(result.ok, result.output).toBe(true);
+    // Verify the table stays cleanly separate from the heading below it.
+    const topLevelTypes: string[] = [];
+    editor.state.doc.forEach((child) => topLevelTypes.push(child.type.name));
+    expect(topLevelTypes).toEqual(["heading", "table", "heading", "paragraph"]);
+    // Every table cell must contain exactly one paragraph (no swallowed headings/lists).
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+        expect(node.childCount).toBe(1);
+        expect(node.firstChild?.type.name).toBe("paragraph");
+      }
+    });
+  });
+
+  it("repairs a corrupted multi-block table cell by breaking prose cleanly below the table", async () => {
+    const editor = openNote("## Live Workflow Demos\n\n| Demo | What It Did | Verification |\n| --- | --- | --- |\n| COGS Roundup | Auto-invoked | Checked |\n");
+    // Simulate a corrupted table whose row has nested multi-block content duplicated in columns 2 and 3.
+    const corruptedCellContent = [
+      { type: "paragraph", content: [{ type: "text", text: "Auto-invoked" }] },
+      { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Full Starter Toolkit" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Beyond the five live demos, the starter library covers Supplier Matrix." }] },
+      { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "Demo Lemonade practice files" }] }] }] },
+    ];
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Live Workflow Demos" }] },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Demo" }] }] },
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "What It Did" }] }] },
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Verification" }] }] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "COGS Roundup" }] }] },
+                { type: "tableCell", content: corruptedCellContent },
+                { type: "tableCell", content: corruptedCellContent },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const before = serializeDocument(editor);
+    const tableStart = before.indexOf("| Demo");
+    const result = await edit(editor, [{
+      old_text: before.slice(tableStart),
+      new_text: [
+        "| Demo | What It Did | Verification |",
+        "| --- | --- | --- |",
+        "| COGS Roundup | Auto-invoked Python calculator | Checked against Ingredient Master |",
+        "",
+        "### Full Starter Toolkit",
+        "",
+        "Beyond the five live demos, the starter library covers Supplier Matrix.",
+        "",
+        "- Demo Lemonade practice files",
+      ].join("\n"),
+    }]);
+    expect(result.ok, result.output).toBe(true);
+    const nonEmptyTopLevelTypes: string[] = [];
+    editor.state.doc.forEach((child) => {
+      if (child.type.name === "paragraph" && child.content.size === 0) return;
+      nonEmptyTopLevelTypes.push(child.type.name);
+    });
+    expect(nonEmptyTopLevelTypes).toEqual(["heading", "table", "heading", "paragraph", "bulletList"]);
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+        expect(node.childCount).toBe(1);
+        expect(node.firstChild?.type.name).toBe("paragraph");
+      }
+    });
+  });
+
+  it("matches markdown table edits even when column padding spaces or dashes differ", async () => {
+    const editor = openNote([
+      "| Demo | Description |",
+      "| --- | --- |",
+      "| COGS Roundup | A very long description that forces wide column padding across every row of the table |",
+    ].join("\n"));
+    // Caller writes compact GFM pipes instead of counting 80+ padding spaces/dashes.
+    const result = await edit(editor, [{
+      old_text: [
+        "| Demo | Description |",
+        "| --- | --- |",
+        "| COGS Roundup | A very long description that forces wide column padding across every row of the table |",
+      ].join("\n"),
+      new_text: [
+        "| Demo | Description |",
+        "| --- | --- |",
+        "| COGS Roundup | Concise description |",
+      ].join("\n"),
+    }]);
+    expect(result.ok, result.output).toBe(true);
+    expect(editor.getText()).toContain("Concise description");
+  });
+
+  it("serializes multi-block table cells without leaking 0x1F unit separators or &nbsp;", () => {
+    const editor = openNote("| Col A | Col B |\n| --- | --- |\n| one | two |");
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Workflow" }] }] },
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Notes" }] }] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "paragraph", content: [{ type: "text", text: "First line" }] },
+                    { type: "paragraph" },
+                    { type: "paragraph", content: [{ type: "text", text: "Second line" }] },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "paragraph" },
+                    { type: "paragraph", content: [{ type: "text", text: "After empty" }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const saved = trimTrailingEmptyParagraph(serializeDocument(editor));
+    expect(saved).not.toContain("\u001f");
+    expect(saved).not.toContain("&nbsp;");
+    expect(saved).toContain("First line Second line");
+    expect(saved).toContain("After empty");
+  });
+
+  it("repairs the exact corrupted Boyle Brands table containing 0x1F separators under spaced, stripped, or raw old_text", async () => {
+    const rawDuplicated = [
+      "Full Starter Toolkit & Companion Materials",
+      "Beyond the five live demos, the starter library covers **Supplier Matrix** generation (from a formula and the Ingredient Master) and **Ingredient Master checks** (auditing the shared sheet for gaps or unconfirmed entries).",
+      "Companion materials in the client portal:",
+      "- **Boyle Brands Claude workflow guide:** Reusable prompts, verification checklists, and approval responsibilities across all six skills.- **Demo Lemonade practice files** (`demo-data.zip`): Sanitized test files for safely practicing any workflow.",
+    ].join("\u001f");
+    const col2Raw = `Auto-invoked \u001f\u001f${rawDuplicated}`;
+    const col3Raw = `&nbsp;\u001f\u001f${rawDuplicated}`;
+    const corrupted = [
+      "---",
+      "",
+      "## Live Workflow Demos (Demo Lemonade)",
+      "",
+      "",
+      `| Workflow         | ${"What Was Demonstrated".padEnd(col2Raw.length)} | ${"Verification & Guardrail Check".padEnd(col3Raw.length)} |`,
+      `| ---------------- | ${"-".repeat(col2Raw.length)} | ${"-".repeat(col3Raw.length)} |`,
+      `| **COGS Roundup** | ${col2Raw} | ${col3Raw} |`,
+      "",
+      "",
+      "---",
+      "",
+      "## Pain Points Addressed",
+      "",
+      "- Unverified compliance answers.",
+    ].join("\n");
+    const repairedSection = [
+      "## Live Workflow Demos (Demo Lemonade)",
+      "",
+      "| Workflow | What Was Demonstrated | Verification & Guardrail Check |",
+      "| --- | --- | --- |",
+      "| **COGS Roundup** | Auto-invoked Python script calculating unit COGS from the formula and Ingredient Master. | Verified math deterministically and flagged unconfirmed prices. |",
+      "",
+      "### Full Starter Toolkit & Companion Materials",
+      "",
+      "Beyond the five live demos, the starter library covers **Supplier Matrix** generation (from a formula and the Ingredient Master) and **Ingredient Master checks** (auditing the shared sheet for gaps or unconfirmed entries).",
+      "",
+      "Companion materials in the client portal:",
+      "",
+      "- **Boyle Brands Claude workflow guide:** Reusable prompts, verification checklists, and approval responsibilities across all six skills.",
+      "- **Demo Lemonade practice files** (`demo-data.zip`): Sanitized test files for safely practicing any workflow.",
+    ].join("\n");
+
+    const variants = [
+      {
+        label: "spaced 0x1F + dropped &nbsp;",
+        c2: col2Raw.replace(/\u001f+/g, " ").replace(/  +/g, " "),
+        c3: rawDuplicated.replace(/\u001f+/g, " "),
+      },
+      {
+        label: "stripped 0x1F + dropped &nbsp;",
+        c2: col2Raw.replace(/\u001f+/g, ""),
+        c3: rawDuplicated.replace(/\u001f+/g, ""),
+      },
+      {
+        label: "raw 0x1F + compact pipes",
+        c2: col2Raw,
+        c3: col3Raw,
+      },
+    ];
+
+    for (const variant of variants) {
+      const editor = openNote(corrupted);
+      const result = await edit(editor, [{
+        old_text: [
+          "## Live Workflow Demos (Demo Lemonade)",
+          "",
+          "| Workflow | What Was Demonstrated | Verification & Guardrail Check |",
+          "| --- | --- | --- |",
+          `| **COGS Roundup** | ${variant.c2} | ${variant.c3} |`,
+        ].join("\n"),
+        new_text: repairedSection,
+      }]);
+      expect(result.ok, `${variant.label}: ${result.output}`).toBe(true);
+      const saved = trimTrailingEmptyParagraph(serializeDocument(editor));
+      expect(saved).toContain("### Full Starter Toolkit & Companion Materials");
+      expect(saved).toContain("## Pain Points Addressed");
+      expect(saved).not.toContain("\u001f");
+      expect(saved).not.toContain("&nbsp;");
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+          expect(node.childCount).toBe(1);
+          expect(node.firstChild?.type.name).toBe("paragraph");
+        }
+      });
+    }
+  });
 });

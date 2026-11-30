@@ -65,27 +65,54 @@ function setAgentPresence(
  * structurally before serializing and only the marker is replaced.
  */
 const EMPTY_CELL_MARKER = "\uE000";
+/**
+ * `@tiptap/extension-table`'s `renderTableToMarkdown` joins multi-block table
+ * cell children with ASCII Unit Separator (`0x1F`) expecting `parseMarkdown` to
+ * split it back, which TipTap never implemented. Raw `0x1F` leaks into `.md`
+ * files and renders as missing-glyph tofu (`☒`) in WebKit.
+ */
+const TABLE_CELL_LINE_SEPARATOR = "\u001f";
 /** The most of a selection read_document quotes; the agent reads the rest by lines. */
 const SELECTION_PREVIEW_CHARS = 2000;
 
+function isEmptyParagraph(node: JSONContent | undefined): boolean {
+  return node?.type === "paragraph" && !node.content?.length;
+}
+
 function markEmptyCells(node: JSONContent): JSONContent {
-  const [only, ...rest] = node.content ?? [];
-  if (
-    (node.type === "tableCell" || node.type === "tableHeader") &&
-    only?.type === "paragraph" &&
-    !only.content?.length &&
-    !rest.length
-  ) {
-    return {
-      ...node,
-      content: [
-        { type: "paragraph", content: [{ type: "text", text: EMPTY_CELL_MARKER }] },
-      ],
-    };
+  if (node.type === "tableCell" || node.type === "tableHeader") {
+    const children = node.content ?? [];
+    const nonEmpty = children.filter((child) => !isEmptyParagraph(child));
+    if (!nonEmpty.length) {
+      return {
+        ...node,
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: EMPTY_CELL_MARKER }] },
+        ],
+      };
+    }
+    return { ...node, content: nonEmpty.map(markEmptyCells) };
   }
   return node.content
     ? { ...node, content: node.content.map(markEmptyCells) }
     : node;
+}
+
+function serializeMarkdownJson(
+  manager: NonNullable<Editor["storage"]["markdown"]>["manager"],
+  json: JSONContent,
+  docText: string,
+): string {
+  const preserveMarker = docText.includes(EMPTY_CELL_MARKER);
+  const preserveUnitSeparator = docText.includes(TABLE_CELL_LINE_SEPARATOR);
+  let output = manager.serialize(preserveMarker ? json : markEmptyCells(json));
+  if (!preserveMarker) {
+    output = output.split(EMPTY_CELL_MARKER).join(" ");
+  }
+  if (!preserveUnitSeparator) {
+    output = output.replace(/\u001f+/g, " ");
+  }
+  return output;
 }
 
 /**
@@ -101,24 +128,18 @@ export function serializeDocument(editor: Editor): string {
   const manager = editor.storage.markdown?.manager;
   if (!manager) throw new Error("The markdown editor is not ready.");
   const { doc } = editor.state;
-  // A note that already contains the marker character can't be told apart.
-  if (doc.textContent.includes(EMPTY_CELL_MARKER))
-    return manager.serialize(doc.toJSON());
-  return manager
-    .serialize(markEmptyCells(doc.toJSON()))
-    .split(EMPTY_CELL_MARKER)
-    .join(" ");
+  return serializeMarkdownJson(manager, doc.toJSON(), doc.textContent);
 }
 /**
  * The markdown parser turns nested emphasis (`**a **b** c**`, `__**x**__`)
- * into a text node carrying the same mark twice, which ProseMirror rejects as
- * an invalid document. Doubled emphasis looks the same as single emphasis, so
- * each node's marks are folded the way ProseMirror adds them: a mark whose
- * type excludes itself replaces the earlier one. Rewrites `json` in place.
+ * into doubled marks and inline code inside emphasis (`**`foo`**`) into
+ * incompatible marks (`bold,code`), both of which ProseMirror rejects as an
+ * invalid document. Folding each node's marks through `Mark.addToSet` applies
+ * the schema's own exclusion rules cleanly. Rewrites `json` in place.
  */
 export function normalizeMarks(schema: Schema, json: JSONContent): JSONContent {
   const marks = json.marks;
-  if (marks && marks.length > 1 && new Set(marks.map((mark) => mark.type)).size < marks.length) {
+  if (marks && marks.length > 1) {
     json.marks = marks
       .reduce<readonly Mark[]>((set, mark) => schema.markFromJSON(mark).addToSet(set), Mark.none)
       .map((mark) => mark.toJSON());
@@ -152,6 +173,109 @@ interface LocatedEdit {
   text: string;
 }
 
+function isTablePipeLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.length >= 2;
+}
+
+/** Normalizes GFM table pipe padding/dashes on a single line; leaves prose untouched. */
+function normalizeTableLine(line: string, sepMode: "space" | "strip"): string {
+  if (!isTablePipeLine(line)) {
+    return line;
+  }
+  const trimmed = line.trim();
+  const inner = trimmed.slice(1, -1);
+  const cells = inner.split("|").map((cell) => {
+    const value = cell
+      .replace(/^(?:\s|&nbsp;|\u00a0|\u001f)+|(?:\s|&nbsp;|\u00a0|\u001f)+$/g, "")
+      .replace(/\u001f+/g, sepMode === "space" ? " " : "")
+      .replace(/[ \t]+/g, " ");
+    const sep = value.match(/^(:?)-{3,}(:?)$/);
+    return sep ? `${sep[1]}---${sep[2]}` : value;
+  });
+  return `| ${cells.join(" | ")} |`;
+}
+
+/**
+ * Maps lines to normalized tokens, collapsing extra consecutive blank lines
+ * (`\n\n\n` emitted by TipTap around tables) into a single blank line while
+ * recording each token's exact `[start, end]` character span in `text`.
+ */
+function tableNormalizedLines(
+  text: string,
+  sepMode: "space" | "strip",
+): Array<{ line: string; start: number; end: number }> {
+  const raw = text.split("\n");
+  const out: Array<{ line: string; start: number; end: number }> = [];
+  let offset = 0;
+  for (const line of raw) {
+    const start = offset;
+    const end = offset + line.length;
+    offset = end + 1;
+    const isBlank = line.trim() === "";
+    if (isBlank && out.length > 0 && out[out.length - 1].line === "") {
+      out[out.length - 1].end = end;
+      continue;
+    }
+    out.push({ line: isBlank ? "" : normalizeTableLine(line, sepMode), start, end });
+  }
+  return out;
+}
+
+function matchTableNormalized(
+  markdown: string,
+  oldText: string,
+  sepMode: "space" | "strip",
+): { start: number; end: number; count: number } {
+  const needle = tableNormalizedLines(oldText, sepMode);
+  const doc = tableNormalizedLines(markdown, sepMode);
+  if (needle.length > doc.length) {
+    return { start: -1, end: -1, count: 0 };
+  }
+  let count = 0;
+  let firstStart = -1;
+  let firstEnd = -1;
+  const maxStart = doc.length - needle.length;
+  for (let i = 0; i <= maxStart; i++) {
+    let matches = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (doc[i + j].line !== needle[j].line) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      count++;
+      if (count === 1) {
+        firstStart = doc[i].start;
+        firstEnd = doc[i + needle.length - 1].end;
+      }
+    }
+  }
+  return { start: firstStart, end: firstEnd, count };
+}
+
+/**
+ * Fallback matcher for GFM tables when TipTap's padded column alignment,
+ * extra blank lines around tables, or leaked `0x1F` cell separators differ from
+ * the compact pipe rows the model wrote. Every cell's content and every
+ * non-table line must still match verbatim, and the span must be unique.
+ */
+function locateIgnoringTablePadding(
+  markdown: string,
+  oldText: string,
+): { start: number; end: number; count: number } {
+  const rawNeedleLines = oldText.split("\n");
+  if (!rawNeedleLines.some(isTablePipeLine)) {
+    return { start: -1, end: -1, count: 0 };
+  }
+  const spaced = matchTableNormalized(markdown, oldText, "space");
+  if (spaced.count > 0 || !markdown.includes(TABLE_CELL_LINE_SEPARATOR)) {
+    return spaced;
+  }
+  return matchTableNormalized(markdown, oldText, "strip");
+}
+
 /** Validates edits and finds each in turn; every old_text must match exactly once. */
 function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
   if (edits.length < 1 || edits.length > 20)
@@ -171,10 +295,17 @@ function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
       );
     let count = 0;
     let position = markdown.indexOf(edit.old_text);
-    const first = position;
+    let first = position;
+    let end = first + edit.old_text.length;
     while (position !== -1) {
       count++;
       position = markdown.indexOf(edit.old_text, position + 1);
+    }
+    if (!count) {
+      const padded = locateIgnoringTablePadding(markdown, edit.old_text);
+      count = padded.count;
+      first = padded.start;
+      end = padded.end;
     }
     if (!count)
       throw new Error(
@@ -186,13 +317,13 @@ function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
       );
     located.push({
       start: first,
-      end: first + edit.old_text.length,
+      end,
       text: edit.new_text,
     });
     markdown =
       markdown.slice(0, first) +
       edit.new_text +
-      markdown.slice(first + edit.old_text.length);
+      markdown.slice(end);
   }
   return located;
 }
@@ -217,21 +348,22 @@ function indexBlocks(
   markdown: string,
 ): Segment[] | null {
   const manager = editor.storage.markdown?.manager;
+  const docText = doc.textContent;
   if (
     !manager ||
     !doc.childCount ||
-    doc.textContent.includes(EMPTY_CELL_MARKER) ||
+    docText.includes(EMPTY_CELL_MARKER) ||
     REFERENCE_DEFINITION.test(markdown)
   )
     return null;
   const segments: Segment[] = [];
   let cursor = 0;
   for (let index = 0; index < doc.childCount; index++) {
-    const text = manager
-      .serialize({ type: "doc", content: [markEmptyCells(doc.child(index).toJSON())] })
-      .split(EMPTY_CELL_MARKER)
-      .join(" ")
-      .trim();
+    const text = serializeMarkdownJson(
+      manager,
+      { type: "doc", content: [doc.child(index).toJSON()] },
+      docText,
+    ).trim();
     const start = text ? markdown.indexOf(text, cursor) : -1;
     if (start < 0 || markdown.slice(cursor, start).trim()) return null;
     segments.push({ start, end: start + text.length, count: 1 });
@@ -369,19 +501,88 @@ export function editedDocuments(
   return documents;
 }
 
+function isInsideTable(doc: ProseMirrorNode, pos: number): boolean {
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if ($pos.node(depth).type.name === "table") return true;
+  }
+  return false;
+}
+
+function sameSingleTableCell(
+  before: ProseMirrorNode,
+  after: ProseMirrorNode,
+  from: number,
+  toA: number,
+  toB: number,
+): boolean {
+  const $fromA = before.resolve(from);
+  const $toA = before.resolve(toA);
+  const $fromB = after.resolve(from);
+  const $toB = after.resolve(toB);
+  if (!$fromA.sameParent($toA) || !$fromB.sameParent($toB)) return false;
+  if (!$fromA.parent.isTextblock || !$fromB.parent.isTextblock) return false;
+  if ($fromA.depth !== $fromB.depth) return false;
+  for (let depth = 1; depth < $fromA.depth; depth++) {
+    const nodeA = $fromA.node(depth);
+    const nodeB = $fromB.node(depth);
+    if (nodeA.type !== nodeB.type) return false;
+    if (
+      (nodeA.type.name === "tableCell" || nodeA.type.name === "tableHeader") &&
+      (nodeA.childCount > 1 || nodeB.childCount > 1)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function minimalDocumentDiff(
   before: ProseMirrorNode,
   after: ProseMirrorNode,
 ): { from: number; to: number; slice: Slice } | null {
-  const from = before.content.findDiffStart(after.content);
+  let from = before.content.findDiffStart(after.content);
   if (from === null) return null;
   const end = before.content.findDiffEnd(after.content)!;
   // Repeated text can make the common suffix overlap the common prefix.
   const overlap = Math.max(0, from - end.a, from - end.b);
+  let toA = end.a + overlap;
+  let toB = end.b + overlap;
+
+  // Open slices crossing table/row/cell boundaries let ProseMirror swallow
+  // following blocks into `tableCell` (content: block+) or throw ReplaceError.
+  // Keep inline single-cell edits minimal, and lift structural table edits to
+  // closed top-level block boundaries so `tr.replace` matches `after` exactly.
+  const touchesTable =
+    isInsideTable(before, from) ||
+    isInsideTable(before, toA) ||
+    isInsideTable(after, from) ||
+    isInsideTable(after, toB);
+  if (touchesTable && !sameSingleTableCell(before, after, from, toA, toB)) {
+    const $fromA = before.resolve(from);
+    if ($fromA.depth > 0) from = $fromA.before(1);
+    while (true) {
+      const $toA = before.resolve(toA);
+      const $toB = after.resolve(toB);
+      const tailA = before.content.size - toA;
+      const tailB = after.content.size - toB;
+      if ($toA.depth === 0 && $toB.depth === 0 && tailA === tailB) break;
+      if ($toA.depth > 0) {
+        toA = $toA.after(1);
+      } else if ($toB.depth > 0) {
+        toB = $toB.after(1);
+      } else if (tailA > tailB) {
+        toA = before.resolve(toA + 1).after(1);
+      } else {
+        toB = after.resolve(toB + 1).after(1);
+      }
+    }
+  }
+
   return {
     from,
-    to: end.a + overlap,
-    slice: after.slice(from, end.b + overlap),
+    to: toA,
+    slice: after.slice(from, toB),
   };
 }
 
