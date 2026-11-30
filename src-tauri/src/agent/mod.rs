@@ -307,13 +307,24 @@ pub(crate) async fn notes_folder(app: &tauri::AppHandle) -> Result<PathBuf, Stri
         .await
         .map_err(|e| format!("Cannot open notes folder: {e}"))
 }
-/// The file behind the open document: a note in the notes folder, or a
-/// linked project's file by its `project:` ID (open in its own window).
+fn non_project_document_path(notes_folder: &std::path::Path, note_id: &str) -> Result<PathBuf, String> {
+    if std::path::Path::new(note_id).is_absolute() {
+        let path = crate::validate_preview_path(note_id, false)?;
+        if !path.is_file() {
+            return Err(format!("Not a file: {note_id}"));
+        }
+        return Ok(path);
+    }
+    crate::abs_path_from_id(notes_folder, note_id)
+}
+
+/// Resolves the open document: a note in the notes folder, a `project:` file,
+/// or a standalone markdown file opened in a preview window.
 pub(crate) async fn document_path(app: &tauri::AppHandle, notes_folder: &std::path::Path, note_id: &str) -> Result<PathBuf, String> {
     if note_id.starts_with(projects::ID_PREFIX) {
         projects::note_path(app, note_id).await
     } else {
-        crate::abs_path_from_id(notes_folder, note_id)
+        non_project_document_path(notes_folder, note_id)
     }
 }
 pub(super) async fn check_memory_folder(app: &tauri::AppHandle, expected: &std::path::Path) -> Result<(), String> {
@@ -528,5 +539,34 @@ mod tests {
         assert_eq!(fast_editor_for(fast(), false, Provider::Codex, false), None, "signed out of Engine Room");
         assert_eq!(fast_editor_for(Some("gpt-5.5".into()), false, Provider::Codex, true), None);
         assert_eq!(fast_editor_for(None, false, Provider::Codex, true), None);
+    }
+
+    #[test]
+    fn resolves_standalone_markdown_files_and_rejects_invalid_paths() {
+        let base = std::env::temp_dir().join(format!("scratch-doc-path-{}", uuid::Uuid::new_v4()));
+        let notes = base.join("notes");
+        let standalone = base.join("standalone.md");
+        let non_md = base.join("secret.txt");
+        let md_dir = base.join("folder.md");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::create_dir_all(&md_dir).unwrap();
+        std::fs::write(&standalone, "# Standalone\n").unwrap();
+        std::fs::write(&non_md, "not markdown").unwrap();
+
+        let canonical_standalone = std::fs::canonicalize(&standalone).unwrap();
+        assert_eq!(
+            non_project_document_path(&notes, standalone.to_str().unwrap()).unwrap(),
+            canonical_standalone
+        );
+        assert_eq!(
+            non_project_document_path(&notes, "daily").unwrap(),
+            notes.join("daily.md")
+        );
+        assert!(non_project_document_path(&notes, non_md.to_str().unwrap()).is_err());
+        assert!(non_project_document_path(&notes, md_dir.to_str().unwrap()).is_err());
+        assert!(non_project_document_path(&notes, base.join("missing.md").to_str().unwrap()).is_err());
+        assert!(non_project_document_path(&notes, "../standalone").is_err());
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

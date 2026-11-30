@@ -173,6 +173,20 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
 
   const [isSaving, setIsSaving] = useState(false);
   const savingRef = useRef(false);
+  const editorRef = useRef<TiptapEditor | null>(null);
+  const [editor, setEditor] = useState<TiptapEditor | null>(null);
+  const handleEditorReady = useCallback((ready: TiptapEditor | null) => {
+    editorRef.current = ready;
+    setEditor(ready);
+  }, []);
+
+  // Conversations and working memory stay with the notes folder, as for any note.
+  const [notesFolder, setNotesFolder] = useState<string | null>(null);
+  useEffect(() => {
+    notesService.getNotesFolder().then(setNotesFolder).catch((error) => {
+      console.error("Failed to read the notes folder:", error);
+    });
+  }, []);
 
   const handleSaveToFolder = useCallback(async () => {
     if (savingRef.current) return;
@@ -203,84 +217,30 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
     reload,
   };
 
-  const exitFocusMode = useCallback(() => setFocusMode(false), []);
-
-  if (projectId) {
-    return (
-      <ProjectFileWorkspace
-        previewData={previewData}
-        focusMode={focusMode}
-        onExitFocusMode={exitFocusMode}
-        onSaveToFolder={handleSaveToFolder}
-        saveToFolderDisabled={isSaving}
-      />
-    );
-  }
-
-  return (
-    <div className="h-full min-h-0 flex flex-col bg-bg text-text">
-      <Editor
-        focusMode={focusMode}
-        previewMode={previewData}
-        onSaveToFolder={handleSaveToFolder}
-        saveToFolderDisabled={isSaving}
-      />
-    </div>
-  );
-}
-
-interface ProjectFileWorkspaceProps {
-  previewData: PreviewModeData;
-  focusMode: boolean;
-  onExitFocusMode: () => void;
-  onSaveToFolder: () => void;
-  saveToFolderDisabled: boolean;
-}
-
-/** Opens a link from the panel: project files in their own window, notes in the main one. */
-async function openFromPanel(id: string) {
-  try {
-    if (id.startsWith("project:")) {
-      await projectsService.openFile(id);
-      return;
-    }
-    await emitTo("main", "select-note", id);
-    await (await Window.getByLabel("main"))?.setFocus();
-  } catch (error) {
-    toast.error(`Couldn't open the note: ${error}`);
-  }
-}
-
-/** A project file's window: the note with the agent panel beside it, as in the main window. */
-function ProjectFileWorkspace({ previewData, ...layout }: ProjectFileWorkspaceProps) {
-  const editorRef = useRef<TiptapEditor | null>(null);
-  const [editor, setEditor] = useState<TiptapEditor | null>(null);
-  const handleEditorReady = useCallback((ready: TiptapEditor | null) => {
-    editorRef.current = ready;
-    setEditor(ready);
-  }, []);
-  // Conversations and working memory are kept with the notes folder's, as for any note.
-  const [notesFolder, setNotesFolder] = useState<string | null>(null);
-  useEffect(() => {
-    notesService.getNotesFolder().then(setNotesFolder).catch((error) => {
-      console.error("Failed to read the notes folder:", error);
-    });
-  }, []);
-  const { content, title, noteId, filePath, modified } = previewData;
   const currentNote = useMemo(
     () => (content === null ? null : { id: noteId, title, content, path: filePath, modified }),
     [content, title, noteId, filePath, modified],
   );
-  const document = useMemo<AgentDocument>(
+  const agentDocument = useMemo<AgentDocument>(
     () => ({ currentNote, notesFolder, selectNote: openFromPanel }),
     [currentNote, notesFolder],
   );
+  const exitFocusMode = useCallback(() => setFocusMode(false), []);
+
   return (
-    <AgentDocumentProvider value={document}>
+    <AgentDocumentProvider value={agentDocument}>
       <SkillsProvider>
         <McpProvider>
           <AgentProvider editorRef={editorRef} editor={editor}>
-            <ProjectFileLayout previewData={previewData} hasNote={!!currentNote} onEditorReady={handleEditorReady} {...layout} />
+            <PreviewLayout
+              previewData={previewData}
+              hasNote={!!currentNote}
+              onEditorReady={handleEditorReady}
+              focusMode={focusMode}
+              onExitFocusMode={exitFocusMode}
+              onSaveToFolder={handleSaveToFolder}
+              saveToFolderDisabled={isSaving}
+            />
           </AgentProvider>
         </McpProvider>
       </SkillsProvider>
@@ -288,7 +248,32 @@ function ProjectFileWorkspace({ previewData, ...layout }: ProjectFileWorkspacePr
   );
 }
 
-function ProjectFileLayout({
+async function openFromPanel(id: string) {
+  try {
+    if (id.startsWith("project:")) {
+      await projectsService.openFile(id);
+      return;
+    }
+    await emitTo("main", "select-note", id);
+    const main = await Window.getByLabel("main");
+    await main?.show();
+    await main?.setFocus();
+  } catch (error) {
+    toast.error(`Couldn't open the note: ${error}`);
+  }
+}
+
+interface PreviewLayoutProps {
+  previewData: PreviewModeData;
+  hasNote: boolean;
+  onEditorReady: (editor: TiptapEditor | null) => void;
+  focusMode: boolean;
+  onExitFocusMode: () => void;
+  onSaveToFolder: () => void;
+  saveToFolderDisabled: boolean;
+}
+
+function PreviewLayout({
   previewData,
   hasNote,
   onEditorReady,
@@ -296,7 +281,7 @@ function ProjectFileLayout({
   onExitFocusMode,
   onSaveToFolder,
   saveToFolderDisabled,
-}: ProjectFileWorkspaceProps & { hasNote: boolean; onEditorReady: (editor: TiptapEditor | null) => void }) {
+}: PreviewLayoutProps) {
   const agent = useAgent();
   const togglePanel = useCallback(() => {
     onExitFocusMode();

@@ -2035,7 +2035,7 @@ export function AgentProvider({
   useEffect(() => {
     historyNote.current = currentNoteId;
     setHistory([]);
-    if (!currentNoteId) return;
+    if (!currentNoteId || !notesFolder) return;
     const noteId = currentNoteId;
     let active = true;
     refreshHistory(noteId)

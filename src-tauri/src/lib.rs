@@ -3080,11 +3080,17 @@ fn is_markdown_extension(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-// Preview mode: create a lightweight window for editing a single file
-// A project file's window also carries its `project:` ID, which the agent panel uses.
+// Preview mode: create a window for editing a single file with the agent panel.
+// A project file's window also carries its `project:` ID for conversation history.
 fn create_preview_window(app: &AppHandle, file_path: &str, project_id: Option<&str>) -> Result<(), String> {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
+
+    let canonical_path = Path::new(file_path)
+        .canonicalize()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let file_path = canonical_path.as_deref().unwrap_or(file_path);
 
     let mut hasher = DefaultHasher::new();
     file_path.hash(&mut hasher);
@@ -3108,11 +3114,10 @@ fn create_preview_window(app: &AppHandle, file_path: &str, project_id: Option<&s
         url.push_str(&format!("&project={}", urlencoding::encode(id)));
     }
 
-    // A project file's window leaves room for the agent panel beside the note.
-    let (width, height) = if project_id.is_some() { (1160.0, 720.0) } else { (800.0, 600.0) };
+    // Leave room for the agent panel beside the note.
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
         .title(format!("{} — ChatGSD", filename))
-        .inner_size(width, height)
+        .inner_size(1160.0, 720.0)
         .min_inner_size(400.0, 300.0)
         .resizable(true)
         .decorations(true);
