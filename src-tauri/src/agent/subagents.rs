@@ -1725,7 +1725,7 @@ mod tests {
             run_id: "run".into(), note_id: "note".into(), note_title: "Kickoff".into(), selection: None,
             read_only: false, computer_access: false, web_access: false, research_model: None, research_brief: None,
             notes_folder: std::path::PathBuf::new(), ui_guide: String::new(), skill: None,
-            model: model.map(str::to_owned), service_tier: None, fast_editor_model: fast_editor_model.map(str::to_owned),
+            model: model.map(str::to_owned), service_tier: None, fast_editor_model: fast_editor_model.map(str::to_owned), fast_editor_credentials: None,
         }
     }
 

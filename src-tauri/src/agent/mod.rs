@@ -55,6 +55,9 @@ pub struct RunContext {
     /// Engine Room model that editing subagents run on when the planner names
     /// none. Set only for a Codex or Antigravity run with Engine Room ready.
     pub fast_editor_model: Option<String>,
+    /// Engine Room credentials pinned when the planner run started, so a mid-run
+    /// gateway switch cannot redirect handoff workers to a different server.
+    pub fast_editor_credentials: Option<engineroom::auth::Credentials>,
 }
 
 /// The engine a model ID runs on.
@@ -335,8 +338,13 @@ pub async fn agent_start_run(
     let service_tier = request.service_tier.filter(|tier| !tier.is_empty());
     let provider = provider_for(model.as_deref());
     let wants_fast_editor = request.fast_editor_model.as_deref().is_some_and(|m| engineroom::is_model(Some(m)));
-    let engine_room_ready = wants_fast_editor && engineroom::auth::is_ready(&app).await;
-    let fast_editor_model = fast_editor_for(request.fast_editor_model, request.read_only, provider, engine_room_ready);
+    let fast_editor_creds = if wants_fast_editor {
+        engineroom::auth::credentials(&app).await.ok()
+    } else {
+        None
+    };
+    let fast_editor_model = fast_editor_for(request.fast_editor_model, request.read_only, provider, fast_editor_creds.is_some());
+    let fast_editor_credentials = if fast_editor_model.is_some() { fast_editor_creds } else { None };
     let ctx = RunContext {
         run_id: run_id.clone(),
         note_id: request.context.note_id,
@@ -358,6 +366,7 @@ pub async fn agent_start_run(
         model: model.clone(),
         service_tier: service_tier.clone(),
         fast_editor_model,
+        fast_editor_credentials,
         notes_folder,
     };
     let task_ctx = ctx.clone();

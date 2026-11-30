@@ -703,17 +703,19 @@ export function AgentPanel({
             <span role="status" aria-live="polite" className="text-text-muted">
               {presence.label}
             </span>
-            <button
-              type="button"
-              className="agent-panel-link"
-              disabled={!running && !agent.coediting && !!reason}
-              onClick={() => {
-                if (agent.coediting || running) void agent.stop();
-                else void agent.startCompanion();
-              }}
-            >
-              {agent.coediting || running ? "Pause" : "Write with me"}
-            </button>
+            {(agent.coediting || running || (codexReady && provider === "chatgpt")) && (
+              <button
+                type="button"
+                className="agent-panel-link"
+                disabled={!running && !agent.coediting && !!reason}
+                onClick={() => {
+                  if (agent.coediting || running) void agent.stop();
+                  else void agent.startCompanion();
+                }}
+              >
+                {agent.coediting || running ? "Pause" : "Write with me"}
+              </button>
+            )}
           </div>
           <McpServices onManage={onManageServers} />
         </div>

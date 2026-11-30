@@ -2538,7 +2538,7 @@ export function AgentProvider({
     setAssessingWriting(true);
     try {
       const route: agent.ModelRoute =
-        codexReady && !agent.isAntigravityModel(model)
+        codexReady && agent.modelProvider(model) === "chatgpt"
           ? (
               await agent.classifyInlineContext({
                 title: editor.storage.scratchDocument.title.slice(0, 500),

@@ -302,7 +302,7 @@ mod tests {
             run_id: "run".into(), note_id: "note".into(), note_title: "Kickoff".into(), selection: None,
             read_only: false, computer_access: false, web_access: false, research_model: None, research_brief: None,
             notes_folder: std::path::PathBuf::new(), ui_guide: String::new(), skill: None,
-            model: None, service_tier: None, fast_editor_model: None,
+            model: None, service_tier: None, fast_editor_model: None, fast_editor_credentials: None,
         }
     }
 
