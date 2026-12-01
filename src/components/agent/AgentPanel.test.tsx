@@ -978,3 +978,59 @@ describe("invoking a skill with /", () => {
     expect(vi.mocked(state.agent.send as (...args: unknown[]) => unknown).mock.calls[0][3]).not.toHaveProperty("skill");
   });
 });
+
+describe("AgentPanel permission mode override", () => {
+  const openPanel = () => {
+    const toggle = [...container.querySelectorAll("button")].find(b => b.textContent === "Toggle agent")!;
+    act(() => toggle.click());
+    return container.querySelector<HTMLButtonElement>(".agent-panel-permission-trigger");
+  };
+
+  it("shows the global default for Codex and Antigravity and marks chat overrides", () => {
+    const setChatPermissionMode = vi.fn();
+    state.agent = {
+      ...state.agent,
+      permissionMode: "ask",
+      chatPermissionMode: null,
+      effectivePermissionMode: "ask",
+      setChatPermissionMode,
+    };
+    const trigger = openPanel()!;
+    expect(trigger).not.toBeNull();
+    expect(trigger.textContent).toContain("Ask");
+    expect(trigger.dataset.mode).toBe("ask");
+    expect(trigger.dataset.override).toBeUndefined();
+
+    state.agent = {
+      ...state.agent,
+      permissionMode: "ask",
+      chatPermissionMode: "full_access",
+      effectivePermissionMode: "full_access",
+      setChatPermissionMode,
+    };
+    act(() => root.render(<Workspace />));
+    const overridden = container.querySelector<HTMLButtonElement>(".agent-panel-permission-trigger")!;
+    expect(overridden.textContent).toContain("Full access");
+    expect(overridden.dataset.mode).toBe("full_access");
+    expect(overridden.dataset.override).toBe("true");
+  });
+
+  it("hides harness permission controls when an Engine Room model is active", () => {
+    state.agent = {
+      ...state.agent,
+      model: "er:deepseek-v4p1-flash",
+      models: [{ id: "er:deepseek-v4p1-flash", label: "DeepSeek V4.1 Flash", provider: "engineroom" }],
+      engineRoomStatus: {
+        status: "ready",
+        serverUrl: "https://engineroom.sh",
+        account: { name: "Ada", email: "ada@example.com" },
+        webSearch: true,
+        detail: null,
+      },
+      permissionMode: "ask",
+      chatPermissionMode: null,
+    };
+    const trigger = openPanel();
+    expect(trigger).toBeNull();
+  });
+});

@@ -29,6 +29,16 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    ReadOnly,
+    #[default]
+    Ask,
+    Auto,
+    FullAccess,
+}
+
 #[derive(Clone)]
 pub struct RunContext {
     pub run_id: String,
@@ -37,6 +47,8 @@ pub struct RunContext {
     pub selection: Option<String>,
     /// Background writing suggestions can only read the current document.
     pub read_only: bool,
+    /// Harness permission mode for interactive turns; forced to `ReadOnly` on check-ins.
+    pub permission_mode: PermissionMode,
     pub computer_access: bool,
     /// Internet access for this message: research and skill offers.
     pub web_access: bool,
@@ -75,6 +87,15 @@ pub(super) fn provider_for(model: Option<&str>) -> Provider {
         Provider::Antigravity
     } else {
         Provider::Codex
+    }
+}
+
+/// Background check-ins always stay read-only regardless of the requested mode.
+fn effective_permission_mode(requested: PermissionMode, read_only: bool) -> PermissionMode {
+    if read_only {
+        PermissionMode::ReadOnly
+    } else {
+        requested
     }
 }
 
@@ -157,6 +178,8 @@ pub struct StartRunRequest {
     prompt: String,
     #[serde(default)]
     read_only: bool,
+    #[serde(default)]
+    permission_mode: PermissionMode,
     #[serde(default)]
     computer_access: bool,
     #[serde(default)]
@@ -356,12 +379,14 @@ pub async fn agent_start_run(
     };
     let fast_editor_model = fast_editor_for(request.fast_editor_model, request.read_only, provider, fast_editor_creds.is_some());
     let fast_editor_credentials = if fast_editor_model.is_some() { fast_editor_creds } else { None };
+    let permission_mode = effective_permission_mode(request.permission_mode, request.read_only);
     let ctx = RunContext {
         run_id: run_id.clone(),
         note_id: request.context.note_id,
         note_title: request.context.note_title,
         selection: request.context.selection,
         read_only: request.read_only,
+        permission_mode,
         computer_access: request.computer_access && !request.read_only && provider != Provider::EngineRoom,
         web_access: request.web_access,
         research_model: request.research_model.filter(|model| !model.is_empty()),
@@ -527,6 +552,23 @@ mod tests {
         assert_eq!(provider_for(Some("agy:gemini-3-pro")), Provider::Antigravity);
         assert_eq!(provider_for(Some("gpt-5.5")), Provider::Codex);
         assert_eq!(provider_for(None), Provider::Codex);
+    }
+
+    #[test]
+    fn permission_modes_serialize_and_lock_read_only_checkins() {
+        for (wire, expected) in [
+            ("\"read_only\"", PermissionMode::ReadOnly),
+            ("\"ask\"", PermissionMode::Ask),
+            ("\"auto\"", PermissionMode::Auto),
+            ("\"full_access\"", PermissionMode::FullAccess),
+        ] {
+            let parsed: PermissionMode = serde_json::from_str(wire).unwrap();
+            assert_eq!(parsed, expected);
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), wire);
+            assert_eq!(effective_permission_mode(expected, true), PermissionMode::ReadOnly);
+            assert_eq!(effective_permission_mode(expected, false), expected);
+        }
+        assert_eq!(PermissionMode::default(), PermissionMode::Ask);
     }
 
     #[test]

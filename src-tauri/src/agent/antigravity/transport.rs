@@ -72,6 +72,7 @@ pub(super) struct AcpClient {
     sessions: HashMap<String, WarmSession>,
     standby: Option<StandbySession>,
     session_models: HashMap<String, String>,
+    session_modes: HashMap<String, String>,
     session_tick: u64,
     pub cached_models: Vec<ModelInfo>,
     variant_map: HashMap<(String, String), String>,
@@ -386,6 +387,7 @@ impl AcpClient {
             sessions: HashMap::new(),
             standby: None,
             session_models: HashMap::new(),
+            session_modes: HashMap::new(),
             session_tick: 0,
             cached_models: Vec::new(),
             variant_map: HashMap::new(),
@@ -595,6 +597,54 @@ impl AcpClient {
         }
     }
 
+    pub async fn apply_mode(
+        &mut self,
+        acp_session_id: &str,
+        mode_id: &str,
+    ) -> Result<(), String> {
+        if mode_id.is_empty() {
+            return Ok(());
+        }
+        if self
+            .session_modes
+            .get(acp_session_id)
+            .is_some_and(|current| current == mode_id)
+        {
+            return Ok(());
+        }
+        let result = self
+            .rpc(
+                "session/set_config_option",
+                json!({
+                    "sessionId": acp_session_id,
+                    "configId": "mode",
+                    "value": mode_id,
+                }),
+            )
+            .await;
+        match result {
+            Ok(_) => {
+                self.session_modes
+                    .insert(acp_session_id.to_owned(), mode_id.to_owned());
+                Ok(())
+            }
+            Err(config_err) => {
+                self.rpc(
+                    "session/set_mode",
+                    json!({
+                        "sessionId": acp_session_id,
+                        "modeId": mode_id,
+                    }),
+                )
+                .await
+                .map_err(|_| config_err)?;
+                self.session_modes
+                    .insert(acp_session_id.to_owned(), mode_id.to_owned());
+                Ok(())
+            }
+        }
+    }
+
     async fn create_session(&mut self, system_prompt: &str) -> Result<String, String> {
         let response = self
             .rpc(
@@ -623,6 +673,22 @@ impl AcpClient {
         {
             self.session_models
                 .insert(acp_session_id.clone(), current.to_owned());
+        }
+        if let Some(current_mode) = response["modes"]["currentModeId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                response["configOptions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|opt| opt["id"].as_str() == Some("mode"))
+                    .and_then(|opt| opt["currentValue"].as_str())
+                    .filter(|id| !id.is_empty())
+            })
+        {
+            self.session_modes
+                .insert(acp_session_id.clone(), current_mode.to_owned());
         }
         let discovered = parse_models(&response);
         self.store_catalog(discovered);
@@ -789,6 +855,7 @@ impl AcpClient {
 
     pub async fn close_session(&mut self, acp_session_id: &str) {
         self.session_models.remove(acp_session_id);
+        self.session_modes.remove(acp_session_id);
         let _ = self
             .rpc("session/close", json!({ "sessionId": acp_session_id }))
             .await;

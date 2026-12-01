@@ -9,7 +9,8 @@ mod transport;
 use super::{
     compaction, computer::SharedComputer, conversations,
     events::{self, AgentEvent},
-    profile, prompt, skills, tools, AgentError, AgentErrorKind, ModelInfo, RunContext, RunResult,
+    profile, prompt, skills, tools, AgentError, AgentErrorKind, ApprovalDecision, ModelInfo,
+    PermissionMode, RunContext, RunResult,
 };
 use mcp::{mcp_tool_list, ActiveMcpRun};
 use serde::Serialize;
@@ -317,6 +318,34 @@ pub async fn antigravity_shutdown() -> Result<(), String> {
     Ok(())
 }
 
+fn antigravity_acp_mode(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::ReadOnly | PermissionMode::Ask => "default",
+        PermissionMode::Auto | PermissionMode::FullAccess => "auto",
+    }
+}
+
+/// Returns an immediate ACP permission response when the policy handles the call
+/// automatically (Scratch MCP tools, read-only denial, or full-access auto-approval).
+/// Returns `None` when the user must be prompted in ChatGSD.
+fn auto_permission_outcome(
+    req_params: &Value,
+    read_only: bool,
+    mode: PermissionMode,
+) -> Option<Value> {
+    let tool_name = req_params["toolCall"]["name"].as_str().unwrap_or_default();
+    if tool_name.starts_with("mcp_scratch_") {
+        return Some(select_permission_option(req_params, ApprovalDecision::AllowSession));
+    }
+    if read_only || mode == PermissionMode::ReadOnly {
+        return Some(select_permission_option(req_params, ApprovalDecision::Deny));
+    }
+    if mode == PermissionMode::FullAccess {
+        return Some(select_permission_option(req_params, ApprovalDecision::AllowSession));
+    }
+    None
+}
+
 /// Note-agnostic instructions so pre-warmed standby sessions stay reusable
 /// across notes; the active note title, ID, and live text are supplied per turn.
 fn system_instructions(
@@ -352,7 +381,15 @@ fn system_instructions(
             "Call set_expression at the start and at meaningful shifts, choosing expression, sentiment (-1 to 1) and intensity (0 to 1) semantically from the conversation and task context.",
             expression_line,
         );
-    format!("{base}\n\n{BASE_BRIDGE_RULES}")
+    let bridge_rules = if ctx.read_only || ctx.permission_mode == PermissionMode::ReadOnly {
+        BASE_BRIDGE_RULES.replace(
+            "- When an installed skill or user request calls for executing a script or shell command, you may use `run_command` (the user will be asked to approve commands in ChatGSD). Enabled skills and their bundled scripts are mirrored inside `skills/<name>/` in your workspace directory.",
+            "- Local shell and filesystem execution is disabled in Read-only permission mode; do not call `run_command` or native file tools.",
+        )
+    } else {
+        BASE_BRIDGE_RULES.to_owned()
+    };
+    format!("{base}\n\n{bridge_rules}")
 }
 
 pub struct TurnOptions {
@@ -460,6 +497,12 @@ pub async fn run(
     };
     client.mcp.set_active(Some(active_run.clone())).await;
 
+    let effective_mode = if ctx.read_only {
+        PermissionMode::ReadOnly
+    } else {
+        ctx.permission_mode
+    };
+    let acp_mode = antigravity_acp_mode(effective_mode);
     let session_key = (!ctx.read_only).then_some(session_id.as_str());
     let mut prepared = async {
         let ensured = if computer_available {
@@ -484,6 +527,7 @@ pub async fn run(
                 )
                 .await?;
         }
+        client.apply_mode(&ensured.acp_session_id, acp_mode).await?;
         Ok::<EnsuredSession, String>(ensured)
     }
     .await;
@@ -518,6 +562,7 @@ pub async fn run(
                     )
                     .await?;
             }
+            client.apply_mode(&ensured.acp_session_id, acp_mode).await?;
             Ok::<EnsuredSession, String>(ensured)
         }
         .await;
@@ -660,8 +705,10 @@ pub async fn run(
             {
                 let req_params = &message["params"];
                 let tool_name = req_params["toolCall"]["name"].as_str().unwrap_or_default();
-                let outcome = if ctx.read_only || tool_name.starts_with("mcp_scratch_") {
-                    permission_outcome(req_params)
+                let outcome = if let Some(immediate) =
+                    auto_permission_outcome(req_params, ctx.read_only, effective_mode)
+                {
+                    immediate
                 } else {
                     let title = req_params["toolCall"]["title"]
                         .as_str()
@@ -1049,6 +1096,7 @@ mod tests {
             note_title: "Draft".into(),
             selection: None,
             read_only: false,
+            permission_mode: PermissionMode::Ask,
             computer_access: false,
             web_access: false,
             research_model: None,
@@ -1069,5 +1117,56 @@ mod tests {
         let planner = system_instructions(&ctx, &[], false);
         assert!(planner.contains("your first tool call should be fast_edit"));
         assert!(!planner.contains("your first tool call should be edit_document or replace_selection"));
+    }
+
+    #[test]
+    fn antigravity_permission_modes_map_acp_mode_and_request_handling() {
+        assert_eq!(antigravity_acp_mode(PermissionMode::ReadOnly), "default");
+        assert_eq!(antigravity_acp_mode(PermissionMode::Ask), "default");
+        assert_eq!(antigravity_acp_mode(PermissionMode::Auto), "auto");
+        assert_eq!(antigravity_acp_mode(PermissionMode::FullAccess), "auto");
+
+        let options = json!([
+            { "optionId": "allow_once", "kind": "allow_once" },
+            { "optionId": "allow_always", "kind": "allow_always" },
+            { "optionId": "reject", "kind": "reject_once" },
+        ]);
+        let shell_req = json!({
+            "toolCall": { "name": "run_command" },
+            "options": options,
+        });
+        let scratch_req = json!({
+            "toolCall": { "name": "mcp_scratch_edit_document" },
+            "options": options,
+        });
+
+        // Scratch MCP tools always auto-approve in every mode.
+        for mode in [
+            PermissionMode::ReadOnly,
+            PermissionMode::Ask,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ] {
+            assert_eq!(
+                auto_permission_outcome(&scratch_req, false, mode),
+                Some(json!({ "outcome": { "outcome": "selected", "optionId": "allow_always" } }))
+            );
+        }
+
+        // Native shell calls: ReadOnly denies, Ask/Auto prompt (None), FullAccess auto-approves.
+        assert_eq!(
+            auto_permission_outcome(&shell_req, false, PermissionMode::ReadOnly),
+            Some(json!({ "outcome": { "outcome": "selected", "optionId": "reject" } }))
+        );
+        assert_eq!(
+            auto_permission_outcome(&shell_req, true, PermissionMode::FullAccess),
+            Some(json!({ "outcome": { "outcome": "selected", "optionId": "reject" } }))
+        );
+        assert_eq!(auto_permission_outcome(&shell_req, false, PermissionMode::Ask), None);
+        assert_eq!(auto_permission_outcome(&shell_req, false, PermissionMode::Auto), None);
+        assert_eq!(
+            auto_permission_outcome(&shell_req, false, PermissionMode::FullAccess),
+            Some(json!({ "outcome": { "outcome": "selected", "optionId": "allow_always" } }))
+        );
     }
 }

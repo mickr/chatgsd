@@ -2121,3 +2121,56 @@ describe("AgentProvider steer", () => {
     expect(agent.steerRun).toHaveBeenCalledOnce();
   });
 });
+
+describe("AgentProvider permission modes", () => {
+  it("loads and persists the global mode, lets a chat override it, and resets on new conversation", async () => {
+    vi.mocked(notes.getSettings).mockResolvedValue({ agentPermissionMode: "auto" } as never);
+    await act(async () => {
+      root.render(
+        <AgentProvider key="perm-test" editorRef={{ current: editor }} editor={editor}>
+          <Probe />
+        </AgentProvider>,
+      );
+    });
+    await settle();
+    act(() => current.toggle());
+    await settle();
+    expect(current.permissionMode).toBe("auto");
+    expect(current.chatPermissionMode).toBeNull();
+    expect(current.effectivePermissionMode).toBe("auto");
+
+    // Global default drives interactive runs when no chat override is set.
+    await act(async () => { await current.send("Check this"); });
+    expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({
+      permissionMode: "auto",
+      readOnly: false,
+    }));
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } }));
+
+    // Per-chat override applies to the active chat without changing global settings.
+    act(() => current.setChatPermissionMode("full_access"));
+    expect(current.permissionMode).toBe("auto");
+    expect(current.chatPermissionMode).toBe("full_access");
+    expect(current.effectivePermissionMode).toBe("full_access");
+    await act(async () => { await current.send("Run the build"); });
+    expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({
+      permissionMode: "full_access",
+      readOnly: false,
+    }));
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } }));
+
+    // Starting a new conversation clears the per-chat override back to the global default.
+    act(() => current.newConversation());
+    expect(current.chatPermissionMode).toBeNull();
+    expect(current.effectivePermissionMode).toBe("auto");
+
+    // Updating the global setting persists agentPermissionMode.
+    act(() => current.setPermissionMode("read_only"));
+    await settle();
+    expect(current.permissionMode).toBe("read_only");
+    expect(current.effectivePermissionMode).toBe("read_only");
+    expect(notes.updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      agentPermissionMode: "read_only",
+    }));
+  });
+});

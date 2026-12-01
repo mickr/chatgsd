@@ -12,7 +12,16 @@ import { ComputerPermissions } from "../agent/ComputerPermissions";
 import { mod } from "../../lib/platform";
 import * as cliService from "../../services/cli";
 import type { CliStatus } from "../../services/cli";
-import { errorMessage, modelProvider, researchBriefDefault } from "../../services/agent";
+import {
+  DEFAULT_PERMISSION_MODE,
+  PERMISSION_MODES,
+  errorMessage,
+  modelProvider,
+  parsePermissionMode,
+  permissionModeInfo,
+  researchBriefDefault,
+  type PermissionMode,
+} from "../../services/agent";
 
 type CliState = {
   status: CliStatus | null;
@@ -295,6 +304,51 @@ function FastEditorSettings() {
   );
 }
 
+/** Global default permission mode for Codex and Antigravity; chats can override it in the agent panel. */
+function HarnessPermissionsSettings() {
+  const agent = useAgent();
+  const mode: PermissionMode = agent.permissionMode ?? DEFAULT_PERMISSION_MODE;
+  const info = permissionModeInfo(mode);
+  return (
+    <div className="mt-4 rounded-[10px] border border-border p-4 space-y-3">
+      <div className="space-y-1.5">
+        <label htmlFor="harness-permission-mode" className="block text-sm font-medium">
+          Harness permissions
+        </label>
+        <p id="harness-permission-description" className="text-xs text-text-muted leading-relaxed">
+          Default execution mode for Codex and Antigravity. You can override this for any conversation in the agent
+          panel. Tracked note edits always go through ChatGSD&apos;s editor.
+        </p>
+        <Select
+          id="harness-permission-mode"
+          aria-describedby="harness-permission-description"
+          value={mode}
+          onChange={(event) => agent.setPermissionMode?.(parsePermissionMode(event.target.value))}
+        >
+          {PERMISSION_MODES.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div className="text-xs text-text-muted space-y-1 leading-relaxed">
+        <p>{info.description}</p>
+        <p>
+          <span className="font-medium text-text">Codex:</span> {info.codexSummary}
+          {" · "}
+          <span className="font-medium text-text">Antigravity:</span> {info.antigravitySummary}
+        </p>
+        {mode === "full_access" && (
+          <p className="text-amber-600 dark:text-amber-400">
+            Commands run without sandboxing or confirmation prompts. Background check-ins still stay read-only.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Model for background follow-along check-ins, writing suggestions, and starters. */
 function FollowAlongSettings() {
   const agent = useAgent();
@@ -541,6 +595,7 @@ export function ToolsSettingsSection() {
         <AntigravityIntegrationCard />
         <EngineRoomIntegrationCard />
         <AboutYouSettings />
+        <HarnessPermissionsSettings />
         <div className="mt-4 rounded-[10px] border border-border p-4 space-y-3">
           <label className="flex items-center justify-between gap-4 text-sm font-medium">
             Computer access

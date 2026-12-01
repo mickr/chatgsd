@@ -1,4 +1,5 @@
 import type { LightThemeId, DarkThemeId } from "../lib/themes";
+import type { PermissionMode } from "../services/agent";
 
 export interface NoteMetadata {
   id: string;
@@ -74,6 +75,8 @@ export interface Settings {
   agentFastEditorModel?: string;
   /** Optional model override for follow-along check-ins, writing help, and starters (unset follows chat model). */
   agentCompanionModel?: string;
+  /** Global permission mode for local harnesses (Codex and Antigravity). */
+  agentPermissionMode?: PermissionMode;
   ignoredPatterns?: string[];
   customColorsLight?: CustomColors;
   customColorsDark?: CustomColors;

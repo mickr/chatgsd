@@ -353,3 +353,33 @@ it("lets the writer pick a Fireworks Fast model for follow-along check-ins", asy
   });
   expect(setCompanionModel).toHaveBeenCalledWith("er:deepseek-v4p1-flash");
 });
+
+it("exposes global harness permission modes and warns on full access", async () => {
+  const setPermissionMode = vi.fn();
+  state.agent = {
+    ...state.agent,
+    permissionMode: "ask",
+    setPermissionMode,
+  };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  const select = container.querySelector<HTMLSelectElement>("#harness-permission-mode")!;
+  expect(select.value).toBe("ask");
+  expect([...select.options].map((option) => option.value)).toEqual([
+    "read_only",
+    "ask",
+    "auto",
+    "full_access",
+  ]);
+  expect(container.textContent).toContain("Workspace sandbox, approval on request");
+  expect(container.textContent).not.toContain("Commands run without sandboxing or confirmation prompts.");
+
+  act(() => {
+    select.value = "auto";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(setPermissionMode).toHaveBeenCalledWith("auto");
+
+  state.agent = { ...state.agent, permissionMode: "full_access", setPermissionMode };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  expect(container.textContent).toContain("Commands run without sandboxing or confirmation prompts.");
+});

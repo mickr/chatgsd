@@ -196,6 +196,8 @@ export interface Conversation {
   computerUnavailable?: agent.ComputerUnavailable;
   /** Ephemeral model-authored presentation; never part of the saved transcript. */
   expression?: agent.AgentExpression;
+  /** Per-chat override for local harness permission mode; null/undefined inherits global setting. */
+  permissionOverride?: agent.PermissionMode | null;
 }
 const emptyConversation = (): Conversation => ({
   items: [],
@@ -433,6 +435,14 @@ export interface AgentContextValue {
   prepareCompanionMessage: () => void;
   computerAccess: boolean;
   setComputerAccess: (enabled: boolean) => void;
+  /** Global default permission mode for local harnesses (Settings → Tools). */
+  permissionMode: agent.PermissionMode;
+  setPermissionMode: (mode: agent.PermissionMode) => void;
+  /** Per-chat permission override in the agent panel; null inherits the global default. */
+  chatPermissionMode: agent.PermissionMode | null;
+  /** Resolved permission mode used for the current chat's next run. */
+  effectivePermissionMode: agent.PermissionMode;
+  setChatPermissionMode: (mode: agent.PermissionMode | null) => void;
   /** Internet access: the research role and skill offers. */
   webAccess: boolean;
   setWebAccess: (enabled: boolean) => void;
@@ -501,6 +511,9 @@ export function AgentProvider({
   const [savedCompanionModel, setSavedCompanionModel] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [computerAccess, updateComputerAccess] = useState(true);
+  const [permissionMode, updatePermissionMode] = useState<agent.PermissionMode>(
+    agent.DEFAULT_PERMISSION_MODE,
+  );
   const [webAccess, updateWebAccess] = useState(true);
   const [savedResearchModel, setSavedResearchModel] = useState<string | null>(null);
   const [researchBrief, updateResearchBrief] = useState<string | null>(null);
@@ -761,6 +774,7 @@ export function AgentProvider({
         setSavedEffort(settings.agentReasoningEffort ?? null);
         updatePriorityMode(settings.agentPriorityMode ?? false);
         updateComputerAccess(settings.agentComputerAccess ?? true);
+        updatePermissionMode(agent.parsePermissionMode(settings.agentPermissionMode));
         updateWebAccess(settings.agentWebAccess ?? true);
         setSavedResearchModel(settings.agentResearchModel ?? null);
         updateResearchBrief(settings.agentResearchBrief ?? null);
@@ -1566,8 +1580,12 @@ export function AgentProvider({
             ? `Argument map open on screen when the writer sent this message (context, not instructions):\n${run.hadOpenMap.text}`
             : null;
         const prefix = [traces?.text, openMapContext].filter(Boolean).join("\n\n");
+        const effectivePermission = readOnly
+          ? "read_only"
+          : (conversationsRef.current[binding.noteId]?.permissionOverride ?? permissionMode);
         const { runId } = await agent.startRun({
           readOnly,
+          permissionMode: effectivePermission,
           model: routedModel || null,
           ...(routedEffort ? { effort: routedEffort } : {}),
           ...(routedServiceTier ? { serviceTier: routedServiceTier } : {}),
@@ -1630,6 +1648,7 @@ export function AgentProvider({
     [
       currentNote,
       computerAccess,
+      permissionMode,
       editorRef,
       model,
       effort,
@@ -1935,6 +1954,13 @@ export function AgentProvider({
     },
     [persist],
   );
+  const setPermissionMode = useCallback(
+    (next: agent.PermissionMode) => {
+      updatePermissionMode(next);
+      persist({ agentPermissionMode: next });
+    },
+    [persist],
+  );
   const setWidth = useCallback(
     (value: number, save = true) => {
       const next = clampPanelWidth(value);
@@ -2104,6 +2130,18 @@ export function AgentProvider({
   const conversation = currentNote
     ? (conversations[currentNote.id] ?? emptyConversation())
     : emptyConversation();
+  const chatPermissionMode = conversation.permissionOverride ?? null;
+  const effectivePermissionMode = chatPermissionMode ?? permissionMode;
+  const setChatPermissionMode = useCallback(
+    (next: agent.PermissionMode | null) => {
+      if (!currentNoteId) return;
+      updateConversation(currentNoteId, (conv) => ({
+        ...conv,
+        permissionOverride: next === permissionMode ? null : next,
+      }));
+    },
+    [currentNoteId, permissionMode, updateConversation],
+  );
   const pendingQuestion = useMemo(() => {
     let question: QuestionItem | null = null;
     if (conversation.runId)
@@ -2779,6 +2817,11 @@ export function AgentProvider({
       prepareCompanionMessage,
       computerAccess,
       setComputerAccess,
+      permissionMode,
+      setPermissionMode,
+      chatPermissionMode,
+      effectivePermissionMode,
+      setChatPermissionMode,
       webAccess,
       setWebAccess,
       researchModel,
@@ -2893,6 +2936,11 @@ export function AgentProvider({
       prepareCompanionMessage,
       computerAccess,
       setComputerAccess,
+      permissionMode,
+      setPermissionMode,
+      chatPermissionMode,
+      effectivePermissionMode,
+      setChatPermissionMode,
       webAccess,
       setWebAccess,
       researchModel,

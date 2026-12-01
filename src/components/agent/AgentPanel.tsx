@@ -39,6 +39,7 @@ import {
   AntigravityIcon,
   ChatGPTIcon,
   CheckIcon,
+  ChevronDownIcon,
   EngineRoomIcon,
   BookIcon,
   ArrowUpToLineIcon,
@@ -49,6 +50,7 @@ import {
   HelpCircleIcon,
   HistoryIcon,
   SearchIcon,
+  ShieldIcon,
   WorkflowIcon,
   ArrowDownIcon,
   ArrowUpIcon,
@@ -69,7 +71,14 @@ import { AgentActions, type AgentAction } from "./AgentActions";
 import { WritingOfferCard, WritingOfferContext, hasWritingOfferCard, type WritingOfferControls } from "./WritingOfferCard";
 import { surfaceFromRecord, TraceLookupContext, TraceReopenContext } from "./ui/writingOfferContext";
 import { mapStepBlock, writingOfferChatText, type WritingRequest } from "../../lib/agent/writingOffers";
-import { modelProvider } from "../../services/agent";
+import {
+  DEFAULT_PERMISSION_MODE,
+  PERMISSION_MODES,
+  modelProvider,
+  permissionModeInfo,
+  type AgentProvider,
+  type PermissionMode,
+} from "../../services/agent";
 import { confidentIntent, inlineAgentPrompt, leavesRequestOpen, routeMessage, type ResponseMode } from "../../lib/agent/inlineDecision";
 import { agentPresence, displayInstruction } from "./InlineAgentActivity";
 import { InlineAgentFace } from "./InlineAgentFace";
@@ -196,6 +205,90 @@ function ResizeHandle() {
     </div>
   );
 }
+function PermissionModeOverride({
+  provider,
+  globalMode,
+  overrideMode,
+  disabled,
+  onChange,
+}: {
+  provider: AgentProvider;
+  globalMode: PermissionMode;
+  overrideMode: PermissionMode | null;
+  disabled: boolean;
+  onChange: (mode: PermissionMode | null) => void;
+}) {
+  const effectiveMode = overrideMode ?? globalMode;
+  const effectiveInfo = permissionModeInfo(effectiveMode);
+  const globalInfo = permissionModeInfo(globalMode);
+  const isOverride = overrideMode !== null;
+  const tooltip = isOverride
+    ? `Overriding global default (${globalInfo.shortLabel}) for this chat`
+    : `Permissions: ${effectiveInfo.label} (global default). Click to override for this chat.`;
+  return (
+    <DropdownMenu.Root>
+      <Tooltip content={tooltip}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            className="agent-panel-permission-trigger"
+            data-mode={effectiveMode}
+            data-override={isOverride ? "true" : undefined}
+            disabled={disabled}
+            aria-label={`Harness permissions: ${effectiveInfo.label}${isOverride ? " (chat override)" : " (global default)"}`}
+          >
+            <ShieldIcon className="w-3 h-3 shrink-0" />
+            <span>{effectiveInfo.shortLabel}</span>
+            {isOverride && <span className="agent-panel-permission-dot" aria-hidden="true" />}
+            <ChevronDownIcon className="w-2.5 h-2.5 shrink-0 opacity-70" />
+          </button>
+        </DropdownMenu.Trigger>
+      </Tooltip>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          className="agent-panel-history agent-panel-permission-menu"
+          side="top"
+          sideOffset={6}
+          align="end"
+        >
+          <DropdownMenu.Label className="agent-panel-history-label">
+            Permissions for this chat
+          </DropdownMenu.Label>
+          <DropdownMenu.Item
+            className="agent-panel-history-item"
+            data-current={!isOverride || undefined}
+            onSelect={() => onChange(null)}
+          >
+            <CheckIcon className="agent-panel-history-check w-3.5 h-3.5" />
+            <span className="min-w-0 flex-1 truncate">
+              Use default ({globalInfo.shortLabel})
+            </span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className="agent-panel-services-separator" />
+          {PERMISSION_MODES.map((option) => {
+            const summary =
+              provider === "antigravity" ? option.antigravitySummary : option.codexSummary;
+            return (
+              <DropdownMenu.Item
+                key={option.id}
+                className="agent-panel-history-item agent-panel-permission-item"
+                data-current={(isOverride && effectiveMode === option.id) || undefined}
+                onSelect={() => onChange(option.id)}
+              >
+                <CheckIcon className="agent-panel-history-check w-3.5 h-3.5" />
+                <span className="agent-panel-permission-copy">
+                  <span className="text-[12.5px] leading-tight">{option.label}</span>
+                  <span className="agent-panel-permission-desc">{summary}</span>
+                </span>
+              </DropdownMenu.Item>
+            );
+          })}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
 export function AgentPanel({
   visible,
   onManageServers,
@@ -1095,27 +1188,46 @@ export function AgentPanel({
               </div>
             </div>
           </div>
-          {provider === "antigravity" ? (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[10px] text-text-muted">
-              <span>Using Antigravity plan</span>
-            </div>
-          ) : provider === "engineroom" ? (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[10px] text-text-muted">
-              <span>Using Engine Room</span>
-            </div>
-          ) : status?.account?.planUsage && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[10px] text-text-muted">
-              <span>Using ChatGPT plan</span>
-              {agent.supportsPriority && agent.priorityMode && (
+          {(() => {
+            const globalMode = agent.permissionMode ?? DEFAULT_PERMISSION_MODE;
+            const overrideMode = agent.chatPermissionMode ?? null;
+            const showPermissionControl = anyReady && provider !== "engineroom";
+            const planInfo =
+              provider === "antigravity" ? (
+                <span>Using Antigravity plan</span>
+              ) : provider === "engineroom" ? (
+                <span>Using Engine Room</span>
+              ) : status?.account?.planUsage ? (
                 <>
+                  <span>Using ChatGPT plan</span>
+                  {agent.supportsPriority && agent.priorityMode && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Priority</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
-                  <span>Priority</span>
+                  <ManageUsage />
                 </>
-              )}
-              <span aria-hidden="true">·</span>
-              <ManageUsage />
-            </div>
-          )}
+              ) : null;
+            if (!planInfo && !showPermissionControl) return null;
+            return (
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-text-muted">
+                {planInfo}
+                {showPermissionControl && (
+                  <span className={planInfo ? "ml-auto" : undefined}>
+                    <PermissionModeOverride
+                      provider={provider}
+                      globalMode={globalMode}
+                      overrideMode={overrideMode}
+                      disabled={running || !currentNote}
+                      onChange={(mode) => agent.setChatPermissionMode?.(mode)}
+                    />
+                  </span>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
     </aside>

@@ -17,6 +17,58 @@ export interface ServiceTierInfo {
   description: string;
 }
 export type AgentProvider = "chatgpt" | "antigravity" | "engineroom";
+export type PermissionMode = "read_only" | "ask" | "auto" | "full_access";
+export interface PermissionModeOption {
+  id: PermissionMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+  codexSummary: string;
+  antigravitySummary: string;
+}
+export const DEFAULT_PERMISSION_MODE: PermissionMode = "ask";
+export const PERMISSION_MODES: readonly PermissionModeOption[] = [
+  {
+    id: "read_only",
+    label: "Read-only",
+    shortLabel: "Read-only",
+    description: "Disable shell commands and native tools. Tracked note editing still works.",
+    codexSummary: "Read-only sandbox, shell disabled",
+    antigravitySummary: "Default mode, native tools denied",
+  },
+  {
+    id: "ask",
+    label: "Ask before running",
+    shortLabel: "Ask",
+    description: "Workspace sandbox; asks in ChatGSD before running shell commands or native tools.",
+    codexSummary: "Workspace sandbox, approval on request",
+    antigravitySummary: "Default mode, prompts before commands",
+  },
+  {
+    id: "auto",
+    label: "Auto-approve",
+    shortLabel: "Auto",
+    description: "Workspace sandbox; approves safe commands automatically.",
+    codexSummary: "Workspace sandbox, no command prompts",
+    antigravitySummary: "Auto mode, asks only for irreversible actions",
+  },
+  {
+    id: "full_access",
+    label: "Full access",
+    shortLabel: "Full access",
+    description: "Runs commands without sandboxing or confirmation prompts.",
+    codexSummary: "Danger full access, no approval prompts",
+    antigravitySummary: "Auto mode, all tool requests auto-approved",
+  },
+] as const;
+export function parsePermissionMode(value: unknown): PermissionMode {
+  return value === "read_only" || value === "ask" || value === "auto" || value === "full_access"
+    ? value
+    : DEFAULT_PERMISSION_MODE;
+}
+export function permissionModeInfo(mode: PermissionMode): PermissionModeOption {
+  return PERMISSION_MODES.find((item) => item.id === mode) ?? PERMISSION_MODES[1];
+}
 export interface ModelInfo {
   id: string;
   label: string;
@@ -71,6 +123,8 @@ export interface RunContext {
 export interface StartRunRequest {
   /** Background writing check-ins can read the note but cannot edit or use other apps. */
   readOnly?: boolean;
+  /** Local harness permission mode for Codex and Antigravity runs. */
+  permissionMode?: PermissionMode;
   model: string | null;
   effort?: string | null;
   serviceTier?: string | null;

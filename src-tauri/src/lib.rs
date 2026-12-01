@@ -175,6 +175,9 @@ pub struct Settings {
     /// Optional model override for background follow-along check-ins, writing help, and starters.
     #[serde(rename = "agentCompanionModel")]
     pub agent_companion_model: Option<String>,
+    /// Global permission mode for local harnesses (Codex and Antigravity): read_only, ask, auto, or full_access.
+    #[serde(rename = "agentPermissionMode")]
+    pub agent_permission_mode: Option<String>,
     #[serde(rename = "foldersEnabled")]
     pub folders_enabled: Option<bool>,
     #[serde(rename = "ignoredPatterns")]

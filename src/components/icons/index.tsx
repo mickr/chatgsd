@@ -1716,3 +1716,19 @@ export function EngineRoomIcon({
     </svg>
   );
 }
+
+export function ShieldIcon({ className = "w-4.5 h-4.5" }: IconProps) {
+  return (
+    <svg
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      viewBox="0 0 24 24"
+    >
+      <path d="M12 3l7 3v5c0 4.97-3.05 9.19-7 10.5C8.05 20.19 5 15.97 5 11V6l7-3Z" />
+    </svg>
+  );
+}
