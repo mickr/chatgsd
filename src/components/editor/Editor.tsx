@@ -50,24 +50,13 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { toast } from "sonner";
 import { mod, alt, shift, isMac, isWindows } from "../../lib/platform";
-
-// Prepend https:// if no protocol is present
-function normalizeUrl(url: string): string {
-  const trimmed = url.trim();
-  if (!trimmed) return trimmed;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
-}
-
-// Validate URL scheme for safe opening
-function isAllowedUrlScheme(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return ["http:", "https:", "mailto:"].includes(parsed.protocol);
-  } catch {
-    return false;
-  }
-}
+import {
+  isAllowedExternalUrl,
+  isLocalDocumentLink,
+  normalizeEditorLinkUrl,
+} from "../../lib/links";
+import { errorMessage } from "../../services/agent";
+import * as filesService from "../../services/files";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { useOptionalNotes } from "../../context/NotesContext";
@@ -616,11 +605,13 @@ export function Editor({
   const pendingSavesRef = useRef(0);
   const switchingAfterSaveRef = useRef(false);
   const [saveVersion, setSaveVersion] = useState(0);
-  // Stable refs for wikilink click handler (avoids re-registering listener on every notes change)
+  // Stable refs for link/wikilink click handlers (avoids re-registering listener on every change)
   const notesRef = useRef(notes);
   notesRef.current = notes;
   const notesCtxRef = useRef(notesCtx);
   notesCtxRef.current = notesCtx;
+  const currentNotePathRef = useRef<string | null>(currentNote?.path ?? null);
+  currentNotePathRef.current = currentNote?.path ?? null;
 
   // Get markdown from editor
   const getMarkdown = useCallback(
@@ -1123,6 +1114,8 @@ export function Editor({
       }),
       Link.configure({
         openOnClick: false,
+        isAllowedUri: (url, ctx) =>
+          ctx.defaultValidate(url) || isLocalDocumentLink(url),
         HTMLAttributes: {
           class: "underline cursor-pointer",
         },
@@ -1145,7 +1138,7 @@ export function Editor({
               find: /\[([^\]]+)\]\(([^)]+)\)$/,
               handler: ({ state, range, match, commands }) => {
                 const [, text, rawUrl] = match;
-                const url = normalizeUrl(rawUrl);
+                const url = normalizeEditorLinkUrl(rawUrl);
                 commands.command(({ tr }) => {
                   const linkMark = state.schema.marks.link.create({
                     href: url,
@@ -1483,11 +1476,18 @@ export function Editor({
       const link = target.closest("a");
       if (link) {
         e.preventDefault();
-        if ((e.metaKey || e.ctrlKey) && link.href) {
-          // Use raw href attribute and normalize to handle protocol-less URLs
-          const rawHref = link.getAttribute("href") ?? "";
-          const normalizedHref = normalizeUrl(rawHref);
-          if (isAllowedUrlScheme(normalizedHref)) {
+        if (e.metaKey || e.ctrlKey) {
+          const rawHref = (link.getAttribute("href") ?? "").trim();
+          if (!rawHref) return;
+          if (isLocalDocumentLink(rawHref)) {
+            void filesService
+              .openMarkdownLink(rawHref, currentNotePathRef.current)
+              .catch((error) => toast.error(errorMessage(error)));
+            return;
+          }
+          if (rawHref.startsWith("#")) return;
+          const normalizedHref = normalizeEditorLinkUrl(rawHref);
+          if (isAllowedExternalUrl(normalizedHref)) {
             openUrl(normalizedHref).catch((error) =>
               console.error("Failed to open link:", error),
             );
@@ -1775,7 +1775,7 @@ export function Editor({
         // Only show text input if there's no selection AND not editing an existing link
         initialText: hasSelection || existingUrl ? undefined : "",
         onSubmit: (url: string, text?: string) => {
-          const normalizedUrl = normalizeUrl(url);
+          const normalizedUrl = normalizeEditorLinkUrl(url);
           if (normalizedUrl) {
             if (text !== undefined) {
               // No selection case - insert new link with text

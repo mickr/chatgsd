@@ -305,7 +305,7 @@ async fn a_service_that_registers_no_apps_signs_in_with_the_users_client_and_sec
     // The ID alone is tried, since some services take clients without a secret.
     // This one refuses the code, and the refusal asks for the secret.
     store::update(&home.0, |store| { store.server_mut("server-1")?.client_id = Some("made-by-hand".into()); Ok(()) }).await.unwrap();
-    assert_eq!(authorize_in(&home.0, &id, browser).await.unwrap_err(), oauth::NEEDS_CLIENT);
+    assert_eq!(authorize_in(&home.0, &id, browser).await.unwrap_err(), oauth::NEEDS_SECRET);
     assert_eq!(home.access_token(&id).await, None);
 
     store::update(&home.0, |store| {

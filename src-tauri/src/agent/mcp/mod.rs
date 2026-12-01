@@ -272,7 +272,8 @@ fn view(server: &ServerConfig, credentials: Option<&store::Credentials>, status:
         Err(Failure::Other(message)) => Status { connection: Connection::Error, detail: Some(message) },
         _ => status,
     };
-    let needs_client = server.enabled && status.detail.as_deref() == Some(oauth::NEEDS_CLIENT);
+    let needs_client = server.enabled
+        && status.detail.as_deref().is_some_and(|detail| detail == oauth::NEEDS_CLIENT || detail == oauth::NEEDS_SECRET);
     ServerView {
         id: server.id.clone(),
         name: server.name.clone(),

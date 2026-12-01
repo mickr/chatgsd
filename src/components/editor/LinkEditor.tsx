@@ -81,10 +81,10 @@ export const LinkEditor = ({
         )}
         <Input
           ref={urlInputRef}
-          type="url"
+          type="text"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Enter URL..."
+          placeholder="Enter URL or document path..."
           className={needsText ? "w-70 h-9" : "w-55 h-9"}
           onKeyDown={handleKeyDown}
           tabIndex={0}

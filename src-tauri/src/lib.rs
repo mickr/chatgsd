@@ -3098,6 +3098,8 @@ fn create_preview_window(app: &AppHandle, file_path: &str, project_id: Option<&s
 
     // If window already exists for this file, focus it
     if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
         window.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
     }
@@ -3143,17 +3145,454 @@ fn create_preview_window(app: &AppHandle, file_path: &str, project_id: Option<&s
     Ok(())
 }
 
-#[tauri::command]
-fn open_file_preview(app: AppHandle, path: String) -> Result<(), String> {
-    let file_path = PathBuf::from(&path);
-    if !file_path.exists() {
-        return Err(format!("File not found: {}", path));
+async fn open_resolved_markdown(
+    app: &AppHandle,
+    canonical: &Path,
+    known_project_id: Option<String>,
+) -> Result<(), String> {
+    if !canonical.is_file() {
+        return Err(format!("Not a file: {}", canonical.display()));
+    }
+    if !is_markdown_extension(canonical) {
+        return Err("Only .md and .markdown files can be opened in ChatGSD".to_string());
     }
 
-    if !try_select_in_notes_folder(&app, &file_path) {
-        create_preview_window(&app, &path, None)?;
+    if !try_select_in_notes_folder(app, canonical) {
+        let project_id = match known_project_id {
+            Some(id) => Some(id),
+            None => agent::projects::id_for_path(app, canonical).await,
+        };
+        create_preview_window(app, &canonical.to_string_lossy(), project_id.as_deref())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn open_file_preview(app: AppHandle, path: String) -> Result<(), String> {
+    let canonical = validate_preview_path(&path, false)?;
+    open_resolved_markdown(&app, &canonical, None).await
+}
+
+fn strip_line_col_suffix(s: &str) -> Option<&str> {
+    let (prefix, last) = s.rsplit_once(':')?;
+    if last.is_empty() || !last.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if let Some((earlier, prev)) = prefix.rsplit_once(':') {
+        if !prev.is_empty() && prev.bytes().all(|b| b.is_ascii_digit()) && !earlier.is_empty() {
+            return Some(earlier);
+        }
+    }
+    (!prefix.is_empty()).then_some(prefix)
+}
+
+fn push_unique(list: &mut Vec<String>, value: String) {
+    if !value.is_empty() && !list.iter().any(|existing| existing == &value) {
+        list.push(value);
+    }
+}
+
+fn link_path_candidates(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let stripped = raw
+        .split('#')
+        .next()
+        .unwrap_or(raw)
+        .split('?')
+        .next()
+        .unwrap_or(raw)
+        .trim();
+
+    let mut bases = Vec::new();
+    push_unique(&mut bases, stripped.to_string());
+    if let Some(without_line) = strip_line_col_suffix(stripped) {
+        push_unique(&mut bases, without_line.to_string());
+    }
+    push_unique(&mut bases, raw.trim().to_string());
+
+    for base in bases {
+        push_unique(&mut out, base.clone());
+        if let Ok(decoded) = urlencoding::decode(&base) {
+            push_unique(&mut out, decoded.into_owned());
+        }
+    }
+    out
+}
+
+fn resolve_existing_markdown(candidate: &Path) -> Option<PathBuf> {
+    if is_markdown_extension(candidate) {
+        if let Ok(canonical) = candidate.canonicalize() {
+            if canonical.is_file() && is_markdown_extension(&canonical) {
+                return Some(canonical);
+            }
+        }
+        return None;
+    }
+    if candidate.extension().is_none() {
+        for ext in [".md", ".markdown"] {
+            let mut os = candidate.as_os_str().to_os_string();
+            os.push(ext);
+            let with_ext = PathBuf::from(os);
+            if let Ok(canonical) = with_ext.canonicalize() {
+                if canonical.is_file() && is_markdown_extension(&canonical) {
+                    return Some(canonical);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_existing_non_markdown_file(candidate: &Path) -> bool {
+    candidate.extension().is_some()
+        && !is_markdown_extension(candidate)
+        && candidate.canonicalize().is_ok_and(|path| path.is_file())
+}
+
+fn is_windows_drive_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\')
+}
+
+fn has_disallowed_url_scheme(s: &str) -> bool {
+    if is_windows_drive_path(s) {
+        return false;
+    }
+    let prefix = s
+        .split('#')
+        .next()
+        .unwrap_or(s)
+        .split('?')
+        .next()
+        .unwrap_or(s);
+    let prefix = strip_line_col_suffix(prefix).unwrap_or(prefix);
+    let Some(colon) = prefix.find(':') else {
+        return false;
+    };
+    let before = &prefix[..colon];
+    if before.is_empty() || before.contains('/') || before.contains('\\') {
+        return false;
+    }
+    let mut chars = before.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+fn path_ends_with_components(path: &Path, suffix: &Path, ignore_case: bool) -> bool {
+    let path_parts: Vec<&str> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect();
+    let suffix_parts: Vec<&str> = suffix
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect();
+    if suffix_parts.is_empty() || suffix_parts.len() > path_parts.len() {
+        return false;
+    }
+    let tail = &path_parts[path_parts.len() - suffix_parts.len()..];
+    tail.iter().zip(suffix_parts.iter()).all(|(a, b)| {
+        if ignore_case {
+            a.to_lowercase() == b.to_lowercase()
+        } else {
+            a == b
+        }
+    })
+}
+
+fn find_markdown_by_suffix(
+    root: &Path,
+    suffix: &Path,
+    ignored_dirs: &[String],
+    skip_hidden_dirs: bool,
+) -> Option<PathBuf> {
+    let mut exact: Option<(PathBuf, std::time::SystemTime)> = None;
+    let mut insensitive: Option<(PathBuf, std::time::SystemTime)> = None;
+
+    for entry in walkdir::WalkDir::new(root)
+        .max_depth(12)
+        .into_iter()
+        .filter_entry(|entry| {
+            let hidden = skip_hidden_dirs
+                && entry.depth() > 0
+                && entry.file_type().is_dir()
+                && entry.file_name().to_str().is_some_and(|n| n.starts_with('.'));
+            !hidden && is_visible_notes_entry(entry, ignored_dirs)
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() || !is_markdown_extension(entry.path()) {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let modified = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(std::time::UNIX_EPOCH);
+
+        if path_ends_with_components(rel, suffix, false) {
+            if exact.as_ref().is_none_or(|(_, best)| modified > *best) {
+                exact = Some((entry.into_path(), modified));
+            }
+        } else if exact.is_none()
+            && path_ends_with_components(rel, suffix, true)
+            && insensitive.as_ref().is_none_or(|(_, best)| modified > *best)
+        {
+            insensitive = Some((entry.into_path(), modified));
+        }
+    }
+
+    exact
+        .or(insensitive)
+        .and_then(|(path, _)| path.canonicalize().ok())
+        .filter(|path| path.is_file() && is_markdown_extension(path))
+}
+
+fn is_clean_relative_path(path: &Path) -> bool {
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(_) => has_normal = true,
+            std::path::Component::CurDir => {}
+            _ => return false,
+        }
+    }
+    has_normal
+}
+
+fn resolve_markdown_link_in_roots(
+    href: &str,
+    base_path: Option<&Path>,
+    notes_folder: Option<&Path>,
+    project_roots: &[PathBuf],
+    home_dir: Option<&Path>,
+    ignored_dirs: &[String],
+) -> Result<PathBuf, String> {
+    let trimmed = href.trim();
+    if trimmed.is_empty() {
+        return Err("Empty link".to_string());
+    }
+
+    // Handle file:// URLs directly.
+    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("file:") {
+        let parsed = url::Url::parse(trimmed).map_err(|_| format!("Invalid file link: {}", trimmed))?;
+        let file_path = parsed
+            .to_file_path()
+            .map_err(|_| format!("Invalid file link: {}", trimmed))?;
+        let raw_path = file_path.to_string_lossy().into_owned();
+        let mut saw_non_markdown = false;
+        for candidate_str in link_path_candidates(&raw_path) {
+            let candidate = PathBuf::from(&candidate_str);
+            if let Some(found) = resolve_existing_markdown(&candidate) {
+                return Ok(found);
+            }
+            if is_existing_non_markdown_file(&candidate) {
+                saw_non_markdown = true;
+            }
+        }
+        if saw_non_markdown {
+            return Err("Only .md and .markdown files can be opened in ChatGSD".to_string());
+        }
+        return Err(format!("Could not find markdown document: {}", trimmed));
+    }
+
+    if has_disallowed_url_scheme(trimmed) {
+        return Err("Only markdown document links can be opened in ChatGSD".to_string());
+    }
+
+    // Build ordered base directories for relative links.
+    let mut base_dirs: Vec<PathBuf> = Vec::new();
+    let mut push_dir = |dir: PathBuf| {
+        if !base_dirs.iter().any(|existing| existing == &dir) {
+            base_dirs.push(dir);
+        }
+    };
+    let canonical_base_file = base_path.and_then(|p| p.canonicalize().ok());
+    if let Some(parent) = base_path.and_then(Path::parent) {
+        if !parent.as_os_str().is_empty() {
+            push_dir(parent.to_path_buf());
+        }
+    }
+    if let Some(folder) = notes_folder {
+        push_dir(folder.to_path_buf());
+    }
+    if let Some(ref base_file) = canonical_base_file {
+        for root in project_roots {
+            if base_file.starts_with(root) {
+                push_dir(root.clone());
+            }
+        }
+    }
+    for root in project_roots {
+        push_dir(root.clone());
+    }
+
+    let candidates = link_path_candidates(trimmed);
+    let mut saw_non_markdown = false;
+    let mut relative_candidates: Vec<PathBuf> = Vec::new();
+
+    for candidate_str in &candidates {
+        let expanded = if let Some(rest) = candidate_str.strip_prefix("~/") {
+            match home_dir {
+                Some(home) => home.join(rest),
+                None => continue,
+            }
+        } else {
+            #[cfg(windows)]
+            let normalized = candidate_str
+                .strip_prefix('/')
+                .filter(|rest| is_windows_drive_path(rest))
+                .unwrap_or(candidate_str);
+            #[cfg(not(windows))]
+            let normalized = candidate_str.as_str();
+            PathBuf::from(normalized)
+        };
+
+        if expanded.is_absolute() {
+            if let Some(found) = resolve_existing_markdown(&expanded) {
+                return Ok(found);
+            }
+            if is_existing_non_markdown_file(&expanded) {
+                saw_non_markdown = true;
+            }
+        } else {
+            for dir in &base_dirs {
+                let joined = dir.join(&expanded);
+                if let Some(found) = resolve_existing_markdown(&joined) {
+                    return Ok(found);
+                }
+                if is_existing_non_markdown_file(&joined) {
+                    saw_non_markdown = true;
+                }
+            }
+            if is_clean_relative_path(&expanded) {
+                relative_candidates.push(expanded);
+            }
+        }
+    }
+
+    if saw_non_markdown {
+        return Err("Only .md and .markdown files can be opened in ChatGSD".to_string());
+    }
+
+    // Fallback: locate a relative markdown path inside subfolders of the notes
+    // folder or linked project folders (for example a bare work-note filename
+    // saved inside a date subfolder).
+    let mut suffix_paths: Vec<PathBuf> = Vec::new();
+    for rel in relative_candidates {
+        if is_markdown_extension(&rel) {
+            if !suffix_paths.iter().any(|existing| existing == &rel) {
+                suffix_paths.push(rel);
+            }
+        } else if rel.extension().is_none() {
+            for ext in [".md", ".markdown"] {
+                let mut os = rel.as_os_str().to_os_string();
+                os.push(ext);
+                let with_ext = PathBuf::from(os);
+                if !suffix_paths.iter().any(|existing| existing == &with_ext) {
+                    suffix_paths.push(with_ext);
+                }
+            }
+        }
+    }
+
+    for suffix in &suffix_paths {
+        if let Some(folder) = notes_folder {
+            if let Some(found) = find_markdown_by_suffix(folder, suffix, ignored_dirs, false) {
+                return Ok(found);
+            }
+        }
+        for root in project_roots {
+            if let Some(found) = find_markdown_by_suffix(root, suffix, ignored_dirs, true) {
+                return Ok(found);
+            }
+        }
+    }
+
+    Err(format!("Could not find markdown document: {}", trimmed))
+}
+
+#[tauri::command]
+async fn open_markdown_link(
+    app: AppHandle,
+    href: String,
+    base_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let trimmed = href.trim();
+    if trimmed.is_empty() {
+        return Err("Empty link".to_string());
+    }
+
+    // Handle `project:<name>/<folder>/<path>` links directly.
+    if trimmed.len() >= agent::projects::ID_PREFIX.len()
+        && trimmed[..agent::projects::ID_PREFIX.len()]
+            .eq_ignore_ascii_case(agent::projects::ID_PREFIX)
+    {
+        let raw_rest = &trimmed[agent::projects::ID_PREFIX.len()..];
+        let mut last_error = "Could not find project document".to_string();
+        for candidate in link_path_candidates(raw_rest) {
+            let without_ext = candidate
+                .strip_suffix(".md")
+                .or_else(|| candidate.strip_suffix(".MD"))
+                .unwrap_or(&candidate);
+            let id = format!("{}{}", agent::projects::ID_PREFIX, without_ext);
+            match agent::projects::note_path(&app, &id).await {
+                Ok(path) => {
+                    return open_resolved_markdown(&app, &path, Some(id)).await;
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        return Err(last_error);
+    }
+
+    let notes_folder = {
+        let app_config = state.app_config.read().expect("app_config read lock");
+        app_config.notes_folder.clone().map(PathBuf::from)
+    };
+    let ignored_dirs = {
+        let settings = state.settings.read().expect("settings read lock");
+        get_effective_ignored_dirs(&settings)
+    };
+    let project_roots = agent::projects::folder_roots(&app).await;
+    let home_dir = app
+        .path()
+        .home_dir()
+        .ok()
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    let href_owned = trimmed.to_string();
+    let base_owned = base_path.map(PathBuf::from);
+
+    let canonical = tauri::async_runtime::spawn_blocking(move || {
+        resolve_markdown_link_in_roots(
+            &href_owned,
+            base_owned.as_deref(),
+            notes_folder.as_deref(),
+            &project_roots,
+            home_dir.as_deref(),
+            &ignored_dirs,
+        )
+    })
+    .await
+    .map_err(|error| format!("Failed to resolve document link: {error}"))??;
+
+    open_resolved_markdown(&app, &canonical, None).await
 }
 
 fn open_project_file(app: &AppHandle, path: &Path, id: &str) -> Result<(), String> {
@@ -3511,6 +3950,7 @@ pub fn run() {
             save_file_direct,
             import_file_to_folder,
             open_file_preview,
+            open_markdown_link,
             install_cli,
             uninstall_cli,
             get_cli_status,
@@ -3673,5 +4113,162 @@ mod save_tests {
         let round_trip: ThemeSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(round_trip.light_theme.as_deref(), Some("alucard"));
         assert_eq!(round_trip.dark_theme.as_deref(), Some("catppuccin-mocha"));
+    }
+
+    #[test]
+    fn resolves_markdown_links_from_absolute_file_url_relative_and_subfolders() {
+        let root = std::env::temp_dir().join(format!("scratch-links-{}", uuid::Uuid::new_v4()));
+        let notes_dir = root.join("notes");
+        let work_notes_dir = root.join("Work Notes").join("2026-12-01");
+        let repo_docs_dir = root.join("repo").join("docs").join("architecture");
+        std::fs::create_dir_all(&notes_dir).unwrap();
+        std::fs::create_dir_all(&work_notes_dir).unwrap();
+        std::fs::create_dir_all(&repo_docs_dir).unwrap();
+
+        let current_note = notes_dir.join("current.md");
+        let sibling_note = notes_dir.join("sibling.md");
+        let work_note = work_notes_dir.join("metadata-cdui-integration-plan.md");
+        let repo_doc = repo_docs_dir.join("module-federation.md");
+        let non_markdown = root.join("repo").join("webpack.common.js");
+
+        std::fs::write(&current_note, "# Current").unwrap();
+        std::fs::write(&sibling_note, "# Sibling").unwrap();
+        std::fs::write(&work_note, "# Plan").unwrap();
+        std::fs::write(&repo_doc, "# Module Federation").unwrap();
+        std::fs::write(&non_markdown, "module.exports = {};").unwrap();
+
+        let canonical_work = work_note.canonicalize().unwrap();
+        let canonical_sibling = sibling_note.canonicalize().unwrap();
+        let canonical_repo_doc = repo_doc.canonicalize().unwrap();
+        let project_roots = vec![
+            root.join("Work Notes").canonicalize().unwrap(),
+            root.join("repo").canonicalize().unwrap(),
+        ];
+        let ignored: Vec<String> = vec![];
+
+        // 1. file:// URL with percent-encoded space and #fragment
+        let file_url = format!(
+            "{}#phase-1",
+            url::Url::from_file_path(&canonical_work).unwrap()
+        );
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                &file_url,
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_work
+        );
+
+        // 2. Absolute path with :line suffix
+        let abs_with_line = format!("{}:42", canonical_work.to_string_lossy());
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                &abs_with_line,
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_work
+        );
+
+        // 3. Home-relative ~/ path
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                "~/Work%20Notes/2026-12-01/metadata-cdui-integration-plan.md",
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_work
+        );
+
+        // 4. Sibling relative path (with and without .md)
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                "./sibling.md",
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_sibling
+        );
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                "./sibling",
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_sibling
+        );
+
+        // 5. Bare filename found inside a date subfolder of a linked project
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                "metadata-cdui-integration-plan.md",
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_work
+        );
+
+        // 6. Relative path resolved against a linked project root
+        assert_eq!(
+            resolve_markdown_link_in_roots(
+                "docs/architecture/module-federation.md",
+                Some(&current_note),
+                Some(&notes_dir),
+                &project_roots,
+                Some(&root),
+                &ignored,
+            )
+            .unwrap(),
+            canonical_repo_doc
+        );
+
+        // 7. Rejects non-markdown files and disallowed schemes
+        let non_md_err = resolve_markdown_link_in_roots(
+            &non_markdown.to_string_lossy(),
+            Some(&current_note),
+            Some(&notes_dir),
+            &project_roots,
+            Some(&root),
+            &ignored,
+        )
+        .unwrap_err();
+        assert!(non_md_err.contains(".md"), "{non_md_err}");
+
+        assert!(resolve_markdown_link_in_roots(
+            "https://example.com/plan.md",
+            Some(&current_note),
+            Some(&notes_dir),
+            &project_roots,
+            Some(&root),
+            &ignored,
+        )
+        .is_err());
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

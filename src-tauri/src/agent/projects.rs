@@ -592,6 +592,47 @@ pub async fn note_path(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, Stri
     blocking(move || resolve(&projects, &id)).await
 }
 
+fn project_id_for_path(projects: &[Project], canonical: &Path, ignored: &[String]) -> Option<String> {
+    for project in projects {
+        for folder in &project.folders {
+            let Ok(root) = root_of(folder) else { continue };
+            if !canonical.starts_with(&root) {
+                continue;
+            }
+            if let Some(rel) = crate::id_from_abs_path(&root, canonical, ignored) {
+                return Some(format!("{ID_PREFIX}{}/{}/{rel}", project.name, folder.label));
+            }
+        }
+    }
+    None
+}
+
+/// The `project:` ID for an already-canonical markdown file if it sits inside a
+/// linked project folder.
+pub async fn id_for_path(app: &tauri::AppHandle, canonical: &Path) -> Option<String> {
+    let projects = read(app).await.ok()?;
+    let ignored = ignored_dirs(app);
+    let canonical = canonical.to_path_buf();
+    blocking(move || Ok(project_id_for_path(&projects, &canonical, &ignored)))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Canonical root paths of every reachable linked project folder.
+pub async fn folder_roots(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let Ok(projects) = read(app).await else { return Vec::new() };
+    blocking(move || {
+        Ok(projects
+            .iter()
+            .flat_map(|project| project.folders.iter())
+            .filter_map(|folder| root_of(folder).ok())
+            .collect())
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// The projects available for one message, or `None` when no project has a folder.
 pub async fn overview(app: &tauri::AppHandle) -> Option<String> {
     let projects = read(app).await.ok()?;
@@ -1006,5 +1047,20 @@ mod tests {
         assert!(lines[2].starts_with("- project:Docs/handbook/guides/setup/install — Install"), "{all}");
         assert!(elsewhere.starts_with("No project files match"));
         assert!(none.starts_with("No project files match"));
+    }
+
+    #[test]
+    fn maps_canonical_project_file_paths_back_to_project_ids() {
+        let root = linked_folder();
+        let projects = vec![project("Docs", vec![folder("handbook", &root)])];
+        let style = root.join("guides/style.md").canonicalize().unwrap();
+        let outside = root.parent().unwrap().join("outside.md").canonicalize().unwrap();
+
+        let id = project_id_for_path(&projects, &style, &ignored());
+        let missing = project_id_for_path(&projects, &outside, &ignored());
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+
+        assert_eq!(id.as_deref(), Some("project:Docs/handbook/guides/style"));
+        assert_eq!(missing, None);
     }
 }

@@ -1,11 +1,19 @@
-import { memo, useMemo, type MouseEvent } from "react";
+import { memo, useCallback, useMemo, useRef, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Markdown } from "@pierre/words/react";
 import { createHighlightsPlugin } from "@pierre/words/highlights";
 import pierreDark from "@pierre/highlights/themes/pierre-dark";
 import pierreLight from "@pierre/highlights/themes/pierre-light";
+import { useOptionalAgentDocument } from "../../context/AgentDocumentContext";
 import { errorMessage } from "../../services/agent";
+import { openMarkdownLink } from "../../services/files";
+import {
+  isAllowedExternalUrl,
+  isLocalDocumentLink,
+  restoreAgentLinkHref,
+  transformAgentLinkUrl,
+} from "../../lib/links";
 import { renderableSpec, splitReply } from "../../lib/agent/ui/content";
 import { AgentSpec } from "./ui/AgentSpec";
 
@@ -23,36 +31,47 @@ function setCopyLabel(button: HTMLButtonElement, label: string) {
   if (button.isConnected) button.textContent = label;
 }
 
-/** Links and Copy go through Tauri commands; the webview's own handling is unreliable. */
-function handleClick(event: MouseEvent<HTMLDivElement>) {
-  if (!(event.target instanceof Element)) return;
-  const link = event.target.closest("a[href]");
-  if (link) {
-    event.preventDefault();
-    const url = link.getAttribute("href") ?? "";
-    if (/^https?:\/\//.test(url))
-      void invoke("open_url_safe", { url }).catch((error) =>
-        toast.error(errorMessage(error)),
-      );
-    return;
-  }
-  const button = event.target.closest<HTMLButtonElement>(
-    'button[data-code-action="copy"]',
-  );
-  if (!button) return;
-  event.stopPropagation();
-  const block = button.closest<HTMLElement>('[data-markdown="code-block"]');
-  const text =
-    block?.dataset.code ?? block?.querySelector("pre code")?.textContent ?? "";
-  void invoke("copy_to_clipboard", { text })
-    .then(() => {
-      setCopyLabel(button, "Copied");
-      window.setTimeout(() => setCopyLabel(button, "Copy"), 1500);
-    })
-    .catch((error) => toast.error(errorMessage(error)));
-}
-
 function Prose({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const doc = useOptionalAgentDocument();
+  const basePathRef = useRef<string | null>(doc?.currentNote?.path ?? null);
+  basePathRef.current = doc?.currentNote?.path ?? null;
+
+  /** Links and Copy go through Tauri commands; the webview's own handling is unreliable. */
+  const handleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest("a[href]");
+    if (link) {
+      event.preventDefault();
+      const rawHref = link.getAttribute("href") ?? "";
+      const target = restoreAgentLinkHref(rawHref).trim();
+      if (!target) return;
+      if (isAllowedExternalUrl(target)) {
+        void invoke("open_url_safe", { url: target }).catch((error) =>
+          toast.error(errorMessage(error)),
+        );
+      } else if (isLocalDocumentLink(target)) {
+        void openMarkdownLink(target, basePathRef.current).catch((error) =>
+          toast.error(errorMessage(error)),
+        );
+      }
+      return;
+    }
+    const button = event.target.closest<HTMLButtonElement>(
+      'button[data-code-action="copy"]',
+    );
+    if (!button) return;
+    event.stopPropagation();
+    const block = button.closest<HTMLElement>('[data-markdown="code-block"]');
+    const codeText =
+      block?.dataset.code ?? block?.querySelector("pre code")?.textContent ?? "";
+    void invoke("copy_to_clipboard", { text: codeText })
+      .then(() => {
+        setCopyLabel(button, "Copied");
+        window.setTimeout(() => setCopyLabel(button, "Copy"), 1500);
+      })
+      .catch((error) => toast.error(errorMessage(error)));
+  }, []);
+
   return (
     <Markdown
       className="agent-panel-prose"
@@ -63,6 +82,7 @@ function Prose({ text, streaming = false }: { text: string; streaming?: boolean 
       controls={controls}
       lineNumbers={false}
       disallowedElements={disallowedElements}
+      urlTransform={transformAgentLinkUrl}
       math
       onClickCapture={handleClick}
     >

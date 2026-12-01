@@ -24,6 +24,13 @@ export async function openFilePreview(path: string): Promise<void> {
   return invoke("open_file_preview", { path });
 }
 
+export async function openMarkdownLink(
+  href: string,
+  basePath?: string | null,
+): Promise<void> {
+  return invoke("open_markdown_link", { href, basePath: basePath ?? null });
+}
+
 export interface ImportedNote {
   id: string;
   title: string;

@@ -14,11 +14,16 @@ const AgentDocumentContext = createContext<AgentDocument | null>(null);
 /** Gives a window without the notes list (a project file's window) its own document. */
 export const AgentDocumentProvider = AgentDocumentContext.Provider;
 
-/** The window's own document when one is provided, otherwise the selected note. */
-export function useAgentDocument(): AgentDocument {
+/** The window's own document when one is provided, otherwise the selected note, or null outside providers. */
+export function useOptionalAgentDocument(): AgentDocument | null {
   const own = useContext(AgentDocumentContext);
   const notes = useOptionalNotes();
-  const document = own ?? notes;
+  return own ?? notes ?? null;
+}
+
+/** The window's own document when one is provided, otherwise the selected note. */
+export function useAgentDocument(): AgentDocument {
+  const document = useOptionalAgentDocument();
   if (!document) throw new Error("useAgentDocument must be used within a NotesProvider or AgentDocumentProvider");
   return document;
 }

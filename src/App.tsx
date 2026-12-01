@@ -543,7 +543,7 @@ function App() {
       <ThemeProvider>
         <Toaster />
         <TooltipProvider>
-          <PreviewApp filePath={decodeURIComponent(previewFile)} projectId={previewProject} />
+          <PreviewApp filePath={previewFile} projectId={previewProject} />
         </TooltipProvider>
       </ThemeProvider>
     );

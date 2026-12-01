@@ -35,6 +35,10 @@ const EXPIRY_MARGIN_SECS: i64 = 60;
 /// and enters it here. Settings shows its client form for exactly this message.
 pub const NEEDS_CLIENT: &str = "This service doesn't register apps on its own. Create an OAuth client for ChatGSD there, then add its client ID, and its secret if it has one, to this server.";
 
+/// The user's client is known to the service but was refused without its
+/// secret. Settings shows its client form for this message too.
+pub const NEEDS_SECRET: &str = "This service refused the client ID without its secret. Add the OAuth client secret to this server and sign in again.";
+
 pub fn redirect_uri(port: u16) -> String {
     format!("http://127.0.0.1:{port}{CALLBACK_PATH}")
 }
@@ -495,7 +499,7 @@ pub async fn authorize(request: Request<'_>, open: impl FnOnce(&str) -> Result<(
     let endpoint = &discovery.server.token_endpoint;
     let reply = token_request(fetcher, endpoint, &form).await.map_err(|error| match error {
         // The likeliest reason, and the one the user can act on.
-        TokenError::Rejected(_) if client.client_secret.is_none() && !client.registered && discovery.server.needs_secret => NEEDS_CLIENT.to_owned(),
+        TokenError::Rejected(_) if client.client_secret.is_none() && !client.registered && discovery.server.needs_secret => NEEDS_SECRET.to_owned(),
         error => format!("Sign-in didn't finish: {error}"),
     })?;
     let tokens = tokens(&reply, endpoint, &client.client_id, client.client_secret.as_deref(), &discovery.resource, None);
