@@ -26,6 +26,8 @@ interface FocusRange {
   from: number;
   to: number;
   dismissed?: boolean;
+  /** Explicitly cleared from the composer. Ordinary clicks only dismiss the highlight. */
+  cardDismissed?: boolean;
 }
 interface TextArrival {
   ranges: Array<{ from: number; to: number }>;
@@ -474,7 +476,7 @@ const attachedSelection = new Plugin<AttachedSelection>({
       const presence = changes?.presence.agent;
       if (event.key !== "Escape" || !(
         attachedSelectionKey.getState(view.state)?.range ||
-        changes?.focusRanges.some((range) => !range.dismissed) ||
+        changes?.focusRanges.some((range) => !range.dismissed || !range.cardDismissed) ||
         (presence && presence.from < presence.to)
       )) return false;
       event.stopPropagation();
@@ -665,14 +667,17 @@ export const AgentChanges = Extension.create({
             if (meta?.add) hunks.push(...meta.add.filter((hunk) => hunk.origin === "external"));
             
             // Update focus ranges
+            const clearCard = tr.getMeta(attachedSelectionKey)?.clear === true;
             const focusRanges: FocusRange[] = previous.focusRanges
               .filter((range) => range.id !== meta?.releaseFocus)
               .map((range) => ({
                 ...range,
                 from: tr.mapping.map(range.from, -1),
                 dismissed: range.dismissed || dismissSelection,
+                cardDismissed: range.cardDismissed || clearCard,
                 to: tr.mapping.map(range.to, 1),
-              }));
+              }))
+              .filter((range) => range.from < range.to);
             if (meta?.focus) focusRanges.push(meta.focus);
             
             const presence: ChangeState["presence"] = {};

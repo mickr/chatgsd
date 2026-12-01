@@ -10,6 +10,7 @@ import { TooltipProvider } from "../ui";
 import { AgentPanel } from "./AgentPanel";
 import { useAgentPanelShortcut } from "./useAgentPanelShortcut";
 import type * as AgentContext from "../../context/AgentContext";
+import { captureRunBinding, executeDocumentTool } from "../../lib/agent/documentTools";
 import { prepareWritingOffer } from "../../lib/agent/writingOffers";
 import { AgentLauncher } from "./AgentLauncher";
 import { invoke } from "@tauri-apps/api/core";
@@ -689,6 +690,54 @@ it("docks a highlight on the composer and points every action at that passage, n
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="Clear selection"]')!.click());
   expect(composerBox.querySelector('[aria-label="Selected passage"]')).toBeNull();
   expect(container.querySelector('[aria-label="Work on the whole note"]')).not.toBeNull();
+});
+
+describe("the passage attached to a running turn", () => {
+  function start() {
+    const note = new Editor({ element: document.createElement("div"),
+      extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges], content: "<p>A blue boat.</p>" });
+    onTestFinished(() => note.destroy());
+    note.storage.scratchDocument.noteId = "note";
+    note.commands.setTextSelection({ from: 3, to: 7 });
+    const binding = captureRunBinding(note, "run")!;
+    state.agent.editor = note;
+    state.agent.conversation = { runId: "run", items: [], context: { selection: binding.selectionMarkdown } };
+    const input = openPanel();
+    const card = () => container.querySelector(".agent-selection-card");
+    expect(card()?.textContent).toContain("blue");
+    return { note, binding, input, card };
+  }
+
+  it("follows a rewrite and clears the card when the agent deletes the passage", async () => {
+    const { note, binding, card } = start();
+    async function replace(text: string) {
+      await act(async () => {
+        const result = await executeDocumentTool(note, binding, "replace_selection", { new_text: text });
+        expect(result.ok, result.output).toBe(true);
+      });
+    }
+    await replace("pink");
+    expect(card()?.textContent).toContain("pink");
+    await replace("");
+    expect(card()).toBeNull();
+    act(() => { note.view.dispatch(note.state.tr.insertText("other text", 3)); });
+    expect(card()).toBeNull();
+  });
+
+  it.each(["button", "Escape"])("dismisses the card with %s while keeping the draft and run", (action) => {
+    const { input, card } = start();
+    type(input, "Keep the ending");
+    if (action === "button") {
+      const clear = card()?.querySelector<HTMLButtonElement>('[aria-label="Clear selection"]');
+      expect(clear).toBeTruthy();
+      act(() => clear!.click());
+    } else {
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    }
+    expect(card()).toBeNull();
+    expect(input.value).toBe("Keep the ending");
+    expect(state.agent.stop).not.toHaveBeenCalled();
+  });
 });
 
 it("sends Ask me questions to the main agent as an interview that edits the highlight once answered", async () => {

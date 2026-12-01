@@ -57,22 +57,19 @@ export const SelectionCard = memo(function SelectionCard({
           className="agent-selection-preview"
           data-clipped={summary.clipped || overflows || undefined}
           onClick={onReveal}
-          disabled={!summary.range}
-          title={summary.range ? "Show in note" : undefined}
+          title="Show in note"
         >
           <MarkdownPreview text={summary.markdown} />
         </button>
-        {!running && (
-          <button
-            type="button"
-            className="agent-selection-clear"
-            aria-label="Clear selection"
-            title="Clear selection (Esc)"
-            onClick={onClear}
-          >
-            <XIcon className="w-3 h-3" />
-          </button>
-        )}
+        <button
+          type="button"
+          className="agent-selection-clear"
+          aria-label="Clear selection"
+          title="Clear selection (Esc)"
+          onClick={onClear}
+        >
+          <XIcon className="w-3 h-3" />
+        </button>
       </div>
       <div className="agent-selection-meta truncate">
         {running && "Working on · "}{words}

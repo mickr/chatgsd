@@ -10,8 +10,8 @@ export interface SelectionSummary {
   words: number;
   /** The heading the selection sits under, if it starts below one. */
   section: string | null;
-  /** Where it is in the note now, to scroll to; null once it's gone. */
-  range: { from: number; to: number } | null;
+  /** Where the previewed passage is in the current note. */
+  range: { from: number; to: number };
 }
 
 const PREVIEW_BLOCKS = 6;
@@ -84,19 +84,5 @@ export function summarizeRange(
     words: countWords(doc.textBetween(from, to, " ")),
     section: sectionAt(doc, from),
     range: { from, to },
-  };
-}
-
-/** Summarizes a selection captured as markdown when a message was sent. */
-export function summarizeMarkdown(
-  markdown: string,
-  editor: Editor | null,
-  range: { from: number; to: number } | null,
-): SelectionSummary {
-  return {
-    ...clipPreview(markdown),
-    words: countWords(markdown),
-    section: editor && range ? sectionAt(editor.state.doc, range.from) : null,
-    range,
   };
 }

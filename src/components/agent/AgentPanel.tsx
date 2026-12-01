@@ -32,7 +32,6 @@ import {
   useAgentChanges,
 } from "../editor/AgentChanges";
 import {
-  summarizeMarkdown,
   summarizeRange,
   type SelectionSummary,
 } from "../../lib/agent/selection";
@@ -210,8 +209,6 @@ export function AgentPanel({
   const changes = useAgentChanges(agent.editor);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [selection, setSelection] = useState<SelectionSummary | null>(null);
-  // The run's selection as it maps through edits, for its section and scrolling.
-  const [focusRange, setFocusRange] = useState<{ from: number; to: number } | null>(null);
   const [reviewIndex, setReviewIndex] = useState(-1);
   const [sending, setSending] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -238,16 +235,8 @@ export function AgentPanel({
   const contextTitle = running
     ? conversation.context?.noteTitle
     : currentNote?.title;
-  const runSelection = conversation.context?.selection ?? null;
-  const selectionSummary = useMemo(
-    () =>
-      running
-        ? runSelection
-          ? summarizeMarkdown(runSelection, agent.editor, focusRange)
-          : null
-        : selection,
-    [running, runSelection, agent.editor, focusRange, selection],
-  );
+  const hasRunSelection = running && !!conversation.context?.selection;
+  const selectionSummary = running && !hasRunSelection ? null : selection;
   const draft = currentNote ? (drafts[currentNote.id] ?? "") : "";
   const codexReady = status?.status === "ready";
   const antigravityReady = !!agent.antigravityEnabled && agent.antigravityStatus?.status === "ready";
@@ -280,47 +269,32 @@ export function AgentPanel({
                 : agent.modelsLoading
                   ? "Loading models…"
                   : agent.modelsError;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = agent.editor;
     if (!editor) {
       setSelection(null);
-      setFocusRange(null);
       return;
     }
-    // Runs on every transaction, so only store values that actually changed:
-    // an equal state keeps the panel from re-rendering on each keystroke.
-    let summarized = editor.state.doc;
+    let lastDoc: typeof editor.state.doc | undefined;
+    let lastRange: SelectionSummary["range"] | null = null;
     const update = () => {
+      let range = attachedRange(editor);
+      if (hasRunSelection) {
+        const focus = activeFocusRange(editor);
+        range = focus?.cardDismissed ? null : focus;
+      }
       const { doc } = editor.state;
-      const attached = attachedRange(editor);
-      setSelection((previous) => {
-        if (!attached) return null;
-        if (
-          doc === summarized &&
-          previous?.range?.from === attached.from &&
-          previous.range.to === attached.to
-        )
-          return previous;
-        summarized = doc;
-        return summarizeRange(editor, attached.from, attached.to);
-      });
-      const range = activeFocusRange(editor);
-      setFocusRange((previous) =>
-        previous?.from === range?.from && previous?.to === range?.to
-          ? previous
-          : range && { from: range.from, to: range.to },
-      );
+      if (doc === lastDoc && range?.from === lastRange?.from && range?.to === lastRange?.to) return;
+      lastDoc = doc;
+      lastRange = range;
+      setSelection(range ? summarizeRange(editor, range.from, range.to) : null);
     };
     update();
-    editor.on("selectionUpdate", update);
     editor.on("transaction", update);
-    return () => {
-      editor.off("selectionUpdate", update);
-      editor.off("transaction", update);
-    };
-  }, [agent.editor, currentNote?.id]);
+    return () => { editor.off("transaction", update); };
+  }, [agent.editor, currentNote?.id, hasRunSelection]);
   const revealSelection = useCallback(() => {
-    if (agent.editor && selectionSummary?.range)
+    if (agent.editor && selectionSummary)
       scrollPositionIntoView(agent.editor, selectionSummary.range.from);
   }, [agent.editor, selectionSummary]);
   const clearSelection = useCallback(() => {
