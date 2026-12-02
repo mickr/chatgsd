@@ -1018,4 +1018,78 @@ describe("agent presence", () => {
     expect(replaced.ok, replaced.output).toBe(true);
     expect(trimTrailingEmptyParagraph(serializeDocument(editor))).toBe("# Rebuilt Note\n\nClean body.");
   });
+
+  it("handles multi-blank, frontmatter-only, non-text-only, and positional edits", async () => {
+    // 1. Multiple blank lines (&nbsp;\n\n&nbsp;) still count as empty.
+    const multiBlank = openNote("&nbsp;\n\n&nbsp;");
+    const resBlank = await edit(multiBlank, [{ old_text: "", new_text: "# Fresh Draft" }]);
+    expect(resBlank.ok, resBlank.output).toBe(true);
+    expect(trimTrailingEmptyParagraph(serializeDocument(multiBlank))).toBe("# Fresh Draft");
+
+    // 2. Frontmatter-only note accepts old_text "" and preserves frontmatter.
+    const fmOnly = openNote("---\ntitle: Standup\n---\n");
+    const resFm = await edit(fmOnly, [{ old_text: "", new_text: "## Notes\n\n- Ready" }]);
+    expect(resFm.ok, resFm.output).toBe(true);
+    const fmSaved = trimTrailingEmptyParagraph(serializeDocument(fmOnly));
+    expect(fmSaved).toContain("title: Standup");
+    expect(fmSaved).toContain("## Notes");
+
+    // 3. Positional prepend (after frontmatter), append, and replace_all.
+    const bindingFm = captureRunBinding(fmOnly, "run-pos")!;
+    const prepended = await executeDocumentTool(fmOnly, bindingFm, "edit_document", {
+      edits: [{ old_text: "", new_text: "Top intro.", position: "start" }],
+    });
+    expect(prepended.ok, prepended.output).toBe(true);
+    const appended = await executeDocumentTool(fmOnly, bindingFm, "edit_document", {
+      edits: [{ old_text: "", new_text: "## Next Steps\n\n- Ship it", position: "end" }],
+    });
+    expect(appended.ok, appended.output).toBe(true);
+    const afterPos = trimTrailingEmptyParagraph(serializeDocument(fmOnly));
+    expect(afterPos.indexOf("title: Standup")).toBeLessThan(afterPos.indexOf("Top intro."));
+    expect(afterPos.indexOf("Top intro.")).toBeLessThan(afterPos.indexOf("## Notes"));
+    expect(afterPos.indexOf("## Notes")).toBeLessThan(afterPos.indexOf("## Next Steps"));
+
+    const replacedAll = await executeDocumentTool(fmOnly, bindingFm, "edit_document", {
+      edits: [{ old_text: "", new_text: "# One-Page Summary\n\nConcise.", position: "replace_all" }],
+    });
+    expect(replacedAll.ok, replacedAll.output).toBe(true);
+    expect(trimTrailingEmptyParagraph(serializeDocument(fmOnly))).toBe("# One-Page Summary\n\nConcise.");
+
+    // 4. Sentinel anchors and non-text-only notes work in worker_presence.
+    const hrOnly = openNote("---\n");
+    const hrBinding = captureRunBinding(hrOnly, "run-hr")!;
+    expect((await executeDocumentTool(hrOnly, hrBinding, "worker_presence", { workerId: "w1", label: "A", quote: "---" })).ok).toBe(true);
+    expect((await executeDocumentTool(fmOnly, bindingFm, "worker_presence", { workerId: "w2", label: "B", quote: "@end" })).ok).toBe(true);
+    expect((await executeDocumentTool(fmOnly, bindingFm, "worker_presence", { workerId: "w3", label: "C", quote: "@all" })).ok).toBe(true);
+  });
+
+  it("preserves literal code and keeps partial heading replacements inline in replace_selection", async () => {
+    const codeEditor = openNote("```python\nx = 1\n```");
+    const initialChildCount = codeEditor.state.doc.childCount;
+    // Select "x = 1" inside the code block.
+    codeEditor.commands.setTextSelection({ from: 1, to: 6 });
+    codeEditor.view.dispatch(setChangeMeta(codeEditor.state.tr, { focus: { id: "sel-1", from: 1, to: 6 } }));
+    const codeBinding = captureRunBinding(codeEditor, "run-code")!;
+    const codeRes = await executeDocumentTool(codeEditor, codeBinding, "replace_selection", {
+      new_text: "# comment\n*ptr = 2",
+    });
+    expect(codeRes.ok, codeRes.output).toBe(true);
+    expect(codeEditor.state.doc.childCount).toBe(initialChildCount);
+    expect(codeEditor.state.doc.firstChild?.type.name).toBe("codeBlock");
+    expect(codeEditor.state.doc.firstChild?.textContent).toBe("# comment\n*ptr = 2");
+
+    const headingEditor = openNote("# Old Title");
+    const initialHeadingChildren = headingEditor.state.doc.childCount;
+    // Select "Old" (partial selection inside the heading).
+    headingEditor.commands.setTextSelection({ from: 1, to: 4 });
+    headingEditor.view.dispatch(setChangeMeta(headingEditor.state.tr, { focus: { id: "sel-2", from: 1, to: 4 } }));
+    const headingBinding = captureRunBinding(headingEditor, "run-heading")!;
+    const headingRes = await executeDocumentTool(headingEditor, headingBinding, "replace_selection", {
+      new_text: "# New",
+    });
+    expect(headingRes.ok, headingRes.output).toBe(true);
+    expect(headingEditor.state.doc.childCount).toBe(initialHeadingChildren);
+    expect(headingEditor.state.doc.firstChild?.type.name).toBe("heading");
+    expect(headingEditor.state.doc.firstChild?.textContent).toBe("New Title");
+  });
 });

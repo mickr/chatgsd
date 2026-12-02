@@ -39,9 +39,11 @@ export interface RunBinding {
   selectionMarkdown: string | null;
   focusRangeId: string | null;
 }
+export type EditPosition = "start" | "end" | "replace_all";
 export interface DocumentEdit {
   old_text: string;
   new_text: string;
+  position?: EditPosition | null;
 }
 
 /**
@@ -277,10 +279,16 @@ function locateIgnoringTablePadding(
 }
 
 function isEmptyMarkdown(markdown: string): boolean {
-  return trimTrailingEmptyParagraph(markdown).trim() === "";
+  return markdown.replace(/(?:&nbsp;|\u00a0|\s)+/g, "") === "";
 }
 
-/** Validates edits and finds each in turn; every old_text must match exactly once. */
+/** Returns the index immediately after a leading YAML frontmatter block, or null. */
+function frontmatterEnd(markdown: string): number | null {
+  const match = markdown.match(/^---\r?\n[\s\S]*?\r?\n---(?=\r?\n|$)/);
+  return match ? match[0].length : null;
+}
+
+/** Validates edits and finds each in turn; every old_text must match exactly once unless position is set. */
 function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
   if (edits.length < 1 || edits.length > 20)
     throw new Error("Supply between 1 and 20 edits.");
@@ -293,6 +301,55 @@ function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
     ) {
       throw new Error(`${prefix}: old_text and new_text must be strings.`);
     }
+    const pos = edit.position ?? null;
+    if (pos !== null && pos !== "start" && pos !== "end" && pos !== "replace_all") {
+      throw new Error(`${prefix}: position must be "start", "end", "replace_all", or null.`);
+    }
+    if (pos === "replace_all") {
+      located.push({ start: 0, end: markdown.length, text: edit.new_text });
+      markdown = edit.new_text;
+      continue;
+    }
+    if (pos === "end") {
+      if (isEmptyMarkdown(markdown)) {
+        located.push({ start: 0, end: markdown.length, text: edit.new_text });
+        markdown = edit.new_text;
+      } else {
+        const trimmed = trimTrailingEmptyParagraph(markdown).replace(/\s+$/, "");
+        const insertion = edit.new_text ? `\n\n${edit.new_text.replace(/^\n+/, "")}` : "";
+        located.push({ start: trimmed.length, end: markdown.length, text: insertion });
+        markdown = trimmed + insertion;
+      }
+      continue;
+    }
+    if (pos === "start") {
+      if (isEmptyMarkdown(markdown)) {
+        located.push({ start: 0, end: markdown.length, text: edit.new_text });
+        markdown = edit.new_text;
+      } else {
+        const fmEnd = frontmatterEnd(markdown);
+        if (fmEnd !== null) {
+          const rest = markdown.slice(fmEnd);
+          if (isEmptyMarkdown(rest)) {
+            const insertion = edit.new_text ? `\n\n${edit.new_text.replace(/^\n+/, "")}` : "";
+            located.push({ start: fmEnd, end: markdown.length, text: insertion });
+            markdown = markdown.slice(0, fmEnd) + insertion;
+          } else {
+            const bodyStart = fmEnd + (rest.match(/^\s*/)?.[0].length ?? 0);
+            const insertion = edit.new_text
+              ? `\n\n${edit.new_text.replace(/^\n+|\n+$/g, "")}\n\n`
+              : "\n\n";
+            located.push({ start: fmEnd, end: bodyStart, text: insertion });
+            markdown = markdown.slice(0, fmEnd) + insertion + markdown.slice(bodyStart);
+          }
+        } else {
+          const insertion = edit.new_text ? `${edit.new_text.replace(/\n+$/, "")}\n\n` : "";
+          located.push({ start: 0, end: 0, text: insertion });
+          markdown = insertion + markdown;
+        }
+      }
+      continue;
+    }
     if (!edit.old_text) {
       if (isEmptyMarkdown(markdown)) {
         located.push({
@@ -303,8 +360,15 @@ function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
         markdown = edit.new_text;
         continue;
       }
+      const fmEnd = frontmatterEnd(markdown);
+      if (fmEnd !== null && isEmptyMarkdown(markdown.slice(fmEnd))) {
+        const insertion = edit.new_text ? `\n\n${edit.new_text.replace(/^\n+/, "")}` : "";
+        located.push({ start: fmEnd, end: markdown.length, text: insertion });
+        markdown = markdown.slice(0, fmEnd) + insertion;
+        continue;
+      }
       throw new Error(
-        `${prefix}: old_text must not be empty; include the text to replace.`,
+        `${prefix}: old_text must not be empty; include the text to replace (or pass position "start", "end", or "replace_all").`,
       );
     }
     let count = 0;
@@ -902,16 +966,26 @@ export async function executeDocumentTool(
       const label = typeof input.label === "string" && input.label.trim() ? input.label.trim() : workerId;
       const color = typeof input.color === "string" && input.color.trim() ? input.color.trim() : undefined;
       if (!workerId) throw new Error("workerId must be a nonempty string.");
-      const emptyNoteAnchor =
-        typeof input.quote === "string" &&
-        !input.quote.trim() &&
-        !editor.state.doc.textContent.trim();
-      const range = emptyNoteAnchor
-        ? (() => {
-            const pos = Math.min(1, editor.state.doc.content.size);
-            return { from: pos, to: pos };
-          })()
-        : locatePassage(editor, input.quote);
+      const quoteStr = typeof input.quote === "string" ? input.quote.trim() : "";
+      const startPos = Math.min(1, editor.state.doc.content.size);
+      const endPos = Math.max(0, editor.state.doc.content.size - 1);
+      const docHasNoText = !editor.state.doc.textContent.trim();
+      let range: { from: number; to: number };
+      if (quoteStr === "@start" || quoteStr === "@all" || (!quoteStr && docHasNoText)) {
+        range = { from: startPos, to: startPos };
+      } else if (quoteStr === "@end") {
+        range = { from: endPos, to: endPos };
+      } else {
+        try {
+          range = locatePassage(editor, input.quote);
+        } catch (error) {
+          if (docHasNoText) {
+            range = { from: startPos, to: startPos };
+          } else {
+            throw error;
+          }
+        }
+      }
       editor.view.dispatch(
         setChangeMeta(editor.state.tr, {
           presence: {
@@ -980,16 +1054,29 @@ export async function executeDocumentTool(
         throw new Error(
           "This run has no remaining selection. Select text and send a new message.",
         );
-      const parsed = parseDocument(editor, input.new_text);
       const { doc } = editor.state;
       const $from = doc.resolve(range.from);
       const $to = doc.resolve(range.to);
-      const inline =
-        $from.sameParent($to) &&
-        $from.parent.isTextblock &&
-        parsed.childCount === 1 &&
-        parsed.firstChild?.type.name === "paragraph";
-      const content = inline ? parsed.firstChild!.content : parsed.content;
+      const inCodeBlock = $from.sameParent($to) && Boolean($from.parent.type.spec.code);
+      let inline: boolean;
+      let content: Fragment;
+      if (inCodeBlock) {
+        inline = true;
+        content = input.new_text ? Fragment.from(editor.schema.text(input.new_text)) : Fragment.empty;
+      } else {
+        const parsed = parseDocument(editor, input.new_text);
+        const inPartialHeading =
+          $from.sameParent($to) &&
+          $from.parent.type.name === "heading" &&
+          (range.from > $from.start() || range.to < $from.end());
+        inline =
+          $from.sameParent($to) &&
+          $from.parent.isTextblock &&
+          parsed.childCount === 1 &&
+          (parsed.firstChild?.type.name === "paragraph" ||
+            (inPartialHeading && parsed.firstChild?.type.name === "heading"));
+        content = inline ? parsed.firstChild!.content : parsed.content;
+      }
       const slice = new Slice(input.new_text ? content : Fragment.empty, 0, 0);
       const before = serializeDocument(editor);
       applyTrackedReplacement(

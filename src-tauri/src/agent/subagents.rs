@@ -148,9 +148,41 @@ struct FastEditStep {
     instructions: String,
 }
 
+fn strip_blank_markdown(markdown: &str) -> String {
+    markdown.replace("&nbsp;", "").replace('\u{00a0}', "")
+}
+
+fn frontmatter_end(markdown: &str) -> Option<usize> {
+    let rest = markdown
+        .strip_prefix("---\r\n")
+        .or_else(|| markdown.strip_prefix("---\n"))?;
+    let prefix_len = markdown.len() - rest.len();
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        if trimmed == "---" {
+            return Some(prefix_len + offset + trimmed.len());
+        }
+        offset += line.len();
+    }
+    if rest[offset..].trim_end_matches('\r') == "---" {
+        return Some(markdown.len());
+    }
+    None
+}
+
 pub(super) fn is_empty_note_markdown(markdown: &str) -> bool {
-    let trimmed = markdown.trim();
-    trimmed.is_empty() || trimmed == "&nbsp;"
+    if strip_blank_markdown(markdown).trim().is_empty() {
+        return true;
+    }
+    if let Some(end) = frontmatter_end(markdown) {
+        return strip_blank_markdown(&markdown[end..]).trim().is_empty();
+    }
+    false
+}
+
+fn is_sentinel_anchor(anchor: &str) -> bool {
+    matches!(anchor, "@start" | "@end" | "@all")
 }
 
 fn validate_fast_edit_steps(
@@ -160,13 +192,17 @@ fn validate_fast_edit_steps(
     if note_is_empty && steps.len() > 1 {
         return Err("Use a single fast_edit step when drafting into an empty note.".into());
     }
+    if steps.len() > 1 && steps.iter().any(|s| s.anchor_quote.trim() == "@all") {
+        return Err("Use a single fast_edit step when replacing the entire note with anchor_quote \"@all\".".into());
+    }
     let mut validated_steps = Vec::with_capacity(steps.len());
     for (index, step) in steps.into_iter().enumerate() {
         let section = step.section.trim().to_owned();
-        let anchor_quote = if note_is_empty {
+        let raw_anchor = step.anchor_quote.trim();
+        let anchor_quote = if note_is_empty && !is_sentinel_anchor(raw_anchor) {
             String::new()
         } else {
-            step.anchor_quote.trim().to_owned()
+            raw_anchor.to_owned()
         };
         let instructions = step.instructions.trim().to_owned();
         if section.is_empty() || (!note_is_empty && anchor_quote.is_empty()) || instructions.is_empty() {
@@ -2106,6 +2142,22 @@ mod tests {
         assert!(is_empty_note_markdown(""));
         assert!(is_empty_note_markdown("  \n  "));
         assert!(is_empty_note_markdown("&nbsp;\n"));
+        assert!(is_empty_note_markdown("&nbsp;\n\n&nbsp;"));
+        assert!(is_empty_note_markdown("---\ntitle: Meeting\n---\n\n&nbsp;"));
+        assert!(!is_empty_note_markdown("---\ntitle: Meeting\n---\n\nBody text"));
         assert!(!is_empty_note_markdown("# Heading"));
+
+        let sentinel_end = vec![FastEditStep {
+            section: "Next Steps".into(),
+            anchor_quote: "@end".into(),
+            instructions: "Append next steps.".into(),
+        }];
+        assert_eq!(validate_fast_edit_steps(sentinel_end, false).unwrap()[0].1, "@end");
+
+        let multi_all = vec![
+            FastEditStep { section: "All".into(), anchor_quote: "@all".into(), instructions: "Rewrite.".into() },
+            FastEditStep { section: "Other".into(), anchor_quote: "Heading".into(), instructions: "Edit.".into() },
+        ];
+        assert!(validate_fast_edit_steps(multi_all, false).is_err());
     }
 }

@@ -12,6 +12,31 @@ const MAX_EDITS: usize = 20;
 struct NoteEdit {
     pub old_text: String,
     pub new_text: String,
+    #[serde(default)]
+    pub position: Option<String>,
+}
+
+fn is_blank_markdown(text: &str) -> bool {
+    text.replace("&nbsp;", "").replace('\u{00a0}', "").trim().is_empty()
+}
+
+fn frontmatter_end(text: &str) -> Option<usize> {
+    let rest = text
+        .strip_prefix("---\r\n")
+        .or_else(|| text.strip_prefix("---\n"))?;
+    let prefix_len = text.len() - rest.len();
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        if trimmed == "---" {
+            return Some(prefix_len + offset + trimmed.len());
+        }
+        offset += line.len();
+    }
+    if rest[offset..].trim_end_matches('\r') == "---" {
+        return Some(text.len());
+    }
+    None
 }
 
 /// Applies edits in order. Each `old_text` must match exactly once in the text
@@ -23,10 +48,58 @@ fn apply(content: &str, edits: &[NoteEdit]) -> Result<String, String> {
     let mut text = content.to_owned();
     for (index, edit) in edits.iter().enumerate() {
         let number = index + 1;
+        match edit.position.as_deref() {
+            Some("replace_all") => {
+                text = edit.new_text.clone();
+                continue;
+            }
+            Some("end") => {
+                if is_blank_markdown(&text) {
+                    text = edit.new_text.clone();
+                } else {
+                    let trimmed = text.trim_end();
+                    let body = edit.new_text.trim_start_matches('\n');
+                    text = if body.is_empty() { trimmed.to_owned() } else { format!("{trimmed}\n\n{body}") };
+                }
+                continue;
+            }
+            Some("start") => {
+                if is_blank_markdown(&text) {
+                    text = edit.new_text.clone();
+                } else if let Some(fm_end) = frontmatter_end(&text) {
+                    let head = &text[..fm_end];
+                    let rest = &text[fm_end..];
+                    if is_blank_markdown(rest) {
+                        let body = edit.new_text.trim_start_matches('\n');
+                        text = if body.is_empty() { head.to_owned() } else { format!("{head}\n\n{body}") };
+                    } else {
+                        let body = edit.new_text.trim_matches('\n');
+                        let existing = rest.trim_start();
+                        text = if body.is_empty() { format!("{head}\n\n{existing}") } else { format!("{head}\n\n{body}\n\n{existing}") };
+                    }
+                } else {
+                    let body = edit.new_text.trim_end_matches('\n');
+                    text = if body.is_empty() { text } else { format!("{body}\n\n{text}") };
+                }
+                continue;
+            }
+            Some(other) => {
+                return Err(format!("Edit {number}: unknown position {other:?}; use \"start\", \"end\", \"replace_all\", or null"));
+            }
+            None => {}
+        }
         if edit.old_text.is_empty() {
-            if text.trim().is_empty() {
+            if is_blank_markdown(&text) {
                 text.replace_range(0..text.len(), &edit.new_text);
                 continue;
+            }
+            if let Some(fm_end) = frontmatter_end(&text) {
+                if is_blank_markdown(&text[fm_end..]) {
+                    let body = edit.new_text.trim_start_matches('\n');
+                    let insertion = if body.is_empty() { String::new() } else { format!("\n\n{body}") };
+                    text.replace_range(fm_end..text.len(), &insertion);
+                    continue;
+                }
             }
             return Err(format!("Edit {number}: old_text must not be empty"));
         }
@@ -99,7 +172,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn edit(old_text: &str, new_text: &str) -> NoteEdit {
-        NoteEdit { old_text: old_text.into(), new_text: new_text.into() }
+        NoteEdit { old_text: old_text.into(), new_text: new_text.into(), position: None }
     }
 
     #[test]
@@ -109,6 +182,19 @@ mod tests {
         assert!(apply("Tea", &[edit("Coffee", "Water")]).is_err());
         assert!(apply("Tea", &[edit("", "Water")]).is_err());
         assert_eq!(apply("", &[edit("", "# Draft\n")]).unwrap(), "# Draft\n");
+        assert_eq!(apply("&nbsp;\n\n&nbsp;", &[edit("", "# Draft\n")]).unwrap(), "# Draft\n");
+        assert_eq!(
+            apply("---\ntitle: A\n---\n", &[edit("", "Body")]).unwrap(),
+            "---\ntitle: A\n---\n\nBody"
+        );
+        assert_eq!(
+            apply("First", &[NoteEdit { old_text: "".into(), new_text: "Last".into(), position: Some("end".into()) }]).unwrap(),
+            "First\n\nLast"
+        );
+        assert_eq!(
+            apply("Old", &[NoteEdit { old_text: "".into(), new_text: "All new".into(), position: Some("replace_all".into()) }]).unwrap(),
+            "All new"
+        );
         assert!(apply("Tea", &[]).is_err());
         assert_eq!(apply("Tea", &[edit("Tea", "")]).unwrap(), "");
     }
