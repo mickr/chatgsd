@@ -14,7 +14,7 @@ const MAX_LIST_LIMIT: u64 = 100;
 const SEARCH_RESULT_LIMIT: usize = 8;
 
 /// Increment when saved native threads need a new dynamic tool catalog.
-pub const CATALOG_VERSION: u32 = 9;
+pub const CATALOG_VERSION: u32 = 10;
 
 pub struct ToolSpec {
     pub name: &'static str,
@@ -37,7 +37,7 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
                 "required":["key","kind","status","summary","quote","next"],"additionalProperties":false}},
             "required":["revision","entry"],"additionalProperties":false}) },
         ToolSpec { name: "read_document", description: "Read the current live note, including unsaved typing, and the user's selection. Always call before editing. Short notes come back whole; a long note comes back as an outline with line numbers and its opening, so pass start_line and end_line (1-based, inclusive, up to 400 lines) to read further. Pass null for both to start.", parameters: json!({"type":"object","properties":{"start_line":{"type":["integer","null"]},"end_line":{"type":["integer","null"]}},"required":["start_line","end_line"],"additionalProperties":false}) },
-        ToolSpec { name: "offer_writing_help", description: "Offer one grounded writing interaction without changing the note. Read the live note first. kind rewrite proposes plain-text replacement for quote, with a distinct alternative when the writer wants to compare versions; question asks one useful question at quote; evidence returns source detail for a claim, using only URLs successfully opened by research in this run; move previews moving the entire quoted top-level paragraph immediately BEFORE the entire earlier destination paragraph. For an explicitly requested return to a held thought, include its key in thought_key only when this offer fulfills it. Otherwise use null. trace is the reasoning graph that led to this offer, for every kind: one to seven steps, each the exact passage you relied on (quote), what you took from it and how it connects (reading, one short sentence), sure false where you inferred something the note doesn't say, source: null for a passage in the note or the id of a supplied conversation ledger entry (quoting that entry's exact text), leads_to: the later 1-based step number (greater than this step's 1-based index) that this step feeds into, or null when this step converges directly into the offer's outcome/decision (use parallel branches with leads_to: null or shared merge steps whenever independent premises converge rather than forcing a linear chain), and role: \"supports\" when backing the target or \"tensions\" when pulling against or qualifying it. view is null for automatic layout, or an optional Scratch UI spec {root, elements} built from display blocks plus TraceStep and TraceOutcome to group complex converging branches. quote, destination and note trace quotes must copy exact visible plain text from the note (not markdown syntax). explanation is brief. Use null for irrelevant replacement/question/destination; sources are empty when unused. For a question, options gives two to four short answers the writer might pick, each under 80 characters and in their voice; use [] for other kinds or when the answer is open. The user can review, edit, accept or dismiss. An offer is not an applied edit. Do not repeat the offer in chat.", parameters: json!({"type":"object","properties":{
+        ToolSpec { name: "offer_writing_help", description: "Offer one grounded writing interaction without changing the note. Read the live note first. kind: rewrite proposes plain-text replacement for quote (plus distinct alternative when comparing versions); question asks one useful question at quote (options: 2-4 short writer-voice answers <80 chars, or [] if open/other kinds); evidence backs a claim using only URLs opened by research this run (sources: up to 3, [] when unused); move previews moving a complete quoted top-level paragraph before an earlier destination paragraph. thought_key: key of a fulfilled held thought, else null. trace: 1-7 reasoning steps ({quote, reading, sure, source: null for note or ledger entry id, leads_to: later 1-based step index or null to converge on outcome, role: supports|tensions}); view: optional Scratch UI spec {root, elements} or null. Quotes copy exact visible text (not markdown). explanation is brief; use null for unused replacement/alternative/question/destination. Do not repeat the offer in chat.", parameters: json!({"type":"object","properties":{
             "kind":{"type":"string","enum":["rewrite","question","evidence","move"]},
             "quote":{"type":"string"},"explanation":{"type":"string"},
             "replacement":{"type":["string","null"]},"alternative":{"type":["string","null"]},"thought_key":{"type":["string","null"]},"question":{"type":["string","null"]},"destination":{"type":["string","null"]},
@@ -46,7 +46,7 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
             "options":{"type":"array","maxItems":4,"items":{"type":"string"}},
             "sources":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"title":{"type":"string"},"url":{"type":"string"},"excerpt":{"type":"string"}},"required":["title","url","excerpt"],"additionalProperties":false}}
         },"required":["kind","quote","explanation","replacement","alternative","thought_key","question","destination","trace","view","options","sources"],"additionalProperties":false}) },
-        ToolSpec { name: "edit_document", description: "Apply 1 to 20 precise replacements atomically, in order. Each old_text must be nonempty and match exactly once in the markdown from read_document; include surrounding text to make it unique. Preserve unchanged markdown.", parameters: json!({"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["old_text","new_text"],"additionalProperties":false}}},"required":["edits"],"additionalProperties":false}) },
+        ToolSpec { name: "edit_document", description: "Apply 1 to 20 precise replacements atomically, in order. Each old_text must be nonempty (or \"\" when the note is empty) and match exactly once in the markdown from read_document; include surrounding text to make it unique. Preserve unchanged markdown.", parameters: json!({"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["old_text","new_text"],"additionalProperties":false}}},"required":["edits"],"additionalProperties":false}) },
         ToolSpec { name: "replace_selection", description: "Replace the selection captured when the user sent their message.", parameters: json!({"type":"object","properties":{"new_text":{"type":"string"}},"required":["new_text"],"additionalProperties":false}) },
         ToolSpec { name: "ask_user", description: "Ask the user one short clarifying question and wait for the answer. Use it when the request is ambiguous in a way that changes what you would write and the answer isn't in this note or other notes. Give 2 to 4 short options when the choices are discrete, or an empty options array for a free-text answer. For a question with several parts or that needs context alongside it, also pass form: a Scratch UI spec {root, elements, state} with inputs bound to /answers/<key>; otherwise form is null.", parameters: json!({"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"form":{"type":["object","null"]}},"required":["question","options","form"],"additionalProperties":false}) },
         ToolSpec { name: "search_notes", description: "Full-text search across the user's notes. Returns up to eight matches with ID, title, last-modified time and a preview; follow up with read_notes for the full text.", parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}) },
@@ -75,7 +75,7 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
     if read_only {
         tools.retain(|tool| companion_tool(tool.name));
     } else if fast_editor_handoff {
-        tools.retain(|tool| !matches!(tool.name, "edit_document" | "replace_selection"));
+        tools.retain(|tool| tool.name != "edit_document");
         tools.push(fast_edit_spec());
     }
     tools
@@ -84,7 +84,7 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
 fn fast_edit_spec() -> ToolSpec {
     ToolSpec {
         name: "fast_edit",
-        description: "Hand a detailed, execution-ready edit plan for the open note to superfast Fireworks editor(s). You do all thinking and planning; they execute mechanically at high speed with live colored cursors and atomic tracked edits. Leave zero guesswork for the fast model: for each step name the section, provide an exact unique anchor_quote from the live note so the cursor lands immediately and long notes automatically slice around that section, and write concrete instructions with exact changes, facts/numbers/links, voice/tone constraints, and what to leave untouched. Use 1 step for a focused edit (including tiny fixes or selection edits) or 2 to 4 non-overlapping steps to edit multiple sections in parallel. On a long outline note, read needed lines with read_document first so your anchor_quote and instructions match the live text.",
+        description: "Hand a detailed, execution-ready edit plan for the open note to superfast Fireworks editor(s). You do all thinking and planning; they execute mechanically at high speed with live colored cursors and atomic tracked edits. Leave zero guesswork for the fast model: for each step name the section, provide an exact unique anchor_quote from the live note (or \"\" when the open note is empty) so the cursor lands immediately and long notes automatically slice around that section, and write concrete instructions with exact changes, facts/numbers/links, voice/tone constraints, and what to leave untouched. Use 1 step for a focused edit (including tiny fixes, selection edits, or drafting into an empty note) or 2 to 4 non-overlapping steps to edit multiple sections in parallel. On a long outline note, read needed lines with read_document first so your anchor_quote and instructions match the live text.",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -231,9 +231,9 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
             )),
             Err(error) => error,
         },
-        "edit_document" | "replace_selection" if !ctx.read_only && ctx.fast_editor_model.is_some() => {
+        "edit_document" if !ctx.read_only && ctx.fast_editor_model.is_some() => {
             ToolOutput::error(
-                "Fast edits mode is on: do not edit the open note directly. Call fast_edit with a detailed, execution-ready plan so the fast editor applies the changes.",
+                "Fast edits mode is on: do not call edit_document directly. Use replace_selection for an attached selection, or fast_edit with a detailed, execution-ready plan for other open-note edits.",
             )
         }
         "edit_document" | "replace_selection" | "offer_writing_help" => {
@@ -665,7 +665,7 @@ mod tests {
 
         let planner: Vec<&str> = catalog(true, false, true).into_iter().map(|t| t.name).collect();
         assert!(!planner.contains(&"edit_document"));
-        assert!(!planner.contains(&"replace_selection"));
+        assert!(planner.contains(&"replace_selection"));
         assert!(planner.contains(&"fast_edit"));
         assert!(planner.contains(&"read_document"));
         assert!(planner.contains(&"offer_writing_help"));

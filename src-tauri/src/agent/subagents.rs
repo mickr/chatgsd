@@ -143,8 +143,41 @@ struct FastEditArgs {
 #[derive(Deserialize)]
 struct FastEditStep {
     section: String,
+    #[serde(default)]
     anchor_quote: String,
     instructions: String,
+}
+
+pub(super) fn is_empty_note_markdown(markdown: &str) -> bool {
+    let trimmed = markdown.trim();
+    trimmed.is_empty() || trimmed == "&nbsp;"
+}
+
+fn validate_fast_edit_steps(
+    steps: Vec<FastEditStep>,
+    note_is_empty: bool,
+) -> Result<Vec<(String, String, String)>, String> {
+    if note_is_empty && steps.len() > 1 {
+        return Err("Use a single fast_edit step when drafting into an empty note.".into());
+    }
+    let mut validated_steps = Vec::with_capacity(steps.len());
+    for (index, step) in steps.into_iter().enumerate() {
+        let section = step.section.trim().to_owned();
+        let anchor_quote = if note_is_empty {
+            String::new()
+        } else {
+            step.anchor_quote.trim().to_owned()
+        };
+        let instructions = step.instructions.trim().to_owned();
+        if section.is_empty() || (!note_is_empty && anchor_quote.is_empty()) || instructions.is_empty() {
+            return Err(format!(
+                "Step #{} requires nonempty section, anchor_quote, and instructions.",
+                index + 1
+            ));
+        }
+        validated_steps.push((section, anchor_quote, instructions));
+    }
+    Ok(validated_steps)
 }
 
 #[derive(Deserialize)]
@@ -760,7 +793,7 @@ pub(super) async fn execute_worker_tool(
                 .as_str()
                 .map(str::trim)
                 .unwrap_or_default();
-            if section.is_empty() || anchor_quote.is_empty() {
+            if section.is_empty() || (anchor_quote.is_empty() && req.preclaimed_section.is_none()) {
                 return tools::ToolOutput::error(
                     "claim_section requires nonempty section and anchor_quote.",
                 );
@@ -1198,19 +1231,13 @@ pub async fn fast_edit_tool(
         ));
     }
 
-    let mut validated_steps = Vec::with_capacity(parsed.steps.len());
-    for (index, step) in parsed.steps.into_iter().enumerate() {
-        let section = step.section.trim().to_owned();
-        let anchor_quote = step.anchor_quote.trim().to_owned();
-        let instructions = step.instructions.trim().to_owned();
-        if section.is_empty() || anchor_quote.is_empty() || instructions.is_empty() {
-            return tools::ToolOutput::error(format!(
-                "Step #{} requires nonempty section, anchor_quote, and instructions.",
-                index + 1
-            ));
-        }
-        validated_steps.push((section, anchor_quote, instructions));
-    }
+    let (live_note, writer_profile) =
+        tokio::join!(tools::live_note_markdown(app, &ctx.run_id), profile::context(app));
+    let note_is_empty = live_note.as_deref().is_some_and(is_empty_note_markdown);
+    let validated_steps = match validate_fast_edit_steps(parsed.steps, note_is_empty) {
+        Ok(steps) => steps,
+        Err(error) => return tools::ToolOutput::error(error),
+    };
 
     let state_handle = app.state::<AgentState>();
     let swarm = state_handle.subagents.ensure_run(&ctx.run_id);
@@ -1298,9 +1325,6 @@ pub async fn fast_edit_tool(
     if !board.is_empty() {
         events::emit(app, &ctx.run_id, AgentEvent::SwarmBoard { entries: board });
     }
-
-    let (live_note, writer_profile) =
-        tokio::join!(tools::live_note_markdown(app, &ctx.run_id), profile::context(app));
 
     let worker_ids: Vec<String> = requests.iter().map(|req| req.worker_id.clone()).collect();
     for req in requests {
@@ -2043,5 +2067,45 @@ mod tests {
             &normalize_claim("Next Steps"),
             &normalize_claim("Schedule follow-up sessions for Q3.")
         ));
+    }
+
+    #[test]
+    fn fast_edit_allows_empty_anchor_quote_only_on_empty_notes() {
+        let empty_anchor = vec![FastEditStep {
+            section: "Meeting Summary".into(),
+            anchor_quote: "".into(),
+            instructions: "Draft the full meeting summary.".into(),
+        }];
+        let validated = validate_fast_edit_steps(empty_anchor, true).expect("empty note allows empty anchor");
+        assert_eq!(
+            validated,
+            vec![("Meeting Summary".into(), String::new(), "Draft the full meeting summary.".into())]
+        );
+
+        let placeholder_anchor = vec![FastEditStep {
+            section: "Meeting Summary".into(),
+            anchor_quote: "(empty note)".into(),
+            instructions: "Draft the full meeting summary.".into(),
+        }];
+        let normalized = validate_fast_edit_steps(placeholder_anchor, true).expect("placeholder cleared on empty note");
+        assert_eq!(normalized[0].1, "");
+
+        let multi_on_empty = vec![
+            FastEditStep { section: "A".into(), anchor_quote: "".into(), instructions: "Do A.".into() },
+            FastEditStep { section: "B".into(), anchor_quote: "".into(), instructions: "Do B.".into() },
+        ];
+        assert!(validate_fast_edit_steps(multi_on_empty, true).is_err());
+
+        let missing_on_nonempty = vec![FastEditStep {
+            section: "Intro".into(),
+            anchor_quote: "   ".into(),
+            instructions: "Tighten the intro.".into(),
+        }];
+        assert!(validate_fast_edit_steps(missing_on_nonempty, false).is_err());
+
+        assert!(is_empty_note_markdown(""));
+        assert!(is_empty_note_markdown("  \n  "));
+        assert!(is_empty_note_markdown("&nbsp;\n"));
+        assert!(!is_empty_note_markdown("# Heading"));
     }
 }

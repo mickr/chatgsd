@@ -24,6 +24,10 @@ fn apply(content: &str, edits: &[NoteEdit]) -> Result<String, String> {
     for (index, edit) in edits.iter().enumerate() {
         let number = index + 1;
         if edit.old_text.is_empty() {
+            if text.trim().is_empty() {
+                text.replace_range(0..text.len(), &edit.new_text);
+                continue;
+            }
             return Err(format!("Edit {number}: old_text must not be empty"));
         }
         let mut matches = text.match_indices(&edit.old_text).map(|(start, _)| start);
@@ -104,6 +108,7 @@ mod tests {
         assert!(apply("Tea. Tea.", &[edit("Tea", "Coffee")]).is_err());
         assert!(apply("Tea", &[edit("Coffee", "Water")]).is_err());
         assert!(apply("Tea", &[edit("", "Water")]).is_err());
+        assert_eq!(apply("", &[edit("", "# Draft\n")]).unwrap(), "# Draft\n");
         assert!(apply("Tea", &[]).is_err());
         assert_eq!(apply("Tea", &[edit("Tea", "")]).unwrap(), "");
     }

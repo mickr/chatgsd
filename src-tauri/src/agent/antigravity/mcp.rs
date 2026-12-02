@@ -445,7 +445,7 @@ mod tests {
         let planner = mcp_tool_list(false, false, true, &[]).1;
         assert!(planner.contains("fast_edit"));
         assert!(!planner.contains("edit_document"));
-        assert!(!planner.contains("replace_selection"));
+        assert!(planner.contains("replace_selection"));
         assert!(listed(true, true).contains("research"));
         assert!(!listed(true, false).contains("research"), "a check-in without internet access can't research");
         assert!(!listed(true, true).contains("mcp_call"), "a check-in never reaches connected services");

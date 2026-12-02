@@ -269,10 +269,6 @@ pub async fn agent_review_writing(app: tauri::AppHandle, context: WritingReviewC
         super::super::check_memory_folder(&app, folder).await?;
         let memory = super::super::conversations::working_memory(&app, folder, note, None, &email).await?;
         revisit = memory.entries.iter().any(|entry| entry.waiting_thought());
-        if revisit && !open_request {
-            // A promised follow-up merits one grounded, read-only check even when the prose is clear.
-            return Ok(WritingReview { revisit: true, focus: None, anchor: None, route: ModelRoute::Fast, request: None, scores: WritingScores::default() });
-        }
         evidence["working_memory"] = json!(memory.entries);
     }
     let mut anchors: Vec<Value> = (0..paragraph_count)
@@ -294,7 +290,7 @@ pub async fn agent_review_writing(app: tauri::AppHandle, context: WritingReviewC
     let review = parse_writing_review(decide(&token, evidence, questions).await?, paragraph_count, open_request, &mut skipped);
     log_skipped(&app, &skipped).await;
     let mut review = review.map_err(|error| format!("{error} What came back is in agent/decisions.log in ChatGSD's app data."))?;
-    review.revisit = revisit;
+    review.revisit = revisit && review.focus.is_some();
     Ok(review)
 }
 

@@ -276,6 +276,10 @@ function locateIgnoringTablePadding(
   return matchTableNormalized(markdown, oldText, "strip");
 }
 
+function isEmptyMarkdown(markdown: string): boolean {
+  return trimTrailingEmptyParagraph(markdown).trim() === "";
+}
+
 /** Validates edits and finds each in turn; every old_text must match exactly once. */
 function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
   if (edits.length < 1 || edits.length > 20)
@@ -289,10 +293,20 @@ function locateEdits(markdown: string, edits: DocumentEdit[]): LocatedEdit[] {
     ) {
       throw new Error(`${prefix}: old_text and new_text must be strings.`);
     }
-    if (!edit.old_text)
+    if (!edit.old_text) {
+      if (isEmptyMarkdown(markdown)) {
+        located.push({
+          start: 0,
+          end: markdown.length,
+          text: edit.new_text,
+        });
+        markdown = edit.new_text;
+        continue;
+      }
       throw new Error(
         `${prefix}: old_text must not be empty; include the text to replace.`,
       );
+    }
     let count = 0;
     let position = markdown.indexOf(edit.old_text);
     let first = position;
@@ -394,6 +408,7 @@ function editBlocks(
   markdown: string,
   edit: LocatedEdit,
 ) {
+  if (!segments.length) return null;
   const delta = edit.text.length - (edit.end - edit.start);
   let low = segments.findIndex((segment) => segment.end > edit.start);
   if (low < 0) low = segments.length - 1;
@@ -470,17 +485,11 @@ function editBlocks(
   };
 }
 
-/**
- * The document after each edit in turn. Long notes are re-parsed only around
- * each edit. When the block index can't be built exactly, or an edit could
- * change parsing beyond its window, the whole note is parsed from then on,
- * which is always correct but slow on long notes.
- */
-export function editedDocuments(
+function buildEditedDocuments(
   editor: Editor,
   markdown: string,
   edits: DocumentEdit[],
-): ProseMirrorNode[] {
+): { documents: ProseMirrorNode[]; markdown: string } {
   const located = locateEdits(markdown, edits);
   let doc = editor.state.doc;
   let segments = indexBlocks(editor, doc, markdown);
@@ -498,7 +507,21 @@ export function editedDocuments(
     }
     documents.push(doc);
   }
-  return documents;
+  return { documents, markdown };
+}
+
+/**
+ * The document after each edit in turn. Long notes are re-parsed only around
+ * each edit. When the block index can't be built exactly, or an edit could
+ * change parsing beyond its window, the whole note is parsed from then on,
+ * which is always correct but slow on long notes.
+ */
+export function editedDocuments(
+  editor: Editor,
+  markdown: string,
+  edits: DocumentEdit[],
+): ProseMirrorNode[] {
+  return buildEditedDocuments(editor, markdown, edits).documents;
 }
 
 function isInsideTable(doc: ProseMirrorNode, pos: number): boolean {
@@ -660,10 +683,14 @@ function trackedStep(
 function changeExcerpt(editor: Editor, doc: ProseMirrorNode, from: number, to: number): string {
   const start = doc.resolve(from);
   const end = doc.resolve(to);
-  return editor.storage.markdown.manager.serialize({
-    type: "doc",
-    content: doc.slice(start.depth ? start.before(1) : from, end.depth ? end.after(1) : to).content.toJSON(),
-  });
+  return serializeMarkdownJson(
+    editor.storage.markdown.manager,
+    {
+      type: "doc",
+      content: doc.slice(start.depth ? start.before(1) : from, end.depth ? end.after(1) : to).content.toJSON(),
+    },
+    doc.textContent,
+  );
 }
 
 export interface EditActor {
@@ -792,10 +819,14 @@ export function captureRunBinding(
       const manager = editor.storage.markdown?.manager;
       if (!manager) return null;
       range = { from: attached.from, to: attached.to };
-      selectionMarkdown = manager.serialize({
-        type: "doc",
-        content: editor.state.doc.slice(range.from, range.to).content.toJSON(),
-      });
+      selectionMarkdown = serializeMarkdownJson(
+        manager,
+        {
+          type: "doc",
+          content: editor.state.doc.slice(range.from, range.to).content.toJSON(),
+        },
+        editor.state.doc.textContent,
+      );
       focusRangeId = crypto.randomUUID();
       detachSelection(editor);
       editor.view.dispatch(
@@ -871,7 +902,16 @@ export async function executeDocumentTool(
       const label = typeof input.label === "string" && input.label.trim() ? input.label.trim() : workerId;
       const color = typeof input.color === "string" && input.color.trim() ? input.color.trim() : undefined;
       if (!workerId) throw new Error("workerId must be a nonempty string.");
-      const range = locatePassage(editor, input.quote);
+      const emptyNoteAnchor =
+        typeof input.quote === "string" &&
+        !input.quote.trim() &&
+        !editor.state.doc.textContent.trim();
+      const range = emptyNoteAnchor
+        ? (() => {
+            const pos = Math.min(1, editor.state.doc.content.size);
+            return { from: pos, to: pos };
+          })()
+        : locatePassage(editor, input.quote);
       editor.view.dispatch(
         setChangeMeta(editor.state.tr, {
           presence: {
@@ -885,12 +925,16 @@ export async function executeDocumentTool(
       let selection = "none";
       const range = attachedRange(editor);
       if (range && range.from < range.to) {
-        const markdown = editor.storage.markdown.manager.serialize({
-          type: "doc",
-          content: editor.state.doc
-            .slice(range.from, range.to)
-            .content.toJSON(),
-        });
+        const markdown = serializeMarkdownJson(
+          editor.storage.markdown.manager,
+          {
+            type: "doc",
+            content: editor.state.doc
+              .slice(range.from, range.to)
+              .content.toJSON(),
+          },
+          editor.state.doc.textContent,
+        );
         selection =
           markdown.length > SELECTION_PREVIEW_CHARS
             ? `(first ${SELECTION_PREVIEW_CHARS} of ${markdown.length} characters) ${JSON.stringify(markdown.slice(0, SELECTION_PREVIEW_CHARS))}`
@@ -918,12 +962,12 @@ export async function executeDocumentTool(
           }
         : undefined;
       const before = serializeDocument(editor);
-      const documents = editedDocuments(editor, before, input.edits as DocumentEdit[]);
-      applyTrackedDocuments(editor, documents, "agent", binding.runId, actor);
+      const { documents, markdown: after } = buildEditedDocuments(editor, before, input.edits as DocumentEdit[]);
+      const applied = applyTrackedDocuments(editor, documents, "agent", binding.runId, actor);
       return {
         ok: true,
         output: `Applied ${documents.length} edit(s).`,
-        change: documentChange(binding.noteTitle, before, serializeDocument(editor)),
+        change: applied ? documentChange(binding.noteTitle, before, after) : undefined,
       };
     }
     if (name === "replace_selection") {

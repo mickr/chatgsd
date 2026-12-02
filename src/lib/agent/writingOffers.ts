@@ -1,8 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import type { Spec } from "@json-render/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Mark, type Fragment, type Node as ProseMirrorNode, type Slice } from "@tiptap/pm/model";
 import { closeHistory } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { setChangeMeta } from "../../components/editor/AgentChanges";
 import { citedEntry, findPriorStepAnswer, type PriorMemoryChoice, type ProvenanceEntry } from "./provenance";
 import { renderableSpec } from "./ui/content";
@@ -433,6 +433,26 @@ export function validateMemoryAnchor(editor: Editor, quote: unknown): void {
   locate(editor.state.doc, text(quote, 500, "The memory anchor"));
 }
 
+function stripMarkdownQuote(raw: string): string {
+  return raw
+    .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s+)/, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_`~]+/g, "")
+    .trim();
+}
+
+function locateWithMarkdownFallback(doc: ProseMirrorNode, raw: string): LocatedPassage {
+  try {
+    return locate(doc, raw);
+  } catch (firstError) {
+    const cleaned = stripMarkdownQuote(raw);
+    if (cleaned && cleaned !== raw) {
+      return locate(doc, cleaned);
+    }
+    throw firstError;
+  }
+}
+
 /**
  * Locates a section anchor quote in the live note for a swarm worker's cursor.
  * Accepts plain visible text directly, and also strips common leading markdown
@@ -440,18 +460,7 @@ export function validateMemoryAnchor(editor: Editor, quote: unknown): void {
  */
 export function locatePassage(editor: Editor, quote: unknown): { from: number; to: number } {
   const raw = text(quote, 500, "The section anchor");
-  try {
-    return locate(editor.state.doc, raw).text;
-  } catch (firstError) {
-    const cleaned = raw
-      .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s+)/, "")
-      .replace(/[*_`~]+/g, "")
-      .trim();
-    if (cleaned && cleaned !== raw) {
-      return locate(editor.state.doc, cleaned).text;
-    }
-    throw firstError;
-  }
+  return locateWithMarkdownFallback(editor.state.doc, raw).text;
 }
 
 /**
@@ -477,12 +486,14 @@ function prepareIn(doc: ProseMirrorNode, editor: Editor, args: unknown, requeste
     throw new Error("The writer requested two distinct rewrites. Provide both replacement and alternative for this passage.");
   if (requested === "readback" && offer.kind !== "question")
     throw new Error("Give the reader’s takeaway in a question card anchored to this passage.");
-  const source = locate(doc, offer.quote);
+  const source = locateWithMarkdownFallback(doc, offer.quote);
   let destination: WritingRange | null = null;
   if (offer.kind === "move") {
-    const target = locate(doc, offer.destination);
-    if (!source.topLevel || source.node.type.name !== "paragraph" || source.node.textContent !== offer.quote ||
-        !target.topLevel || target.node.type.name !== "paragraph" || target.node.textContent !== offer.destination)
+    const target = locateWithMarkdownFallback(doc, offer.destination);
+    const sourceText = doc.textBetween(source.text.from, source.text.to);
+    const targetText = doc.textBetween(target.text.from, target.text.to);
+    if (!source.topLevel || source.node.type.name !== "paragraph" || source.node.textContent !== sourceText ||
+        !target.topLevel || target.node.type.name !== "paragraph" || target.node.textContent !== targetText)
       throw new Error("Move previews need two complete top-level paragraphs.");
     if (target.block.from >= source.block.from) throw new Error("Choose an earlier paragraph as the move destination.");
     destination = target.block;
@@ -492,7 +503,7 @@ function prepareIn(doc: ProseMirrorNode, editor: Editor, args: unknown, requeste
   const edited = offer.trace.map(() => false);
   const trace = offer.trace.map((step, index) => {
     if (provenance[index]) return tryLocate(doc, step.quote);
-    if (!relocate) return locate(doc, step.quote);
+    if (!relocate) return locateWithMarkdownFallback(doc, step.quote);
     // A step is the place it was drawn at, wherever else its words turn up. Only a step with no place is searched for.
     const kept = passageAt(doc, relocate(index));
     // Words undone or retyped at a step's edge land just outside its carried place, so a
@@ -623,23 +634,115 @@ export function writingOfferChatText(prepared: PreparedWritingOffer, draft?: str
   return parts.join("\n\n");
 }
 
+export interface AppliedWritingOffer {
+  documentSession: number;
+  range: WritingRange;
+  block: WritingRange;
+  oldSlice: Slice;
+}
+
+function transactionTouchesRange(tr: Transaction, from: number, to: number): boolean {
+  for (let i = 0; i < tr.mapping.maps.length; i++) {
+    let touched = false;
+    tr.mapping.maps[i].forEach((oldStart, oldEnd) => {
+      if (oldStart < to && oldEnd > from) touched = true;
+    });
+    if (touched) return true;
+    from = tr.mapping.maps[i].map(from, 1);
+    to = tr.mapping.maps[i].map(to, -1);
+  }
+  return false;
+}
+
+/** Maps a tracked initiative edit through unrelated user typing; returns null if the user edited inside it. */
+export function mapAppliedWritingOffer(
+  applied: AppliedWritingOffer,
+  tr: Transaction,
+): AppliedWritingOffer | null {
+  if (transactionTouchesRange(tr, applied.range.from, applied.range.to)) return null;
+  const from = tr.mapping.map(applied.range.from, 1);
+  const to = tr.mapping.map(applied.range.to, -1);
+  if (from > to) return null;
+  const blockFrom = tr.mapping.map(applied.block.from, -1);
+  const blockTo = tr.mapping.map(applied.block.to, 1);
+  return {
+    ...applied,
+    range: { from, to },
+    block: { from: blockFrom, to: Math.max(blockFrom, blockTo) },
+  };
+}
+
+/** Reverts a tracked initiative edit in place without disturbing unrelated user typing elsewhere in the note. */
+export function revertAppliedWritingOffer(editor: Editor, applied: AppliedWritingOffer): boolean {
+  if (editor.isDestroyed || editor.storage.scratchDocument.session !== applied.documentSession) return false;
+  if (applied.range.from < 0 || applied.range.to > editor.state.doc.content.size) return false;
+  const tr = closeHistory(editor.state.tr);
+  tr.replace(applied.range.from, applied.range.to, applied.oldSlice);
+  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(editor.state.tr).setMeta("addToHistory", false));
+  return true;
+}
+
+function uniformMarksInRange(doc: ProseMirrorNode, from: number, to: number): readonly Mark[] {
+  let shared: readonly Mark[] | null = null;
+  doc.nodesBetween(from, to, (node) => {
+    if (!node.isText) return;
+    if (shared === null) {
+      shared = node.marks;
+    } else if (!Mark.sameSet(shared, node.marks)) {
+      shared = Mark.none;
+    }
+  });
+  return shared ?? Mark.none;
+}
+
+function parseInlineMarkdown(editor: Editor, replacement: string): Fragment | null {
+  if (!/[*_`~\[]/.test(replacement)) return null;
+  const manager = editor.storage.markdown?.manager;
+  if (!manager) return null;
+  try {
+    const parsed = editor.schema.nodeFromJSON(manager.parse(replacement));
+    if (parsed.childCount !== 1 || parsed.firstChild?.type.name !== "paragraph") return null;
+    const content = parsed.firstChild.content;
+    let hasMark = false;
+    content.forEach((child) => {
+      if (child.marks.length > 0) hasMark = true;
+    });
+    if (!hasMark) return null;
+    parsed.check();
+    return content;
+  } catch {
+    return null;
+  }
+}
+
 /** Accept exactly the previewed action as one undo event, without stealing focus. */
-export function applyWritingOffer(editor: Editor, prepared: PreparedWritingOffer, replacementOverride?: string): void {
+export function applyWritingOffer(editor: Editor, prepared: PreparedWritingOffer, replacementOverride?: string): AppliedWritingOffer | null {
   const current = refreshWritingOffer(editor, prepared);
   if (!current) throw new Error("The passage changed. Ask for a fresh suggestion before applying it.");
   if (current.offer.kind !== "rewrite" && current.offer.kind !== "move") throw new Error("This offer does not change the note.");
   const tr = closeHistory(editor.state.tr);
   let arrival: WritingRange;
+  let oldSlice: Slice;
   if (current.offer.kind === "rewrite") {
     const replacement = replacementText(replacementOverride ?? current.offer.replacement);
-    if (replacement === current.offer.quote) return;
-    tr.insertText(replacement, current.source.from, current.source.to);
-    arrival = { from: current.source.from, to: current.source.from + replacement.length };
+    if (replacement === current.offer.quote) return null;
+    oldSlice = editor.state.doc.slice(current.source.from, current.source.to);
+    const inlineFragment = parseInlineMarkdown(editor, replacement);
+    if (inlineFragment) {
+      tr.replaceWith(current.source.from, current.source.to, inlineFragment);
+      arrival = { from: current.source.from, to: current.source.from + inlineFragment.size };
+    } else {
+      const marks = uniformMarksInRange(editor.state.doc, current.source.from, current.source.to);
+      tr.replaceWith(current.source.from, current.source.to, editor.schema.text(replacement, marks));
+      arrival = { from: current.source.from, to: current.source.from + replacement.length };
+    }
   } else {
     if (replacementOverride !== undefined) throw new Error("A paragraph move cannot include a rewrite.");
     const { sourceBlock, destination } = current;
     const node = editor.state.doc.nodeAt(sourceBlock.from)!;
     const selection = editor.state.selection;
+    oldSlice = editor.state.doc.slice(sourceBlock.from, sourceBlock.to);
     tr.delete(sourceBlock.from, sourceBlock.to).insert(destination!.from, node);
     arrival = { from: destination!.from + 1, to: destination!.from + node.nodeSize - 1 };
     // A caret inside the moved paragraph follows its text; other selections map normally.
@@ -648,9 +751,17 @@ export function applyWritingOffer(editor: Editor, prepared: PreparedWritingOffer
       tr.setSelection(TextSelection.create(tr.doc, selection.anchor + shift, selection.head + shift));
     }
   }
+  const $block = tr.doc.resolve(Math.min(arrival.from, tr.doc.content.size));
+  const block: WritingRange = $block.depth ? { from: $block.before(1), to: $block.after(1) } : arrival;
   // The document commits atomically; AgentChanges reveals its text at the agent
   // caret without changing the writer's selection or generating typing history.
   const caret = { from: arrival.to, to: arrival.to };
   editor.view.dispatch(setChangeMeta(tr, { source: "agent", presence: { agent: caret }, arrival: [arrival] }));
   editor.view.dispatch(closeHistory(editor.state.tr).setMeta("addToHistory", false));
+  return {
+    documentSession: current.documentSession,
+    range: arrival,
+    block,
+    oldSlice,
+  };
 }

@@ -30,6 +30,7 @@ interface FocusRange {
   cardDismissed?: boolean;
 }
 interface TextArrival {
+  actorId: string;
   ranges: Array<{ from: number; to: number }>;
   positions: number[];
   revealed: number;
@@ -161,7 +162,7 @@ const REVIEW_ICON_PATHS = {
 } as const;
 
 /** Animate only the view: saved content and undo history already contain the full edit. */
-function textArrival(doc: ProseMirrorNode, ranges: Array<{ from: number; to: number }>): TextArrival | null {
+function textArrival(doc: ProseMirrorNode, ranges: Array<{ from: number; to: number }>, actorId = "agent"): TextArrival | null {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || typeof Intl.Segmenter !== "function") return null;
   const merged: Array<{ from: number; to: number }> = [];
   for (const range of [...ranges].sort((a, b) => a.from - b.from)) {
@@ -192,7 +193,7 @@ function textArrival(doc: ProseMirrorNode, ranges: Array<{ from: number; to: num
       }
     });
   }
-  return positions.length ? { ranges: textRanges, positions, revealed: 0 } : null;
+  return positions.length ? { actorId, ranges: textRanges, positions, revealed: 0 } : null;
 }
 
 /** How long the agent's caret stays after its last move. The CSS fade ends just before. */
@@ -362,8 +363,9 @@ function decorations(editor: Editor, state: ChangeState): DecorationSet {
         }),
       );
     }
-    const pos = isMain && state.arrival ? arrivalCaret(state.arrival) : to;
-    const writing = isMain ? Boolean(state.arrival) : Boolean(entry.writing ?? true);
+    const ridesArrival = Boolean(state.arrival && state.arrival.actorId === actorId);
+    const pos = ridesArrival && state.arrival ? arrivalCaret(state.arrival) : to;
+    const writing = isMain ? ridesArrival : Boolean(entry.writing ?? true);
     const labelText = entry.label || "Agent";
     result.push(
       Decoration.widget(
@@ -386,10 +388,12 @@ function decorations(editor: Editor, state: ChangeState): DecorationSet {
         },
         {
           key: isMain
-            ? state.arrival
+            ? ridesArrival
               ? "agent-presence-writing"
               : `agent-presence-idle-${state.presenceMoves}`
-            : `worker-presence-${actorId}-${state.presenceMoves}`,
+            : ridesArrival
+              ? `worker-presence-writing-${actorId}`
+              : `worker-presence-${actorId}-${state.presenceMoves}`,
           side: -1,
         },
       ),
@@ -714,9 +718,12 @@ export const AgentChanges = Extension.create({
             if (presence.agent && (dismissSelection || focusRanges.some(range => range.dismissed)))
               presence.agent = { from: presence.agent.to, to: presence.agent.to };
             
-            let arrival = meta?.clearArrival || meta?.clearPresence || dismissSelection || tr.docChanged
+            let arrival = meta?.clearArrival || meta?.clearPresence === "*" || dismissSelection || tr.docChanged
               ? null : previous.arrival;
-            if (meta?.arrival) arrival = textArrival(tr.doc, meta.arrival);
+            if (meta?.arrival) {
+              const actorId = meta.presence ? Object.keys(meta.presence)[0] ?? "agent" : "agent";
+              arrival = textArrival(tr.doc, meta.arrival, actorId);
+            }
             // Markers describe the latest editing turn, and disappear if their
             // passage changes again. The immutable transcript keeps older edits.
             let lineChanges = previous.lineChanges

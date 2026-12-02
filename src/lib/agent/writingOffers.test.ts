@@ -593,3 +593,24 @@ it("shows a rewrite instead of making it when a passage it reasoned from changed
   expect(late.edited).toEqual([true]);
   expect(appliesDirectly(editor, late)).toBe(false);
 });
+
+it("matches markdown-formatted quotes and avoids smearing leading inline marks on rewrite", async () => {
+  const { mapAppliedWritingOffer, revertAppliedWritingOffer } = await import("./writingOffers");
+  const editor = open("<p><strong>Urgent</strong> plan for Friday.</p><p>Keep typing here.</p>");
+  const offer = prepareWritingOffer(editor, {
+    ...rewrite("**Urgent** plan for Friday.", "Clearer plan for Friday."),
+    trace: [step("Keep typing here.")],
+  });
+  const applied = applyWritingOffer(editor, offer)!;
+  expect(applied).not.toBeNull();
+  // Leading <strong> must not smear across the plain replacement.
+  expect(editor.getHTML()).toBe("<p>Clearer plan for Friday.</p><p>Keep typing here.</p>");
+
+  // Writer keeps typing in the second paragraph; initiative edit maps cleanly and still reverts in place.
+  const tr = editor.state.tr.insertText(" More words.", editor.state.doc.content.size - 1);
+  editor.view.dispatch(tr);
+  const mapped = mapAppliedWritingOffer(applied, tr)!;
+  expect(mapped).not.toBeNull();
+  expect(revertAppliedWritingOffer(editor, mapped)).toBe(true);
+  expect(editor.getHTML()).toBe("<p><strong>Urgent</strong> plan for Friday.</p><p>Keep typing here. More words.</p>");
+});

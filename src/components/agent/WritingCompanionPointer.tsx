@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
+import type { Transaction } from "@tiptap/pm/state";
 import { tracePlaybackOrder, type PreparedWritingOffer, type WritingRange } from "../../lib/agent/writingOffers";
 import "./WritingCompanionPointer.css";
 
@@ -30,6 +31,7 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
 }) {
   const followTrace = !!followTarget;
   const lastPoint = useRef<{ left: number; top: number } | null>(null);
+  const hadOffer = useRef(false);
   const marker = useRef<HTMLDivElement>(null);
   const introduction = useRef<{ editor: Editor; key: string; shown: boolean } | null>(null);
   // Opening the map replays through replayTrigger; closing it only re-settles.
@@ -134,8 +136,11 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
       const geometry = JSON.stringify(points);
       if (introduced && previousGeometry === geometry) return;
       previousGeometry = geometry;
-      // Following the map, the cursor hops on from where it was rather than flying in from the panel again.
-      const hopFrom = followTrace && !introduced ? lastPoint.current : null;
+      // Following the map, or promoting a live finding into an offer, hops on from
+      // where the cursor already is rather than flying out from the panel a second time.
+      const promotedFromFinding = !hadOffer.current && !!preparedOffer && !replayTrigger;
+      const hopFrom = (followTrace || promotedFromFinding) && !introduced ? lastPoint.current : null;
+      hadOffer.current = !!preparedOffer;
       settle();
       place(finalPoint);
       if (introduced) return;
@@ -185,6 +190,11 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(position); };
     const interrupt = () => { previousGeometry = ""; schedule(); };
+    // Ignore selection/decoration-only transactions (e.g. card hover, caret moves)
+    // so the cursor's travel animation is not killed mid-flight.
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (transaction.docChanged) schedule();
+    };
     schedule();
     const observer = new ResizeObserver(schedule);
     observer.observe(editor.view.dom);
@@ -196,7 +206,7 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
     });
     window.addEventListener("scroll", interrupt, true);
     window.addEventListener("resize", schedule);
-    editor.on("transaction", interrupt);
+    editor.on("transaction", onTransaction);
     motion.addEventListener("change", interrupt);
     return () => {
       disposed = true;
@@ -205,7 +215,7 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", interrupt, true);
       window.removeEventListener("resize", schedule);
-      editor.off("transaction", interrupt);
+      editor.off("transaction", onTransaction);
       motion.removeEventListener("change", interrupt);
     };
   }, [editor, range.from, range.to, originRef, replayTrigger, preparedOffer, gestureKey, followTrace]);

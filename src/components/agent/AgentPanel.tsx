@@ -668,7 +668,7 @@ export function AgentPanel({
       {visible && <ResizeHandle />}
       {visible && agent.editor && agent.writingFocus && agent.writingTarget && (
         <WritingCompanionPointer
-          key={offer?.id ?? "writing-finding"}
+          key="writing-companion-pointer"
           editor={agent.editor} range={agent.writingTarget} kind={agent.writingFocus}
           preparedOffer={offer && !offer.stale ? offer.prepared : null}
           originRef={home} replayTrigger={pointerReplay + agent.writingOfferReplay}

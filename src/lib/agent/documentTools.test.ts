@@ -17,6 +17,7 @@ import {
   AgentChanges,
   ScratchDocument,
   agentChangesKey,
+  setChangeMeta,
 } from "../../components/editor/AgentChanges";
 import {
   captureRunBinding,
@@ -950,5 +951,71 @@ describe("agent presence", () => {
         }
       });
     }
+  });
+
+  it("allows empty old_text when drafting into an empty note, and rejects it once nonempty", async () => {
+    const editor = openNote("");
+    const binding = captureRunBinding(editor, "run-empty")!;
+    const presence = await executeDocumentTool(editor, binding, "worker_presence", {
+      workerId: "w1",
+      label: "Meeting Summary",
+      color: "#2563eb",
+      quote: "",
+    });
+    expect(presence.ok, presence.output).toBe(true);
+
+    const draft = "# Meeting Summary\n\n- Aligned on schemas\n- Follow-up next week";
+    const inserted = await executeDocumentTool(editor, binding, "edit_document", {
+      edits: [{ old_text: "", new_text: draft }],
+    });
+    expect(inserted.ok, inserted.output).toBe(true);
+    expect(trimTrailingEmptyParagraph(serializeDocument(editor))).toBe(draft);
+
+    // Once the note has content, empty old_text and empty worker_presence quotes must still fail.
+    const secondEmpty = await executeDocumentTool(editor, binding, "edit_document", {
+      edits: [{ old_text: "", new_text: "Extra" }],
+    });
+    expect(secondEmpty.ok).toBe(false);
+    expect(secondEmpty.output).toContain("old_text must not be empty");
+
+    const badPresence = await executeDocumentTool(editor, binding, "worker_presence", {
+      workerId: "w2",
+      label: "Other",
+      quote: "",
+    });
+    expect(badPresence.ok).toBe(false);
+
+    // One atomic undo restores the empty note.
+    editor.commands.undo();
+    expect(trimTrailingEmptyParagraph(serializeDocument(editor)).trim()).toBe("");
+  });
+
+  it("keeps typing reveal alive when worker presence clears, and lets clear-then-insert batches succeed", async () => {
+    const editor = openNote("Old paragraph.");
+    const binding = captureRunBinding(editor, "run-worker-reveal")!;
+    const res = await executeDocumentTool(editor, binding, "edit_document", {
+      edits: [{ old_text: "Old paragraph.", new_text: "Freshly written words." }],
+      _actor: { id: "w1", label: "Intro", color: "#2563eb" },
+    });
+    expect(res.ok, res.output).toBe(true);
+    expect(agentChangesKey.getState(editor.state)?.arrival).not.toBeNull();
+
+    // Clearing the finishing worker's presence must not abort the reveal.
+    editor.view.dispatch(setChangeMeta(editor.state.tr, { clearPresence: "w1" }).setMeta("addToHistory", false));
+    expect(agentChangesKey.getState(editor.state)?.arrival).not.toBeNull();
+    editor.view.dispatch(setChangeMeta(editor.state.tr, { clearPresence: "all-workers" }).setMeta("addToHistory", false));
+    expect(agentChangesKey.getState(editor.state)?.arrival).not.toBeNull();
+
+    // Full "*" reset still cancels the reveal.
+    editor.view.dispatch(setChangeMeta(editor.state.tr, { clearPresence: "*" }).setMeta("addToHistory", false));
+    expect(agentChangesKey.getState(editor.state)?.arrival).toBeNull();
+
+    // A batch that clears all text and then inserts with old_text "" must not crash editBlocks.
+    const replaced = await edit(editor, [
+      { old_text: "Freshly written words.", new_text: "" },
+      { old_text: "", new_text: "# Rebuilt Note\n\nClean body." },
+    ]);
+    expect(replaced.ok, replaced.output).toBe(true);
+    expect(trimTrailingEmptyParagraph(serializeDocument(editor))).toBe("# Rebuilt Note\n\nClean body.");
   });
 });
