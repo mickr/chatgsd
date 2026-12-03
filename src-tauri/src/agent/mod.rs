@@ -198,6 +198,7 @@ pub struct StartRunResponse {
     run_id: String,
 }
 struct Run {
+    window_label: String,
     task: tauri::async_runtime::JoinHandle<()>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
     context: RunContext,
@@ -357,6 +358,7 @@ pub(super) async fn check_memory_folder(app: &tauri::AppHandle, expected: &std::
 }
 #[tauri::command]
 pub async fn agent_start_run(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     request: StartRunRequest,
     state: State<'_, AgentState>,
@@ -480,6 +482,7 @@ pub async fn agent_start_run(
         .insert(
             run_id.clone(),
             Run {
+                window_label: window.label().to_owned(),
                 task,
                 // Codex runs stop by abort; the others stop their stream on this signal.
                 cancel: (provider != Provider::Codex).then_some(cancel_tx),
@@ -531,6 +534,7 @@ pub fn agent_cancel_run(app: tauri::AppHandle, run_id: String, state: State<'_, 
 }
 #[tauri::command]
 pub fn agent_tool_respond(
+    window: tauri::WebviewWindow,
     request_id: String,
     ok: bool,
     output: String,
@@ -538,7 +542,7 @@ pub fn agent_tool_respond(
 ) {
     state
         .bridge
-        .respond(&request_id, tools::ToolOutput { ok, text: output });
+        .respond(window.label(), &request_id, tools::ToolOutput { ok, text: output });
 }
 
 #[cfg(test)]

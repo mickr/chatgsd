@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 
 export interface ChatGptAccount {
@@ -450,7 +451,7 @@ export const ackPlanNotice = () => invoke<void>("chatgpt_ack_plan_notice");
 export const onAgentEvent = (handler: (payload: AgentEventPayload) => void) =>
   listen<AgentEventPayload>("agent:event", ({ payload }) => handler(payload));
 export const onToolRequest = (handler: (payload: ToolRequest) => void) =>
-  listen<ToolRequest>("agent:tool-request", ({ payload }) => handler(payload));
+  getCurrentWebviewWindow().listen<ToolRequest>("agent:tool-request", ({ payload }) => handler(payload));
 export const openUsage = () =>
   invoke<void>("open_url_safe", { url: "https://chatgpt.com/settings/usage" });
 export const openExternalUrl = (url: string) =>
