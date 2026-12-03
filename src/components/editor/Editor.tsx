@@ -25,6 +25,7 @@ import { lowlight } from "./lowlight";
 import { CodeBlockView } from "./CodeBlockView";
 import { AgentChanges, ScratchDocument, setChangeMeta } from "./AgentChanges";
 import { ArgumentMap } from "./ArgumentMap";
+import { Checklist } from "./Checklist";
 import { AgentFollow } from "./AgentFollow";
 import {
   clearDocumentHistory,
@@ -1160,6 +1161,7 @@ export function Editor({
       TaskItem.configure({
         nested: true,
       }),
+      Checklist,
       TableKit.configure({
         table: {
           resizable: false,
