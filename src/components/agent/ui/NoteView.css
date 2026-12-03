@@ -91,3 +91,111 @@
 .note-view-summary button:hover {
   color: var(--color-text);
 }
+/* Findings follow the Peek design: claim, then its evidence. Dark values are the design's;
+   light mode mirrors them. */
+.note-findings {
+  --peek-bg: #f6f7f9;
+  --peek-head: #eef0f3;
+  --peek-border: #dfe2e8;
+  --peek-name: #3b3f4c;
+  --peek-muted: #6b7080;
+  --peek-gutter: #a6aab8;
+  --peek-hit: rgba(37, 99, 235, 0.08);
+  --peek-hit-number: #2563eb;
+  --peek-quote: #4b5060;
+  --peek-open: #b7791f;
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.dark .note-findings {
+  --peek-bg: #17181e;
+  --peek-head: #1b1c23;
+  --peek-border: #2a2c36;
+  --peek-name: #b8bccd;
+  --peek-muted: #8b8fa3;
+  --peek-gutter: #4f5366;
+  --peek-hit: rgba(130, 170, 255, 0.09);
+  --peek-hit-number: #82aaff;
+  --peek-quote: #b8bccd;
+  --peek-open: #e5b567;
+}
+.note-finding {
+  margin-bottom: 14px;
+}
+.note-finding p {
+  margin: 0;
+}
+.note-finding-quote {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--peek-hit-number);
+  color: var(--peek-quote);
+  font-style: italic;
+  cursor: pointer;
+}
+.note-finding-quote.missing {
+  cursor: default;
+}
+.note-finding-open,
+.note-finding-warning {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--peek-open);
+}
+.note-peek {
+  margin-top: 6px;
+  overflow: hidden;
+  border: 1px solid var(--peek-border);
+  border-radius: 7px;
+  background: var(--peek-bg);
+}
+.note-peek-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--peek-border);
+  background: var(--peek-head);
+  font-size: 10.5px;
+  color: var(--peek-muted);
+}
+.note-peek-head b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--peek-name);
+}
+.note-peek-head .unread {
+  color: var(--peek-open);
+}
+.note-peek-lines {
+  padding: 4px 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.note-peek-line {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+.note-peek-line > span {
+  padding-right: 10px;
+  text-align: right;
+  color: var(--peek-gutter);
+  user-select: none;
+}
+.note-peek-line > code {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.note-peek-line.cited {
+  background: var(--peek-hit);
+}
+.note-peek-line.cited > span {
+  color: var(--peek-hit-number);
+}
+.note-peek-line code span[style] {
+  color: var(--hls-light);
+}
+.dark .note-peek-line code span[style] {
+  color: var(--hls-dark);
+}
