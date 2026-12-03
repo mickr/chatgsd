@@ -12,7 +12,6 @@ import { useAgentPanelShortcut } from "./useAgentPanelShortcut";
 import type * as AgentContext from "../../context/AgentContext";
 import { captureRunBinding, executeDocumentTool } from "../../lib/agent/documentTools";
 import { prepareWritingOffer } from "../../lib/agent/writingOffers";
-import { AgentLauncher } from "./AgentLauncher";
 import { invoke } from "@tauri-apps/api/core";
 
 const state = vi.hoisted(() => ({ agent: {} as Record<string, unknown>, skills: [] as unknown[] }));
@@ -474,12 +473,10 @@ it("offers the whole-note actions until the writer starts typing", () => {
   expect(button("Check the order")).toBeUndefined();
 });
 
-it("shows the face with the reason for a concern, and lets the writer explore or dismiss the suggestion", async () => {
+it("shows the reason for a concern, and lets the writer explore or dismiss the suggestion", async () => {
   state.agent.writingFocus = "evidence";
   state.agent.writingSuggestion = { id: "s", text: "This claim needs a source.", documentSession: 0 };
   const input = openPanel();
-  const face = container.querySelector(".agent-panel-header .inline-agent-face")!;
-  expect(face.getAttribute("data-expression")).toBe("concerned");
   expect(container.querySelector('[role="status"]')!.textContent).toBe("A claim worth checking");
   type(input, "Half a thought");
   await act(async () => { button("Explore this").click(); });
@@ -490,18 +487,15 @@ it("shows the face with the reason for a concern, and lets the writer explore or
   expect(state.agent.dismissWritingSuggestion).toHaveBeenCalledOnce();
 });
 
-it("shows the model's expression while it works and a paused face after Pause", () => {
+it("says the agent is paused after Pause, and offers to write again", () => {
   state.agent.conversation = { runId: "run", items: [{ id: "u", type: "user", text: "Hi" }],
     expression: { expression: "pleased", sentiment: 0.6, intensity: 0.7 } };
   openPanel();
-  const face = () => container.querySelector(".agent-panel-header .inline-agent-face")!;
-  expect(face().getAttribute("data-expression")).toBe("pleased");
   act(() => button("Pause").click());
   expect(state.agent.stop).toHaveBeenCalledOnce();
   state.agent.conversation = { runId: null, items: [], cancelled: true };
   state.agent.coediting = false;
   act(() => root.render(<Workspace />));
-  expect(face().getAttribute("data-state")).toBe("paused");
   expect(container.querySelector('[role="status"]')!.textContent).toBe("Paused");
   act(() => button("Write with me").click());
   expect(state.agent.startCompanion).toHaveBeenCalledOnce();
@@ -553,21 +547,6 @@ it("opens the composer with Cmd+Option+Enter from the note, and nowhere else", (
   expect(document.activeElement).toBe(container.querySelector("textarea"));
   expect(editor.state.selection.from).toBe(5);
   expect(editor.getJSON()).toEqual(before);
-});
-
-it("keeps the face and what it is doing on a launcher while the panel is hidden", () => {
-  state.agent.writingFocus = "clarity";
-  state.agent.refreshStatus = vi.fn();
-  const onOpen = vi.fn();
-  act(() => root.render(<AgentLauncher onOpen={onOpen} />));
-  const launcher = container.querySelector<HTMLButtonElement>(".agent-launcher")!;
-  expect(launcher.querySelector(".inline-agent-face")!.getAttribute("data-expression")).toBe("uncertain");
-  expect(launcher.textContent).toContain("A passage worth another look");
-  // Showing the launcher costs nothing: no account check, no review.
-  expect(state.agent.refreshStatus).not.toHaveBeenCalled();
-  expect(state.agent.startCompanion).not.toHaveBeenCalled();
-  act(() => launcher.click());
-  expect(onOpen).toHaveBeenCalledOnce();
 });
 
 const suggestions = (id: string, ...items: string[]) => ({ id, type: "text", text: [

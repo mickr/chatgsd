@@ -1,5 +1,6 @@
 import { WorkingMemory } from "./WorkingMemory";
 import { McpServices } from "./McpServices";
+import { SentimentMeter } from "./SentimentMeter";
 import { AntigravitySignIn } from "./AntigravitySignIn";
 import { EngineRoomSignIn } from "./EngineRoomSignIn";
 import {
@@ -81,7 +82,6 @@ import {
 } from "../../services/agent";
 import { confidentIntent, inlineAgentPrompt, leavesRequestOpen, routeMessage, type ResponseMode } from "../../lib/agent/inlineDecision";
 import { agentPresence, displayInstruction } from "./InlineAgentActivity";
-import { InlineAgentFace } from "./InlineAgentFace";
 import { ModelPicker } from "./ModelPicker";
 import { WritingCompanionPointer } from "./WritingCompanionPointer";
 import { AgentWorking, useLingering } from "./AgentWorking";
@@ -682,9 +682,8 @@ export function AgentPanel({
       )}
       <div className="agent-panel-inner" style={{ width: agent.width }}>
         <header className="agent-panel-header">
-          <span ref={home} className="shrink-0">
-            <InlineAgentFace state={presence.state} expression={presence.expression} />
-          </span>
+          {/* Where the writing pointer starts when it travels to a passage. */}
+          <span ref={home} className="shrink-0" aria-hidden="true" />
           <ModelPicker
             ready={anyReady}
             disabled={running}
@@ -767,10 +766,12 @@ export function AgentPanel({
           <span role="status" aria-live="polite" className="min-w-0 truncate">
             {presence.label}
           </span>
+          <span className="ml-auto flex shrink-0 items-center gap-3.5 self-center">
+          <SentimentMeter />
           {(agent.coediting || running || agent.canFollowAlong) && (
             <button
               type="button"
-              className="agent-panel-link ml-auto shrink-0"
+              className="agent-panel-link shrink-0"
               disabled={!running && !agent.coediting && !!reason}
               onClick={() => {
                 if (agent.coediting || running) void agent.stop();
@@ -780,6 +781,7 @@ export function AgentPanel({
               {agent.coediting || running ? "Pause" : "Write with me"}
             </button>
           )}
+          </span>
         </div>
         <OpenNoteContext.Provider value={openNote}>
           <TraceLookupContext.Provider value={traceLookup}>
@@ -866,7 +868,6 @@ export function AgentPanel({
           {workingPhase && (
             <AgentWorking
               state={agent.companionChecking ? "reading" : stalled ? "thinking" : presence.state}
-              expression={presence.expression}
               label={asked && (sending || agent.companionRequested) ? asked
                 : stalled && !agent.companionChecking ? "Thinking" : presence.label}
               since={workStart}

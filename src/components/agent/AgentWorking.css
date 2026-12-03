@@ -1,20 +1,11 @@
 .agent-working { display: flex; align-items: center; gap: 9px; min-height: 28px; font-size: 12px; color: var(--color-text-muted); animation: agent-working-in 200ms cubic-bezier(.2, .8, .2, 1); transition: opacity 160ms ease-in; }
 .agent-working[data-leaving] { opacity: 0; }
 .agent-working-figure { display: inline-flex; align-items: flex-end; gap: 3px; flex-shrink: 0; }
-.agent-working .inline-agent-face { width: 28px; height: 28px; transform-origin: 50% 85%; }
 .agent-working-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-working-target { color: var(--color-text); cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); text-underline-offset: 3px; transition: text-decoration-color 150ms; }
 .agent-working-target:hover { text-decoration-color: currentColor; }
 .agent-working-target:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
 .agent-working-elapsed { font-variant-numeric: tabular-nums; opacity: .75; }
-
-/* At this size the eyes barely move, so the whole head acts out the work. */
-.agent-working[data-state="thinking"] .inline-agent-face { animation: agent-working-ponder 2.4s ease-in-out infinite; }
-.agent-working:is([data-state="reading"], [data-state="researching"]) .inline-agent-face { animation: agent-working-scan 2s ease-in-out infinite; }
-.agent-working[data-state="editing"] .inline-agent-face { animation: agent-working-nod .75s ease-in-out infinite; }
-@keyframes agent-working-ponder { 0%, 100% { transform: rotate(0); } 30%, 55% { transform: rotate(-8deg) translateY(-1px); } }
-@keyframes agent-working-scan { 0%, 100% { transform: translateX(-1.5px) rotate(-3deg); } 50% { transform: translateX(1.5px) rotate(3deg); } }
-@keyframes agent-working-nod { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(1.5px) rotate(2deg); } }
 
 /* Two blocks land, a third stacks on top, then they clear and it builds again. */
 .agent-working-blocks { position: relative; width: 16px; height: 14px; margin-bottom: 4px; }
@@ -42,6 +33,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .agent-working { animation: none; transition: none; }
-  .agent-working .inline-agent-face { animation: none; }
   .agent-working-blocks i { animation: none; opacity: 1; }
 }

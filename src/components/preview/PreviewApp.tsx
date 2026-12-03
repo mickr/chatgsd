@@ -5,7 +5,6 @@ import type { Editor as TiptapEditor } from "@tiptap/react";
 import { toast } from "sonner";
 import { Editor, type PreviewModeData } from "../editor/Editor";
 import { AgentPanel } from "../agent/AgentPanel";
-import { AgentLauncher } from "../agent/AgentLauncher";
 import { useAgentPanelShortcut } from "../agent/useAgentPanelShortcut";
 import { AgentProvider, useAgent } from "../../context/AgentContext";
 import { AgentDocumentProvider, type AgentDocument } from "../../context/AgentDocumentContext";
@@ -234,7 +233,6 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
           <AgentProvider editorRef={editorRef} editor={editor}>
             <PreviewLayout
               previewData={previewData}
-              hasNote={!!currentNote}
               onEditorReady={handleEditorReady}
               focusMode={focusMode}
               onExitFocusMode={exitFocusMode}
@@ -265,7 +263,6 @@ async function openFromPanel(id: string) {
 
 interface PreviewLayoutProps {
   previewData: PreviewModeData;
-  hasNote: boolean;
   onEditorReady: (editor: TiptapEditor | null) => void;
   focusMode: boolean;
   onExitFocusMode: () => void;
@@ -275,7 +272,6 @@ interface PreviewLayoutProps {
 
 function PreviewLayout({
   previewData,
-  hasNote,
   onEditorReady,
   focusMode,
   onExitFocusMode,
@@ -307,7 +303,6 @@ function PreviewLayout({
           agentPanelOpen={panelVisible}
           onToggleAgentPanel={togglePanel}
         />
-        {hasNote && !panelVisible && <AgentLauncher onOpen={focusPanel} />}
       </div>
       <AgentPanel visible={panelVisible} />
     </div>

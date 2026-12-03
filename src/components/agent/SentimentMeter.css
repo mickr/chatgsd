@@ -1,0 +1,26 @@
+.sentiment-meter { --ease: cubic-bezier(.22, .9, .25, 1); display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 11px; color: var(--color-text-muted); }
+/* The whole scale, faint, so the dot's place on it reads at a glance. */
+.sentiment-meter-track {
+  position: relative; width: 64px; height: 4px; border-radius: 999px;
+  background: linear-gradient(90deg, hsl(0 72% 58% / .28), hsl(42 72% 58% / .22) 30%, color-mix(in srgb, var(--color-text-muted) 22%, transparent) 50%, hsl(145 60% 58% / .22) 70%, hsl(145 72% 58% / .3));
+}
+.sentiment-meter-track::before { content: ""; position: absolute; left: 50%; top: -2px; width: 1px; height: 8px; border-radius: 1px; background: color-mix(in srgb, var(--color-text-muted) 45%, transparent); transform: translateX(-50%); }
+.sentiment-meter-fill {
+  position: absolute; inset: 0 auto 0 var(--mood-from); width: var(--mood-span); border-radius: 999px;
+  background: var(--mood); opacity: var(--mood-strength);
+  transition: left 700ms var(--ease), width 700ms var(--ease), background-color 500ms ease, opacity 500ms ease;
+}
+.sentiment-meter-dot {
+  position: absolute; top: 50%; left: var(--mood-at); width: 9px; height: 9px; border-radius: 50%;
+  background: var(--mood); transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--color-bg), 0 0 var(--mood-glow) color-mix(in srgb, var(--mood) 70%, transparent);
+  transition: left 700ms var(--ease), background-color 500ms ease, box-shadow 500ms ease;
+}
+.sentiment-meter[data-working] .sentiment-meter-dot { animation: sentiment-breathe 2.2s ease-in-out infinite; }
+@keyframes sentiment-breathe { 50% { transform: translate(-50%, -50%) scale(1.22); } }
+.sentiment-meter-word { min-width: 4.5em; transition: color 500ms ease; }
+.sentiment-meter[data-strong] .sentiment-meter-word { color: var(--mood); }
+@media (prefers-reduced-motion: reduce) {
+  .sentiment-meter-fill, .sentiment-meter-dot, .sentiment-meter-word { transition: none; }
+  .sentiment-meter[data-working] .sentiment-meter-dot { animation: none; }
+}
