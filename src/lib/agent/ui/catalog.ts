@@ -2,6 +2,8 @@ import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
 
+import { noteViewProps } from "./noteView";
+
 const tone = z.enum(["info", "warning", "success"]);
 
 /**
@@ -67,6 +69,10 @@ export const componentDefinitions = {
       text: z.string(),
     }),
     description: "Highlight a conflict, risk or confirmation.",
+  },
+  NoteView: {
+    props: noteViewProps,
+    description: "A reading view for one uniquely named Markdown section of the active note. checks reads a real Pass/Fail table with implementation names in column one. passages compares 2–6 exact quotes in that section; each label names the variant and each quote includes the actual observation. Quotes copy visible text exactly, without Markdown delimiters. Use choices: [] for checks.",
   },
   NoteLink: {
     props: z.object({
@@ -217,5 +223,6 @@ When a reply leaves clear next moves, end it with a spec block holding one Sugge
 For ask_user, pass form as a complete spec object {root, elements, state} instead of patch lines. Bind each input's value to {"$bindState":"/answers/<key>"} and seed state.answers with an initial value per key. Scratch adds the send button and returns the answers object. Use a form when the question has several parts or needs context alongside it; for one simple choice, options alone are enough.
 For mcp_call's preview, pass a complete spec object {root, elements} built only from ${[...previewTypes].join(", ")}. Lay the call out the way the user knows the thing it creates or changes, such as a ticket: a Card titled with its summary, KeyValue for its fields, Text for its body. Scratch shows the exact arguments beneath it and adds the buttons.
 For a writing proposal, call offer_writing_help first. Its returned id can be shown in either companion surface with {"type":"WritingSuggestion","props":{"id":"<returned id>"},"children":[]}, or its converging branches can be composed in a reply or in offer_writing_help's view using Card/Stack/Callout with TraceStep and TraceOutcome. That card includes the proposal, source links or question, and the appropriate user actions. Do not recreate its action buttons in prose or fabricate offer ids. Add to chat prepares context for the user's next message; it does not send a message or accept an edit.
+When part of the active note would be easier to reason through interactively, or the user asks for a reading view, choose only passages where interaction answers a real question, and emit each NoteView as the root of a separate reply spec. The view appears beside its source in the formatted editor; chat notes what it rests on. Do not insert specs or custom syntax into the Markdown, edit the note, or claim a check ran. Explain your choice briefly. If nothing fits, just say why.
 Components:
 ${componentLines.join("\n")}`;

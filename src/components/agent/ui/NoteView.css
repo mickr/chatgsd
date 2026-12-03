@@ -1,0 +1,93 @@
+.note-reading-widget {
+  margin: 0.4rem 0 1rem;
+  padding: 0.4rem 0.7rem;
+  border-left: 2px solid var(--color-accent, currentColor);
+  font: 13px/1.45 system-ui;
+  user-select: text;
+}
+.note-reading-widget summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-weight: 550;
+}
+.note-reading-view {
+  font: 13px/1.5 system-ui;
+  color: var(--color-text);
+  margin: 0.45rem 0;
+}
+.note-reading-view fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.note-reading-view legend {
+  font-weight: 600;
+}
+.note-reading-view label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 3px 0.85rem 3px 0;
+}
+.note-reading-view input,
+.note-reading-view select {
+  accent-color: var(--color-accent);
+  font: inherit;
+}
+.note-reading-view select {
+  max-width: 100%;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+.note-reading-view ul {
+  list-style: none !important;
+  margin: 0.3rem 0 !important;
+  padding: 0 !important;
+}
+.note-reading-view li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.2rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.note-reading-view li b {
+  flex: none;
+  font-size: 11px;
+}
+.note-reading-view blockquote {
+  margin: 0.5rem 0;
+  padding-left: 0.65rem;
+  border-left: 2px solid var(--color-border);
+}
+.note-view-summary {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text);
+}
+.note-view-summary > small,
+.note-view-summary summary {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.note-view-summary summary {
+  cursor: pointer;
+}
+.note-view-summary blockquote {
+  margin: 2px 0 2px 2ch;
+  padding-left: 1ch;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+.note-view-summary button {
+  justify-self: start;
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.note-view-summary button:hover {
+  color: var(--color-text);
+}
