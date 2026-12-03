@@ -2,6 +2,7 @@ import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
 
+import { externalSourceProps } from "./externalSource";
 import { noteFindingsProps, noteViewProps } from "./noteView";
 
 const tone = z.enum(["info", "warning", "success"]);
@@ -77,6 +78,10 @@ export const componentDefinitions = {
   NoteFindings: {
     props: noteFindingsProps,
     description: "What the active note settles about a question, one finding per claim. quote copies the note's visible text when it settles the claim. source cites a file you read in this conversation: its path, line (or null), and excerpt copied exactly from what your read returned. Leave both null for a claim that stays open.",
+  },
+  ExternalSource: {
+    props: externalSourceProps,
+    description: "Something you read or made outside the note (a meeting, pull request, ticket, document or page) and the moments in it that matter to the note. title, key and url are copied from the tool result that returned it. Each moment says in text what it means for the writer; quote copies the result's own words exactly, with speaker and at (a timestamp or line) when the source has them; owner names who an action falls to. Use null for anything the source doesn't give. The writer adds the link, a moment, or all decisions or actions to the note from the card.",
   },
   NoteLink: {
     props: z.object({
@@ -229,5 +234,6 @@ For mcp_call's preview, pass a complete spec object {root, elements} built only 
 For a writing proposal, call offer_writing_help first. Its returned id can be shown in either companion surface with {"type":"WritingSuggestion","props":{"id":"<returned id>"},"children":[]}, or its converging branches can be composed in a reply or in offer_writing_help's view using Card/Stack/Callout with TraceStep and TraceOutcome. That card includes the proposal, source links or question, and the appropriate user actions. Do not recreate its action buttons in prose or fabricate offer ids. Add to chat prepares context for the user's next message; it does not send a message or accept an edit.
 When part of the active note would be easier to reason through interactively, or the user asks for a reading view, choose only passages where interaction answers a real question, and emit each NoteView as the root of a separate reply spec. The view appears beside its source in the formatted editor; chat notes what it rests on. Do not insert specs or custom syntax into the Markdown, edit the note, or claim a check ran. Explain your choice briefly. If nothing fits, just say why.
 When the user asks what a note settles or leaves open, or asks something that turns on what it says, answer with a NoteFindings spec. Where the note leaves a claim open and you know where the thing it describes lives on this Mac, such as code, configuration or documentation, check it: read it with your own file or command tools (the user's permission setting decides whether they're asked) and cite exactly what you read. Read to check; don't change anything. The app flags a citation it can't find in this conversation's tool results, and the panel lists every call and file change under the turn.
+When work outside the note matters to it (a meeting transcript, a pull request, a ticket, an architecture document), show what you found as an ExternalSource for each thing you read or made, after a short answer. For a meeting, lead with decisions, actions with owners, open questions and risks, each quoting what was said, with the speaker and time when the transcript has them. After creating or changing something, such as a ticket or a pull request, show it with the key and URL from the tool's result so the writer can link it where the draft was. Don't also copy it into the note unless the writer asks; the card brings it back.
 Components:
 ${componentLines.join("\n")}`;

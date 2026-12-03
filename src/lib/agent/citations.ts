@@ -103,3 +103,34 @@ export function peekLines(
     };
   });
 }
+
+// ChatGSD's reads of notes and projects; what they return isn't outside work.
+const NOTE_TOOLS = new Set([
+  "read_document", "read_notes", "find_in_note", "search_notes", "list_notes", "note_links", "list_projects", "search_projects",
+]);
+
+/** Text as a reader sees it: JSON string escapes undone and whitespace collapsed. */
+function plain(text: string) {
+  return text
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\([nrt])/g, " ")
+    .replace(/\\(["\\/])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * The successful call to something outside the notes (a connected service, a
+ * command, research, an engine's own tool) whose result holds every one of
+ * `texts`. A service's JSON and a transcript's line breaks don't matter.
+ */
+export function outsideReadHolding(items: TranscriptItem[], texts: string[]): ToolItem | null {
+  const wanted = texts.map(plain).filter(Boolean);
+  if (!wanted.length) return null;
+  for (const item of items) {
+    if (item.type !== "tool" || !item.ok || !item.output || NOTE_TOOLS.has(item.name)) continue;
+    const output = plain(item.output);
+    if (wanted.every((text) => output.includes(text))) return item;
+  }
+  return null;
+}

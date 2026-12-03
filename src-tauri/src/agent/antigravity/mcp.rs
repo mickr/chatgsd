@@ -400,7 +400,7 @@ async fn dispatch_rpc(
                     AgentEvent::ToolResult {
                         call_id,
                         ok,
-                        output: text.chars().take(2000).collect(),
+                        output: events::recorded_output(name, &text),
                     },
                 );
             }

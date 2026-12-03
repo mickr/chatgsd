@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import type { TranscriptItem } from "../../../context/AgentContext";
+import type { ExternalSource } from "../../../lib/agent/ui/externalSource";
+import { ExternalSourceView } from "./ExternalSource";
+import { externalSourceProps } from "../../../lib/agent/ui/externalSource";
+
+const meeting: TranscriptItem = {
+  id: "call", type: "tool", name: "mcp_call", ok: true,
+  input: { server: "notes", tool: "get_conversation_context", arguments: {} },
+  output: JSON.stringify({ title: "Repo cleanup sync", url: "https://example.test/c/1",
+    transcript: "Sam (14:05): Old fixture files must go before access.\nPriya (14:07): I'll pull them today." }),
+};
+const source: ExternalSource = {
+  kind: "conversation", title: "Repo cleanup sync", key: null, url: "https://example.test/c/1", status: null,
+  when: "Nov 18", people: ["Sam", "Priya"],
+  moments: [
+    { kind: "action", text: "Remove old fixture files", quote: "I'll pull them today.", speaker: "Priya", at: "14:07", owner: "Priya" },
+    { kind: "quote", text: "Fixtures go first", quote: "Old fixture files must go before access.", speaker: "Sam", at: "14:05", owner: null },
+    { kind: "quote", text: "Legal signed off", quote: "Legal has signed off.", speaker: "Sam", at: null, owner: null },
+  ],
+};
+
+function render(node: React.ReactNode) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  act(() => root.render(node));
+  return { host, done: () => { act(() => root.unmount()); vi.unstubAllGlobals(); } };
+}
+const button = (host: HTMLElement, text: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
+
+it("brings a meeting's moments into the note with their provenance, and won't attribute what nobody read", () => {
+  const onAdd = vi.fn();
+  const { host, done } = render(<ExternalSourceView source={source} items={[meeting]} onAdd={onAdd} />);
+  try {
+    const rows = [...host.querySelectorAll("li")];
+    act(() => rows[0].querySelector("button")!.click());
+    expect(onAdd).toHaveBeenLastCalledWith("- [ ] Remove old fixture files (Priya) · [Repo cleanup sync](https://example.test/c/1)");
+    expect(rows[0].querySelector("button")!.textContent).toBe("Added");
+    act(() => rows[1].querySelector("button")!.click());
+    expect(onAdd).toHaveBeenLastCalledWith("> Old fixture files must go before access.\n>\n> — Sam, [Repo cleanup sync](https://example.test/c/1), 14:05");
+    // A quote the service never returned is flagged and can't be added as anyone's words.
+    expect(rows[2].textContent).toContain("not in anything this chat read");
+    expect(rows[2].querySelector("button")!.disabled).toBe(true);
+    act(() => button(host, "Add actions (1)").click());
+    expect(onAdd).toHaveBeenLastCalledWith("- [ ] Remove old fixture files (Priya)\n\nFrom [Repo cleanup sync](https://example.test/c/1)");
+    expect(host.querySelector("footer")!.textContent).toContain("From notes: get conversation context");
+  } finally {
+    done();
+  }
+});
+
+it("won't link a source nothing in this chat returned", () => {
+  const { host, done } = render(<ExternalSourceView source={{ ...source, title: "Invented meeting" }} items={[meeting]} onAdd={vi.fn()} />);
+  try {
+    expect(button(host, "Link in note").disabled).toBe(true);
+    expect(host.querySelector("header button")).toBeNull();
+    expect(host.textContent).toContain("Unchecked source");
+  } finally {
+    done();
+  }
+});
+
+it("accepts only a web address as the source's link", () => {
+  const card = { ...source, moments: [] };
+  expect(externalSourceProps.safeParse(card).success).toBe(true);
+  expect(externalSourceProps.safeParse({ ...card, url: "javascript:alert(1)" }).success).toBe(false);
+  expect(externalSourceProps.safeParse({ ...card, url: "file:///etc/passwd" }).success).toBe(false);
+});

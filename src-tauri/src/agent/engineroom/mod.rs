@@ -32,7 +32,6 @@ const MAX_LOOKUPS: usize = 3;
 /// Engine Room serves a few requests per user at once; further workers wait their turn.
 const MAX_PARALLEL_WORKERS: usize = 4;
 static WORKER_SLOTS: Semaphore = Semaphore::const_new(MAX_PARALLEL_WORKERS);
-const TOOL_RESULT_CHARS: usize = 2_000;
 /// Engine Room rejects any message over 64,000 characters (HTTP 422); keep
 /// every assembled user message comfortably under that ceiling.
 const MAX_MESSAGE_CHARS: usize = 60_000;
@@ -475,7 +474,7 @@ async fn shown_call(app: &tauri::AppHandle, run_id: &str, name: &str, input: &Va
     events::emit(
         app,
         run_id,
-        AgentEvent::ToolResult { call_id, ok: output.ok, output: output.text.chars().take(TOOL_RESULT_CHARS).collect() },
+        AgentEvent::ToolResult { call_id, ok: output.ok, output: events::recorded_output(name, &output.text) },
     );
     output
 }

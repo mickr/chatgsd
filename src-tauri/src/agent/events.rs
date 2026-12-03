@@ -89,6 +89,27 @@ pub fn emit(app: &tauri::AppHandle, run_id: &str, event: AgentEvent) {
     let seq = NEXT_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
     let _ = app.emit("agent:event", EventEnvelope { run_id, seq, event });
 }
+// ChatGSD's own reads of notes and projects: the panel only needs a glimpse.
+const NOTE_TOOLS: [&str; 8] = [
+    "read_document", "read_notes", "find_in_note", "search_notes", "list_notes", "note_links", "list_projects", "search_projects",
+];
+
+/// What the panel keeps of a tool's result. A long one keeps its opening and its
+/// end, where research lists the pages it opened. Work outside the notes (a
+/// connected service, a command, an engine's own tools) keeps enough for the
+/// panel to check what the agent quotes from it, a whole source file or meeting
+/// summary included.
+pub fn recorded_output(tool: &str, text: &str) -> String {
+    let (head, tail) = if NOTE_TOOLS.contains(&tool) { (1_500, 1_000) } else { (18_000, 12_000) };
+    let count = text.chars().count();
+    if count <= head + tail {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(count - tail).collect();
+    format!("{start}\n…\n{end}")
+}
+
 /// Responses may qualify a namespaced function as `scratch.<tool>` or `mcp_scratch_<tool>`.
 pub fn canonical_tool_name(raw: &str) -> &str {
     raw.strip_prefix("scratch.")
@@ -98,6 +119,17 @@ pub fn canonical_tool_name(raw: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn outside_work_keeps_enough_to_check_quotes_and_note_reads_keep_a_glimpse() {
+        let meeting = "Decision: ship the clone.\n".repeat(600);
+        assert_eq!(super::recorded_output("mcp_call", &meeting), meeting);
+        assert_eq!(super::recorded_output("shell_command", &meeting), meeting);
+        let note = super::recorded_output("read_document", &meeting);
+        assert!(note.chars().count() < 2_600 && note.ends_with("ship the clone.\n"));
+        let report = format!("{}\nSources:\nhttps://example.com/study", "a".repeat(40_000));
+        let kept = super::recorded_output("research", &report);
+        assert!(kept.starts_with(&"a".repeat(18_000)) && kept.ends_with("https://example.com/study"));
+    }
     use super::{AgentEvent, EventEnvelope};
     use crate::agent::expression::{Expression, ExpressionUpdate};
     use serde_json::json;

@@ -871,7 +871,7 @@ pub async fn run(
                                         AgentEvent::ToolResult {
                                             call_id: call_id.clone(),
                                             ok: status == "completed",
-                                            output: super::codex::native_output(&output),
+                                            output: events::recorded_output("shell_command", &output),
                                         },
                                     );
                                     let edits = native_edits.remove(&call_id).unwrap_or_default();

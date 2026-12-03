@@ -1,0 +1,178 @@
+/* Shares the Peek design with findings: a quiet card, evidence under a rule. */
+.external-source {
+  --src-bg: #f6f7f9;
+  --src-head: #eef0f3;
+  --src-border: #dfe2e8;
+  --src-muted: #6b7080;
+  --src-quote: #4b5060;
+  --src-accent: #2563eb;
+  --src-warn: #b7791f;
+  --kind-decision: #2563eb;
+  --kind-action: #15803d;
+  --kind-question: #7c3aed;
+  --kind-risk: #b45309;
+  --kind-change: #0e7490;
+  --kind-quote: #6b7080;
+  overflow: hidden;
+  border: 1px solid var(--src-border);
+  border-radius: 8px;
+  background: var(--src-bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.dark .external-source {
+  --src-bg: #17181e;
+  --src-head: #1b1c23;
+  --src-border: #2a2c36;
+  --src-muted: #8b8fa3;
+  --src-quote: #b8bccd;
+  --src-accent: #82aaff;
+  --src-warn: #e5b567;
+  --kind-decision: #82aaff;
+  --kind-action: #7fd88f;
+  --kind-question: #c3a6ff;
+  --kind-risk: #e5b567;
+  --kind-change: #6fd3e4;
+  --kind-quote: #8b8fa3;
+}
+.external-source header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px 2px;
+}
+.external-source-title {
+  min-width: 0;
+  font-weight: 600;
+  text-align: left;
+  color: var(--color-text);
+}
+button.external-source-title {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 25%, transparent);
+  text-underline-offset: 3px;
+}
+button.external-source-title:hover {
+  text-decoration-color: currentColor;
+}
+.external-source-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--src-muted);
+}
+.external-source-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 0 12px;
+  font-size: 11px;
+  color: var(--src-muted);
+}
+.external-source-unread {
+  color: var(--src-warn);
+}
+.external-source-moments {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0;
+  padding: 6px 0;
+  list-style: none;
+  border-top: 1px solid var(--src-border);
+}
+.external-source-moments li {
+  display: grid;
+  grid-template-columns: 4.8rem minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 12px;
+}
+.external-source-moments li:hover {
+  background: color-mix(in srgb, var(--src-border) 35%, transparent);
+}
+.external-source-kind {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--kind-quote);
+}
+.external-source-moments li[data-kind="decision"] .external-source-kind { color: var(--kind-decision); }
+.external-source-moments li[data-kind="action"] .external-source-kind { color: var(--kind-action); }
+.external-source-moments li[data-kind="question"] .external-source-kind { color: var(--kind-question); }
+.external-source-moments li[data-kind="risk"] .external-source-kind { color: var(--kind-risk); }
+.external-source-moments li[data-kind="change"] .external-source-kind { color: var(--kind-change); }
+.external-source-body p {
+  margin: 0;
+}
+.external-source-owner {
+  color: var(--src-muted);
+}
+.external-source-body blockquote {
+  margin: 4px 0 2px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--src-accent);
+  font-style: italic;
+  color: var(--src-quote);
+}
+.external-source-body blockquote[data-unverified] {
+  border-left-color: var(--src-warn);
+}
+.external-source-body cite {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-style: normal;
+  color: var(--src-muted);
+}
+.external-source-add {
+  font-size: 11px;
+  color: var(--src-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.external-source-moments li .external-source-add {
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.external-source-moments li:hover .external-source-add,
+.external-source-moments li .external-source-add:focus-visible,
+.external-source-add[data-added] {
+  opacity: 1;
+}
+.external-source-add:hover:not(:disabled) {
+  color: var(--color-text);
+}
+.external-source-add:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.external-source-add[data-added] {
+  color: var(--kind-action);
+}
+.external-source footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--src-border);
+  background: var(--src-head);
+  font-size: 11px;
+  color: var(--src-muted);
+}
+.external-source-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.external-source-actions {
+  display: flex;
+  gap: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .external-source-moments li .external-source-add { transition: none; }
+}

@@ -502,7 +502,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
             };
             transcript.push_str(&format!("\nTool {name} {args}:\n{text}\n"));
             save_computer_context(app, ctx, &session_id, &account, saved.continuation.as_deref(), &transcript, &streamed).await?;
-            events::emit(app, &ctx.run_id, AgentEvent::ToolResult { call_id: call_id.into(), ok, output: shown_result(&text) });
+            events::emit(app, &ctx.run_id, AgentEvent::ToolResult { call_id: call_id.into(), ok, output: events::recorded_output(name, &text) });
             server.send(json!({"id":message["id"],"result":{"success":ok,"contentItems":content}})).await.map_err(other)?;
             continue;
         }
@@ -628,7 +628,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                         AgentEvent::ToolResult {
                             call_id: id,
                             ok,
-                            output: native_output(&output_text),
+                            output: events::recorded_output("shell_command", &output_text),
                         },
                     );
                     transcript.push_str(&readable_item(item).map_err(other)?);
@@ -787,27 +787,6 @@ fn readable_item(item: &Value) -> Result<String, String> {
         other => return Err(format!("Cannot safely reconstruct Codex history item {other}")),
     };
     Ok(format!("\n{text}\n"))
-}
-
-/// The part of a tool result the panel keeps. Long results keep their opening
-/// and their end, where research lists the pages it opened, so a later trace
-/// can still cite them.
-fn shown_result(text: &str) -> String {
-    clip(text, 1500, 1000)
-}
-
-/// A native command's output as the panel keeps it. The receipt checks the
-/// agent's citations against it, so a whole source file has to fit.
-pub(crate) fn native_output(text: &str) -> String {
-    clip(text, 12_000, 8_000)
-}
-
-fn clip(text: &str, head: usize, tail: usize) -> String {
-    let count = text.chars().count();
-    if count <= head + tail { return text.to_owned(); }
-    let start: String = text.chars().take(head).collect();
-    let end: String = text.chars().skip(count - tail).collect();
-    format!("{start}\n…\n{end}")
 }
 
 /// The files a completed Codex patch changed, with the diff Codex reports for each.
@@ -1036,13 +1015,6 @@ mod tests {
     }
 
     #[test]
-    fn native_output_keeps_a_whole_source_file() {
-        let file = "const x = 1;\n".repeat(1_000);
-        assert_eq!(native_output(&file), file);
-        assert!(shown_result(&file).len() < file.len());
-    }
-
-    #[test]
     fn codex_permission_config_maps_each_mode_to_sandbox_and_approval_policy() {
         let cwd = Path::new("/tmp/codex-workspace");
         let ro = codex_permission_config(PermissionMode::ReadOnly, cwd, true);
@@ -1078,16 +1050,6 @@ mod tests {
         assert!(!overflowed(&json!({"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}})));
         assert!(!overflowed(&json!({"status":"failed","error":{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":502}}}})));
         assert!(!overflowed(&json!({"status":"completed"})));
-    }
-
-    #[test]
-    fn a_long_tool_result_keeps_its_end_where_research_lists_sources() {
-        assert_eq!(shown_result("short"), "short");
-        let report = format!("{}\nSources:\nhttps://example.com/study", "a".repeat(4000));
-        let shown = shown_result(&report);
-        assert!(shown.starts_with(&"a".repeat(1500)));
-        assert!(shown.ends_with("https://example.com/study"));
-        assert!(shown.chars().count() < 2600);
     }
 
     #[test]
