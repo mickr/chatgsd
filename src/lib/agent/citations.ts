@@ -1,4 +1,5 @@
 import type { TranscriptItem } from "../../context/AgentContext";
+import { CONTEXT_READ } from "./context";
 
 type ToolItem = Extract<TranscriptItem, { type: "tool" }>;
 export interface Citation {
@@ -104,10 +105,10 @@ export function peekLines(
   });
 }
 
-// ChatGSD's reads of notes and projects; what they return isn't outside work.
-const NOTE_TOOLS = new Set([
-  "read_document", "read_notes", "find_in_note", "search_notes", "list_notes", "note_links", "list_projects", "search_projects",
-]);
+// What a source can be checked against: a connected service's answer, or what
+// the app itself read for the writer. A command's or a file's output can be
+// whatever the agent made it, so it vouches for nothing.
+const SOURCE_READS = new Set(["mcp_call", CONTEXT_READ]);
 
 /** Text as a reader sees it: JSON string escapes undone and whitespace collapsed. */
 function plain(text: string) {
@@ -120,17 +121,20 @@ function plain(text: string) {
 }
 
 /**
- * The successful call to something outside the notes (a connected service, a
- * command, research, an engine's own tool) whose result holds every one of
- * `texts`. A service's JSON and a transcript's line breaks don't matter.
+ * The successful read from a connected service, or by the app for the writer,
+ * whose result holds every one of `texts`. A service's JSON and a transcript's
+ * line breaks don't matter. A call whose own arguments hold the text is
+ * passed over: a tool that echoes what it was sent, such as one that creates a
+ * ticket, proves only what the agent wrote.
  */
 export function outsideReadHolding(items: TranscriptItem[], texts: string[]): ToolItem | null {
   const wanted = texts.map(plain).filter(Boolean);
   if (!wanted.length) return null;
   for (const item of items) {
-    if (item.type !== "tool" || !item.ok || !item.output || NOTE_TOOLS.has(item.name)) continue;
+    if (item.type !== "tool" || !item.ok || !item.output || !SOURCE_READS.has(item.name)) continue;
     const output = plain(item.output);
-    if (wanted.every((text) => output.includes(text))) return item;
+    const sent = plain(JSON.stringify(item.input ?? null));
+    if (wanted.every((text) => output.includes(text) && !sent.includes(text))) return item;
   }
   return null;
 }

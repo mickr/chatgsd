@@ -71,3 +71,26 @@ it("accepts only a web address as the source's link", () => {
   expect(externalSourceProps.safeParse({ ...card, url: "javascript:alert(1)" }).success).toBe(false);
   expect(externalSourceProps.safeParse({ ...card, url: "file:///etc/passwd" }).success).toBe(false);
 });
+
+it("vouches only for what a service or the app read, not for what the agent could have written itself", () => {
+  const said = "Old fixture files must go before access.";
+  const echoed: TranscriptItem[] = [
+    { id: "shell", type: "tool", name: "shell_command", ok: true, input: { command: "printf x" }, output: `Repo cleanup sync\nSam (14:05): ${said}` },
+    { id: "ticket", type: "tool", name: "mcp_call", ok: true,
+      input: { server: "tracker", tool: "create_issue", arguments: { title: "Repo cleanup sync", body: said } },
+      output: JSON.stringify({ title: "Repo cleanup sync", body: said }) },
+  ];
+  const quoted = (items: TranscriptItem[]) => {
+    const { host, done } = render(<ExternalSourceView source={source} items={items} onAdd={vi.fn()} />);
+    try {
+      return [...host.querySelectorAll("blockquote")].find((quote) => quote.textContent?.includes(said))!.hasAttribute("data-unverified");
+    } finally {
+      done();
+    }
+  };
+  expect(quoted(echoed)).toBe(true);
+  // The writer quoting it in the context center is a read the app made, so it counts.
+  expect(quoted([{ id: "picked", type: "tool", name: "context_read", ok: true,
+    input: { server: "Meetings", tool: "get_conversation_context", arguments: { conversation_id: "c-1" } },
+    output: `Summary: Repo cleanup sync\nSam (14:05): ${said}` }])).toBe(false);
+});
