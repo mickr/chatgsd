@@ -42,7 +42,7 @@ function Peek({
   source: NonNullable<Finding["source"]>;
   items: TranscriptItem[];
 }) {
-  const read = readHolding(items, source.excerpt);
+  const read = readHolding(items, source);
   const lines = useMemo(
     () => peekLines(read?.output ?? null, source.excerpt, source.line),
     [read?.output, source.excerpt, source.line],

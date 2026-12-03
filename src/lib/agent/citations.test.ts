@@ -3,17 +3,33 @@ import type { TranscriptItem } from "../../context/AgentContext";
 import { peekLines, readHolding } from "./citations";
 
 type Tool = Extract<TranscriptItem, { type: "tool" }>;
-const tool = (id: string, ok: boolean, output: string): Tool => ({ id, type: "tool", name: "shell_command", input: {}, ok, output });
 
-it("vouches for a citation only when one successful read returned all of its lines", () => {
-  const excerpt = 'if (process.platform !== "darwin" || process.arch !== "arm64") {\n  console.error("ChatGSD is available for Apple Silicon Macs.");';
-  const gutter = tool("view", true, '20: if (process.platform !== "darwin" || process.arch !== "arm64") {\n21:   console.error("ChatGSD is available for Apple Silicon Macs.");');
-  expect(readHolding([gutter], excerpt)).toBe(gutter);
-  // Lines found in two different reads, or only in a failed one, aren't a citation of either.
-  const first = tool("a", true, 'if (process.platform !== "darwin" || process.arch !== "arm64") {');
-  const second = tool("b", true, 'console.error("ChatGSD is available for Apple Silicon Macs.");');
-  expect(readHolding([first, second], excerpt)).toBeNull();
-  expect(readHolding([{ ...gutter, ok: false }], excerpt)).toBeNull();
+const PATH = "/repo/npm/chatgsd/bin/chatgsd.js";
+const EXCERPT = 'if (process.platform !== "darwin" || process.arch !== "arm64") {\n  console.error("ChatGSD is available for Apple Silicon Macs.");';
+const FILE = '20: if (process.platform !== "darwin" || process.arch !== "arm64") {\n21:   console.error("ChatGSD is available for Apple Silicon Macs.");';
+const read = (id: string, input: unknown, output: string, ok = true): Tool => ({ id, type: "tool", name: "read_file", input, ok, output });
+
+it("vouches for a citation only when a read of that file returned it as consecutive whole lines", () => {
+  const fileRead = read("view", { Path: PATH }, FILE);
+  expect(readHolding([fileRead], { path: PATH, excerpt: EXCERPT })).toBe(fileRead);
+  // A command's relative file argument counts once resolved against the folder it ran in.
+  const sed = read("sed", { command: "sed -n 18,24p bin/chatgsd.js", cwd: "/repo/npm/chatgsd" }, FILE);
+  expect(readHolding([sed], { path: "npm/chatgsd/bin/chatgsd.js", excerpt: EXCERPT })).toBe(sed);
+  expect(readHolding([{ ...fileRead, ok: false }], { path: PATH, excerpt: EXCERPT })).toBeNull();
+});
+
+it("refuses a citation the read can't back", () => {
+  const fileRead = read("view", { Path: PATH }, FILE);
+  // The right lines under another file's name.
+  expect(readHolding([fileRead], { path: "/repo/npm/chatgsd/lib/install.js", excerpt: EXCERPT })).toBeNull();
+  // Lines split across two reads of the same file.
+  const [first, second] = FILE.split("\n");
+  expect(readHolding([read("a", { Path: PATH }, first), read("b", { Path: PATH }, second)], { path: PATH, excerpt: EXCERPT })).toBeNull();
+  // The cited lines out of order, or a fragment of a line.
+  expect(readHolding([fileRead], { path: PATH, excerpt: EXCERPT.split("\n").reverse().join("\n") })).toBeNull();
+  expect(readHolding([fileRead], { path: PATH, excerpt: 'process.arch !== "arm64"' })).toBeNull();
+  // Nothing specific enough to identify a place in the file.
+  expect(readHolding([read("c", { Path: PATH }, "20: }\n21: }")], { path: PATH, excerpt: "}\n}" })).toBeNull();
 });
 
 it("peeks at the cited lines with their neighbours and the read's own line numbers", () => {

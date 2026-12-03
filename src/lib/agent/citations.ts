@@ -1,22 +1,65 @@
 import type { TranscriptItem } from "../../context/AgentContext";
 
 type ToolItem = Extract<TranscriptItem, { type: "tool" }>;
+export interface Citation {
+  path: string;
+  excerpt: string;
+}
+
+// A read tool's line-number gutter: "20: code", "20\tcode", "  20 | code", "20→code".
+const GUTTER = /^\s*(\d+)\s*(?:[:|→\t])\s?/;
+// A cited line this long is specific enough to identify a place in a file.
+const SPECIFIC_LINE = 8;
+
+const citedLines = (excerpt: string) => excerpt.replace(/^\n+|\n+$/g, "").split("\n");
+
+/** A recorded line equals a cited one, with or without the read's line-number gutter. */
+function sameLine(got: string, want: string) {
+  const wanted = want.trim();
+  return got.trim() === wanted || got.replace(GUTTER, "").trim() === wanted;
+}
+
+/** Where the cited lines start as consecutive whole lines of `lines`, or -1. */
+function locate(lines: string[], cited: string[]) {
+  return lines.findIndex((_, i) =>
+    cited.every((want, k) => lines[i + k] !== undefined && sameLine(lines[i + k], want)),
+  );
+}
+
+const normal = (path: string) => path.replace(/^\.\//, "").replace(/\/+$/, "");
+/** Two paths name the same file when one is the other, or ends with it at a folder boundary. */
+function samePath(a: string, b: string) {
+  const [x, y] = [normal(a), normal(b)];
+  return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
+}
+
+/** Every path a tool call names: string arguments, and a command's words resolved against its folder. */
+function pathsIn(input: unknown): string[] {
+  const strings: string[] = [];
+  const walk = (value: unknown) => {
+    if (typeof value === "string") strings.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(input);
+  const record = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const cwd = [record.cwd, record.Cwd].find((v): v is string => typeof v === "string" && !!v);
+  const words = strings.flatMap((s) => s.split(/\s+/)).map((word) => word.replace(/^["']|["']$/g, ""));
+  return [...strings, ...words, ...(cwd ? words.map((word) => `${normal(cwd)}/${normal(word)}`) : [])];
+}
 
 /**
- * The successful tool call whose recorded output holds every line of `excerpt`.
- * Lines are matched trimmed, so line-number gutters and indentation don't matter,
- * but they must all come from one read.
+ * The successful tool call that read `citation.path` and returned its excerpt as
+ * consecutive whole lines. A citation that names a different file than the read,
+ * or quotes nothing specific, is never vouched for.
  */
-export function readHolding(items: TranscriptItem[], excerpt: string): ToolItem | null {
-  const wanted = excerpt
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (!wanted.length) return null;
+export function readHolding(items: TranscriptItem[], citation: Citation): ToolItem | null {
+  const cited = citedLines(citation.excerpt);
+  if (!cited.some((line) => line.trim().length >= SPECIFIC_LINE)) return null;
   for (const item of items) {
     if (item.type !== "tool" || !item.ok || !item.output) continue;
-    const output = item.output;
-    if (wanted.every((line) => output.includes(line))) return item;
+    if (!pathsIn(item.input).some((path) => samePath(path, citation.path))) continue;
+    if (locate(item.output.split("\n"), cited) >= 0) return item;
   }
   return null;
 }
@@ -26,9 +69,6 @@ export interface PeekLine {
   text: string;
   cited: boolean;
 }
-
-// A read tool's line-number gutter: "20: code", "20\tcode", "  20 | code", "20→code".
-const GUTTER = /^\s*(\d+)\s*(?:[:|→\t])\s?/;
 
 /**
  * The cited lines as the read returned them, with `context` lines either side.
@@ -41,7 +81,7 @@ export function peekLines(
   line: number | null,
   context = 1,
 ): PeekLine[] {
-  const cited = excerpt.replace(/^\n+|\n+$/g, "").split("\n");
+  const cited = citedLines(excerpt);
   const fallback = cited.map((text, index) => ({
     number: line === null ? null : line + index,
     text,
@@ -49,12 +89,7 @@ export function peekLines(
   }));
   if (!output) return fallback;
   const lines = output.split("\n");
-  const start = lines.findIndex((_, i) =>
-    cited.every((want, k) => {
-      const got = lines[i + k];
-      return got !== undefined && (want.trim() ? got.includes(want.trim()) : !got.replace(GUTTER, "").trim());
-    }),
-  );
+  const start = locate(lines, cited);
   if (start < 0) return fallback;
   const from = Math.max(0, start - context);
   const to = Math.min(lines.length, start + cited.length + context);
