@@ -103,3 +103,34 @@ export function resolveNoteView(
     data: { kind: "passages", choices: request.choices },
   };
 }
+
+export const noteFindingsProps = z.object({
+  findings: z
+    .array(
+      z.object({
+        claim: text(400),
+        quote: quote.nullable(),
+        source: z
+          .object({
+            path: text(500),
+            line: z.number().int().positive().nullable(),
+            excerpt: text(2000),
+          })
+          .nullable(),
+      }),
+    )
+    .min(1)
+    .max(12),
+});
+export type NoteFindings = z.infer<typeof noteFindingsProps>;
+
+/** Where the one text block holding `quote` starts, or null if no block or several hold it. */
+export function quoteInNote(doc: PMNode, quote: string) {
+  const blocks: Block[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    blocks.push({ node, pos });
+    return false;
+  });
+  return quotedBlock(blocks, quote)?.pos ?? null;
+}

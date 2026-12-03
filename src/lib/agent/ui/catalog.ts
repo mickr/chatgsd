@@ -2,7 +2,7 @@ import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
 
-import { noteViewProps } from "./noteView";
+import { noteFindingsProps, noteViewProps } from "./noteView";
 
 const tone = z.enum(["info", "warning", "success"]);
 
@@ -73,6 +73,10 @@ export const componentDefinitions = {
   NoteView: {
     props: noteViewProps,
     description: "A reading view for one uniquely named Markdown section of the active note. checks reads a real Pass/Fail table with implementation names in column one. passages compares 2–6 exact quotes in that section; each label names the variant and each quote includes the actual observation. Quotes copy visible text exactly, without Markdown delimiters. Use choices: [] for checks.",
+  },
+  NoteFindings: {
+    props: noteFindingsProps,
+    description: "What the active note settles about a question, one finding per claim. quote copies the note's visible text when it settles the claim. source cites a file you read in this conversation: its path, line (or null), and excerpt copied exactly from what your read returned. Leave both null for a claim that stays open.",
   },
   NoteLink: {
     props: z.object({
@@ -224,5 +228,6 @@ For ask_user, pass form as a complete spec object {root, elements, state} instea
 For mcp_call's preview, pass a complete spec object {root, elements} built only from ${[...previewTypes].join(", ")}. Lay the call out the way the user knows the thing it creates or changes, such as a ticket: a Card titled with its summary, KeyValue for its fields, Text for its body. Scratch shows the exact arguments beneath it and adds the buttons.
 For a writing proposal, call offer_writing_help first. Its returned id can be shown in either companion surface with {"type":"WritingSuggestion","props":{"id":"<returned id>"},"children":[]}, or its converging branches can be composed in a reply or in offer_writing_help's view using Card/Stack/Callout with TraceStep and TraceOutcome. That card includes the proposal, source links or question, and the appropriate user actions. Do not recreate its action buttons in prose or fabricate offer ids. Add to chat prepares context for the user's next message; it does not send a message or accept an edit.
 When part of the active note would be easier to reason through interactively, or the user asks for a reading view, choose only passages where interaction answers a real question, and emit each NoteView as the root of a separate reply spec. The view appears beside its source in the formatted editor; chat notes what it rests on. Do not insert specs or custom syntax into the Markdown, edit the note, or claim a check ran. Explain your choice briefly. If nothing fits, just say why.
+When the user asks what a note settles or leaves open, or asks something that turns on what it says, answer with a NoteFindings spec. Where the note leaves a claim open and you know where the thing it describes lives on this Mac, such as code, configuration or documentation, check it: read it with your own file or command tools (the user's permission setting decides whether they're asked) and cite exactly what you read. Read to check; don't change anything. The app flags a citation it can't find in this conversation's tool results, and the panel lists every call and file change under the turn.
 Components:
 ${componentLines.join("\n")}`;
