@@ -6,6 +6,8 @@ import { TraceRecordCard } from "./TraceRecordCard";
 import { SelectionQuote } from "./SelectionCard";
 import { SkillOfferCard, sourceHost } from "./SkillOfferCard";
 import { SwarmTree } from "./SwarmTree";
+import { CONTEXT_READ, type AttachedContext } from "../../lib/agent/context";
+import "./ContextCenter.css";
 /** " (lines 120–260)" for a ranged read, otherwise nothing. */
 function lineRange(input: Record<string, unknown>) {
   const start = typeof input.start_line === "number" ? input.start_line : null;
@@ -60,6 +62,8 @@ export function toolLabel(item: Extract<TranscriptItem, { type: "tool" }>) {
     return `Checked what ${String(input.server ?? "a service")} can do`;
   if (item.name === "mcp_call")
     return `${String(input.server ?? "Service")}: ${String(input.tool ?? "").replace(/_/g, " ")}`;
+  if (item.name === CONTEXT_READ)
+    return `You quoted from ${String(input.server ?? "a service")}`;
   if (item.name === "read_skill")
     return `Used skill: ${String(input.name ?? "")}`;
   if (item.name === "offer_skill")
@@ -109,7 +113,21 @@ const KNOWN_TOOLS = new Set(["list_projects", "search_projects", "read_notes", "
 /** User messages longer than this start collapsed. */
 const USER_CLAMP_CHARS = 1200;
 const USER_CLAMP_LINES = 14;
-function UserMessage({ text, selection }: { text: string; selection?: string }) {
+/** What the writer picked from outside the note, as it went with their message. */
+export function AttachedChips({ attached }: { attached: AttachedContext[] }) {
+  return (
+    <ul className="context-chips" aria-label="Sent with">
+      {attached.map((item, index) => (
+        <li key={index} className="context-chip" title={`${item.title} · ${item.source}`}>
+          <span className="truncate">{item.noun === "quote" ? `“${item.title}”` : item.key ?? item.title}</span>
+          <i>{item.noun}</i>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function UserMessage({ text, selection, attached }: { text: string; selection?: string; attached?: AttachedContext[] }) {
   const long =
     text.length > USER_CLAMP_CHARS ||
     text.split("\n", USER_CLAMP_LINES + 1).length > USER_CLAMP_LINES;
@@ -121,6 +139,7 @@ function UserMessage({ text, selection }: { text: string; selection?: string }) 
     >
       {selection && <SelectionQuote markdown={selection} />}
       <p>{text}</p>
+      {attached?.length ? <AttachedChips attached={attached} /> : null}
       {long && (
         <button
           type="button"
@@ -222,6 +241,6 @@ export const AgentMessage = memo(function AgentMessage({
       </details>
     );
   if (item.type === "user")
-    return <UserMessage text={item.text} selection={item.selection} />;
+    return <UserMessage text={item.text} selection={item.selection} attached={item.attached} />;
   return <AgentMarkdown text={item.text} streaming={streaming} />;
 });

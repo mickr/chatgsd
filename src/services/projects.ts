@@ -67,6 +67,17 @@ export const removeFolder = (id: string, label: string) =>
   invoke<void>("projects_remove_folder", { id, label });
 export const folderFiles = (id: string, label: string) =>
   invoke<ProjectFile[]>("projects_folder_files", { id, label });
+/** A project file matching a search. */
+export interface ProjectHit {
+  /** Its `project:` ID. */
+  id: string;
+  title: string;
+  /** Seconds since the Unix epoch. */
+  modified: number;
+  snippet: string;
+}
+/** Project files matching `query`, best first. */
+export const search = (query: string) => invoke<ProjectHit[]>("projects_search", { query });
 /** Opens a project file in its own window. */
 export const openFile = (id: string) => invoke<void>("projects_open_file", { id });
 

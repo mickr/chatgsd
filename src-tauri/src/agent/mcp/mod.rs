@@ -41,6 +41,9 @@ const MAX_CONFIRM_CHARS: usize = 30;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 /// The most of a tool result the model is shown.
 const MAX_RESULT_CHARS: usize = 30_000;
+/// What the writer may browse in one read: a long meeting's whole transcript, which the agent never gets at once.
+/// Engine Room sends about 1.7 MB per hour of meeting, mostly per-segment metadata, and a cut answer can't be read.
+const MAX_BROWSE_CHARS: usize = 16_000_000;
 /// A server's tools are described with their schemas up to this size.
 const MAX_CATALOG_CHARS: usize = 20_000;
 const MAX_OVERVIEW_TOOLS: usize = 40;
@@ -231,6 +234,8 @@ pub struct ToolView {
     description: String,
     read_only: bool,
     policy: Policy,
+    /// What a read-only tool takes, so the writer can browse with it. Tools that may change things leave it out.
+    input_schema: Option<Value>,
 }
 
 #[derive(Clone, Serialize)]
@@ -297,6 +302,7 @@ fn view(server: &ServerConfig, credentials: Option<&store::Credentials>, status:
             description: tool.description.clone(),
             read_only: tool.read_only,
             policy: server.policy(tool),
+            input_schema: tool.read_only.then(|| tool.input_schema.clone()),
         }).collect(),
     }
 }
@@ -1146,7 +1152,7 @@ fn clip(text: String, limit: usize, note: &str) -> String {
 }
 
 /// A tool result as text for the model. Images and audio are named, not sent.
-fn render(result: &Value) -> ToolOutput {
+fn render_up_to(result: &Value, max: usize) -> ToolOutput {
     let mut parts: Vec<String> = Vec::new();
     for block in result["content"].as_array().into_iter().flatten() {
         match block["type"].as_str() {
@@ -1169,7 +1175,7 @@ fn render(result: &Value) -> ToolOutput {
     let text = if parts.is_empty() { "The tool returned nothing.".to_owned() } else { parts.join("\n") };
     ToolOutput {
         ok: result["isError"] != true,
-        text: clip(text, MAX_RESULT_CHARS, "\n[Cut here for length. Ask the tool for less at a time.]"),
+        text: clip(text, max, "\n[Cut here for length. Ask the tool for less at a time.]"),
     }
 }
 
@@ -1270,10 +1276,15 @@ pub async fn call(app: &tauri::AppHandle, run_id: &str, args: &Value) -> ToolOut
         }
         Policy::Allow => {}
     }
+    run(app, &root, server, name, &arguments, MAX_RESULT_CHARS).await
+}
+
+/// Calls the tool and keeps the server's shown connection in step with what the call found.
+async fn run(app: &tauri::AppHandle, root: &Path, server: &ServerConfig, name: &str, arguments: &Value, max: usize) -> ToolOutput {
     let state = app.state::<McpState>();
     let before = state.status(&server.id).connection;
-    let (after, output) = match invoke(&state, &root, server, name, &arguments).await {
-        Ok(result) => (Connection::Connected, render(&result)),
+    let (after, output) = match invoke(&state, root, server, name, arguments).await {
+        Ok(result) => (Connection::Connected, render_up_to(&result, max)),
         Err(Failure::NeedsAuth) => (Connection::NeedsAuth, needs_sign_in(server)),
         // One failed call says little about the connection; leave its status.
         Err(Failure::Other(message)) => (before, ToolOutput::error(message)),
@@ -1285,9 +1296,43 @@ pub async fn call(app: &tauri::AppHandle, run_id: &str, args: &Value) -> ToolOut
     output
 }
 
+/// Runs a tool the writer reaches for while browsing a service. Only a tool
+/// the server says changes nothing, and that the writer hasn't turned off,
+/// can run this way; the writer asked for it, so it never waits on approval.
+#[tauri::command]
+pub async fn mcp_read(app: tauri::AppHandle, server: String, tool: String, arguments: Value) -> Result<String, String> {
+    if !arguments.is_object() {
+        return Err("arguments must be an object".into());
+    }
+    let root = store::root(&app)?;
+    let store = store::read(&root).await?;
+    let server = store.servers.iter().find(|candidate| candidate.id == server && candidate.enabled)
+        .ok_or("That service is off or no longer connected.")?;
+    browsable(server, &tool)?;
+    let output = run(&app, &root, server, &tool, &arguments, MAX_BROWSE_CHARS).await;
+    if output.ok { Ok(output.text) } else { Err(output.text) }
+}
+
+/// The writer may browse with a tool only when the server says it changes nothing and they haven't turned it off.
+fn browsable<'a>(server: &'a ServerConfig, tool: &str) -> Result<&'a Tool, String> {
+    let found = server.tools.iter().find(|candidate| candidate.name == tool)
+        .ok_or_else(|| format!("{} has no tool called {tool:?}.", server.name))?;
+    if !found.read_only {
+        return Err(format!("{} doesn't say {tool} changes nothing, so it can't run while browsing.", server.name));
+    }
+    if server.policy(found) == Policy::Off {
+        return Err(format!("{tool} is turned off for {}.", server.name));
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    fn render_test(result: &Value) -> ToolOutput {
+        render_up_to(result, MAX_RESULT_CHARS)
+    }
 
     fn tool(name: &str, read_only: bool) -> Tool {
         Tool { name: name.into(), title: None, description: format!("Does {name}"), input_schema: json!({"type":"object"}), read_only }
@@ -1298,6 +1343,19 @@ mod unit {
             id: format!("id-{name}"), name: name.into(), url: format!("https://{}.example.com/mcp", slug(name)),
             enabled: true, local: false, auto_name: false, client_id: None, callback_port: None, launch: None, hint: None, tools, policies: HashMap::new(), added_at: 0,
         }
+    }
+
+    #[test]
+    fn browsing_runs_only_tools_that_change_nothing_and_are_still_on() {
+        let mut tracker = server("Issue Tracker", vec![tool("search_issues", true), tool("create_issue", false), tool("list_secrets", true)]);
+        tracker.policies.insert("list_secrets".into(), Policy::Off);
+        assert!(browsable(&tracker, "search_issues").is_ok());
+        assert!(browsable(&tracker, "create_issue").err().unwrap().contains("changes nothing"));
+        assert!(browsable(&tracker, "list_secrets").err().unwrap().contains("turned off"));
+        assert!(browsable(&tracker, "delete_everything").is_err());
+        // A writer's standing "Allow" for a tool that may change things doesn't make it browsable.
+        tracker.policies.insert("create_issue".into(), Policy::Allow);
+        assert!(browsable(&tracker, "create_issue").is_err());
     }
 
     #[test]
@@ -1391,7 +1449,7 @@ mod unit {
 
     #[test]
     fn results_become_text_with_errors_flagged_and_length_capped() {
-        let result = render(&json!({"content":[
+        let result = render_test(&json!({"content":[
             {"type":"text","text":"Found 2 issues"},
             {"type":"image","data":"AAAA","mimeType":"image/png"},
             {"type":"resource","resource":{"uri":"file:///a.md","text":"# A"}},
@@ -1400,12 +1458,12 @@ mod unit {
         assert!(result.ok);
         assert_eq!(result.text, "Found 2 issues\n[image not shown]\n# A\n[Link: Spec https://example.com/spec]");
 
-        let failed = render(&json!({"isError":true,"content":[{"type":"text","text":"No such project"}]}));
+        let failed = render_test(&json!({"isError":true,"content":[{"type":"text","text":"No such project"}]}));
         assert!(!failed.ok);
-        assert_eq!(render(&json!({"content":[],"structuredContent":{"count":2}})).text, "{\"count\":2}");
-        assert_eq!(render(&json!({})).text, "The tool returned nothing.");
+        assert_eq!(render_test(&json!({"content":[],"structuredContent":{"count":2}})).text, "{\"count\":2}");
+        assert_eq!(render_test(&json!({})).text, "The tool returned nothing.");
 
-        let long = render(&json!({"content":[{"type":"text","text":"é".repeat(MAX_RESULT_CHARS + 5)}]}));
+        let long = render_test(&json!({"content":[{"type":"text","text":"é".repeat(MAX_RESULT_CHARS + 5)}]}));
         assert!(long.text.starts_with(&"é".repeat(MAX_RESULT_CHARS)));
         assert!(long.text.ends_with("less at a time.]"));
     }

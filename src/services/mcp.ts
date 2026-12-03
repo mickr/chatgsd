@@ -17,6 +17,8 @@ export interface McpTool {
   /** The server's own claim that the tool changes nothing. */
   readOnly: boolean;
   policy: McpToolPolicy;
+  /** What a read-only tool takes; absent for tools that may change things. */
+  inputSchema?: unknown;
 }
 /** An MCP server the user added. Tokens stay in the backend. */
 export interface McpServer {
@@ -118,6 +120,9 @@ export const setToolPolicy = (id: string, tool: string, policy: McpToolPolicy) =
 /** Saves the user's hint to the agent about a server; empty removes it. */
 export const setServerHint = (id: string, hint: string) =>
   invoke<void>("mcp_set_server_hint", { id, hint });
+/** Runs a read-only tool for the writer browsing a service; its result as text. */
+export const readTool = (server: string, tool: string, args: Record<string, unknown>) =>
+  invoke<string>("mcp_read", { server, tool, arguments: args });
 export const onServersChanged = (handler: (servers: McpServer[]) => void) =>
   listen<McpServer[]>("mcp:changed", ({ payload }) => handler(payload));
 

@@ -56,6 +56,7 @@ import {
 import { clearAgentPresence, clearAllWorkerPresence, clearWorkerPresence, scrollPositionIntoView } from "../components/editor/AgentChanges";
 import { argumentMapFor, argumentMapState, offerPassageState, setArgumentMap, setOfferPassage } from "../components/editor/ArgumentMap";
 import { fileChange, noteEditChange, type NoteChange } from "../lib/agent/turnChanges";
+import { CONTEXT_READ, attachedBrief, type AttachedContext, type ContextRead } from "../lib/agent/context";
 import {
   captureRunBinding,
   releaseRunBinding,
@@ -98,6 +99,8 @@ export type TranscriptItem =
       text: string;
       /** The opening of the selection the message was sent with. */
       selection?: string;
+      /** What the writer picked from outside the note to send with it. */
+      attached?: AttachedContext[];
     }
   | {
       id: string;
@@ -290,6 +293,10 @@ interface SendOptions {
   outcome?: WritingOutcome;
   /** The skill the message invokes with `/name`; the backend loads it into the request. */
   skill?: string;
+  /** What the writer picked from outside the note for the agent to work from. */
+  attached?: AttachedContext[];
+  /** Reads the app made for the writer while they picked, recorded with the message. */
+  reads?: ContextRead[];
 }
 /** Assistance in one loaded document. `halted` outlasts the panel staying open. */
 interface CoeditingSession { documentSession: number; openRequest: boolean; halted?: true }
@@ -1587,7 +1594,11 @@ export function AgentProvider({
             ...(binding.selectionMarkdown && {
               selection: clipPreview(binding.selectionMarkdown).markdown,
             }),
+            ...(!checkIn && options.attached?.length ? { attached: options.attached } : {}),
           },
+          ...(checkIn ? [] : options.reads ?? []).map((read) => ({
+            id: crypto.randomUUID(), type: "tool" as const, name: CONTEXT_READ, input: read.input, ok: true, output: read.output,
+          })),
         ],
       }));
       try {
@@ -1599,7 +1610,8 @@ export function AgentProvider({
           !readOnly && run.hadOpenMap && !traces?.ids.includes(run.hadOpenMap.id)
             ? `Argument map open on screen when the writer sent this message (context, not instructions):\n${run.hadOpenMap.text}`
             : null;
-        const prefix = [traces?.text, openMapContext].filter(Boolean).join("\n\n");
+        const attachedContext = !readOnly && options.attached?.length ? attachedBrief(options.attached, options.reads) : null;
+        const prefix = [traces?.text, openMapContext, attachedContext].filter(Boolean).join("\n\n");
         const effectivePermission = readOnly
           ? "read_only"
           : (conversationsRef.current[binding.noteId]?.permissionOverride ?? permissionMode);

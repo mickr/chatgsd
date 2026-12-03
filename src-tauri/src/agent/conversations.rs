@@ -326,6 +326,10 @@ fn readable_transcript(items: &[Value]) -> String {
                 if let Some(selection) = item.get("selection").and_then(Value::as_str) {
                     let _ = write!(result, "Attached selection:\n{selection}\n");
                 }
+                for brief in item.get("attached").and_then(Value::as_array).into_iter().flatten()
+                    .filter_map(|picked| picked.get("brief").and_then(Value::as_str)) {
+                    let _ = writeln!(result, "Picked from outside the note: {brief}");
+                }
             }
             Some("trace") => {
                 if let Some(outcome) = item.pointer("/outcome/text").and_then(Value::as_str) {
@@ -1124,6 +1128,17 @@ pub async fn agent_record_trace_memory(app: AppHandle, folder: PathBuf, document
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_conversation_still_knows_what_the_writer_picked_and_how_to_read_it() {
+        let items = vec![serde_json::json!({"type":"user","text":"Bring decisions into the note","attached":[
+            {"kind":"conversation","title":"Checkout sync","key":null,"source":"Meetings Hub",
+             "brief":"Meeting \"Checkout sync\" from Meetings Hub: read it in full with mcp_call server meetings_hub, tool get_conversation_context"}
+        ]})];
+        let text = readable_transcript(&items);
+        assert!(text.contains("user:\nBring decisions into the note"));
+        assert!(text.contains("Picked from outside the note: Meeting \"Checkout sync\" from Meetings Hub: read it in full with mcp_call"));
+    }
 
     #[test]
     fn trace_memory_keys_a_correction_by_its_passage_reanchors_on_edit_and_labels_insights() {

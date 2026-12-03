@@ -20,6 +20,8 @@ const MAX_FILES_PER_FOLDER: usize = 5_000;
 const MAX_DEPTH: usize = 12;
 const MAX_SEARCHED_BYTES: u64 = 1_000_000;
 const SEARCH_RESULT_LIMIT: usize = 8;
+/// Matches shown to the writer browsing; more than the agent gets, since they skim.
+const BROWSE_RESULT_LIMIT: usize = 20;
 const MAX_LISTED_NOTES: usize = 100;
 const MAX_OUTLINE_FOLDERS: usize = 80;
 const MAX_OUTLINE_DEPTH: usize = 3;
@@ -814,16 +816,36 @@ fn snippet(content: &str, terms: &[String], phrase: &str) -> String {
     line.trim().chars().take(SNIPPET_CHARS).collect()
 }
 
-struct Hit {
+/// A project file that matches a search, best first.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    #[serde(skip)]
     score: u32,
+    /// Its `project:` ID, which the agent reads it by.
+    id: String,
+    title: String,
+    /// Seconds since the Unix epoch.
     modified: i64,
-    line: String,
+    /// The first line that holds the query.
+    snippet: String,
 }
 
 fn search_text(projects: &[Project], query: &str, only: Option<&str>, ignored: &[String]) -> Result<String, String> {
     if projects.is_empty() {
         return Ok(NO_PROJECTS.to_owned());
     }
+    let hits = search_hits(projects, query, only, ignored)?;
+    if hits.is_empty() {
+        return Ok(format!("No project files match {query:?}."));
+    }
+    let lines: Vec<String> = hits.iter().take(SEARCH_RESULT_LIMIT).map(|hit| format!(
+        "- {} — {} (modified {}): {}", hit.id, hit.title, workspace::modified_label(hit.modified), hit.snippet
+    )).collect();
+    Ok(format!("Showing {} of {} matches.\n{}", lines.len(), hits.len(), lines.join("\n")))
+}
+
+fn search_hits(projects: &[Project], query: &str, only: Option<&str>, ignored: &[String]) -> Result<Vec<Hit>, String> {
     let phrase = query.trim().to_lowercase();
     let terms: Vec<String> = phrase.split_whitespace().map(str::to_owned).collect();
     if terms.is_empty() {
@@ -848,24 +870,44 @@ fn search_text(projects: &[Project], query: &str, only: Option<&str>, ignored: &
                 };
                 hits.push(Hit {
                     score,
+                    id: format!("{}/{}", address(project, folder), file.id),
+                    title,
                     modified: file.modified,
-                    line: format!(
-                        "- {}/{} — {title} (modified {}): {}",
-                        address(project, folder),
-                        file.id,
-                        workspace::modified_label(file.modified),
-                        snippet(&content, &terms, &phrase)
-                    ),
+                    snippet: snippet(&content, &terms, &phrase),
                 });
             }
         }
     }
-    if hits.is_empty() {
-        return Ok(format!("No project files match {query:?}."));
-    }
     hits.sort_by(|a, b| b.score.cmp(&a.score).then(b.modified.cmp(&a.modified)));
-    let lines: Vec<&str> = hits.iter().take(SEARCH_RESULT_LIMIT).map(|hit| hit.line.as_str()).collect();
-    Ok(format!("Showing {} of {} matches.\n{}", lines.len(), hits.len(), lines.join("\n")))
+    Ok(hits)
+}
+
+/// Every linked file, most recently changed first, for browsing before a search.
+fn recent_files(projects: &[Project], ignored: &[String]) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = projects.iter().flat_map(|project| project.folders.iter().map(move |folder| (project, folder)))
+        .filter_map(|(project, folder)| root_of(folder).ok().map(|root| (project, folder, root)))
+        .flat_map(|(project, folder, root)| walk(&root, ignored).into_iter().map(move |file| Hit {
+            score: 0,
+            id: format!("{}/{}", address(project, folder), file.id),
+            title: file.id.rsplit('/').next().unwrap_or(&file.id).to_owned(),
+            modified: file.modified,
+            snippet: String::new(),
+        }))
+        .collect();
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified));
+    hits
+}
+
+/// Project files matching `query`, best first, or the latest changed without one, for the writer browsing their context.
+#[tauri::command]
+pub async fn projects_search(app: tauri::AppHandle, query: String) -> Result<Vec<Hit>, String> {
+    let ignored = ignored_dirs(&app);
+    let projects = read(&app).await?;
+    blocking(move || {
+        let mut hits = if query.trim().is_empty() { recent_files(&projects, &ignored) } else { search_hits(&projects, &query, None, &ignored)? };
+        hits.truncate(BROWSE_RESULT_LIMIT);
+        Ok(hits)
+    }).await
 }
 
 /// `search_projects`: full-text search across linked folders, read fresh each time.
@@ -928,6 +970,20 @@ mod tests {
 
     fn ignored() -> Vec<String> {
         vec!["node_modules".into()]
+    }
+
+    #[test]
+    fn browsing_without_a_search_lists_the_latest_changed_files_first() {
+        let root = linked_folder();
+        let older = root.join("guides/style.md");
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&older).unwrap().set_modified(past).unwrap();
+        let projects = vec![project("Handbook", vec![folder("handbook", &root)])];
+        let hits = recent_files(&projects, &ignored());
+        let ids: Vec<&str> = hits.iter().map(|hit| hit.id.as_str()).collect();
+        assert!(ids.contains(&"project:Handbook/handbook/readme"), "{ids:?}");
+        assert_eq!(ids.last(), Some(&"project:Handbook/handbook/guides/style"), "{ids:?}");
+        assert!(!ids.iter().any(|id| id.contains("secret") || id.contains("node_modules")));
     }
 
     #[test]

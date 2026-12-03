@@ -1,5 +1,7 @@
 import { WorkingMemory } from "./WorkingMemory";
 import { McpServices } from "./McpServices";
+import { ContextCenter } from "./ContextCenter";
+import type { AttachedContext, ContextRead } from "../../lib/agent/context";
 import { SentimentMeter } from "./SentimentMeter";
 import { AntigravitySignIn } from "./AntigravitySignIn";
 import { EngineRoomSignIn } from "./EngineRoomSignIn";
@@ -304,6 +306,18 @@ export function AgentPanel({
   const [selection, setSelection] = useState<SelectionSummary | null>(null);
   const [reviewIndex, setReviewIndex] = useState(-1);
   const [sending, setSending] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  // ⌘⇧J opens the context center while the panel is open; ⌘J alone toggles the panel.
+  useEffect(() => {
+    const open = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === "KeyJ") {
+        event.preventDefault();
+        setContextOpen(true);
+      }
+    };
+    window.addEventListener("keydown", open);
+    return () => window.removeEventListener("keydown", open);
+  }, []);
   const composer = useRef<HTMLTextAreaElement>(null);
   const composerBox = useRef<HTMLDivElement>(null);
   // The `/` skill menu: where the caret is, which row is highlighted, and
@@ -550,13 +564,16 @@ export function AgentPanel({
    * So does one sent in a mode the panel already knows, such as an interview.
    */
   const deliver = async (text: string, restore: () => void,
-    { skill = null, mode }: { skill?: string | null; mode?: ResponseMode } = {}) => {
+    { skill = null, mode, attached, reads }: {
+      skill?: string | null; mode?: ResponseMode; attached?: AttachedContext[]; reads?: ContextRead[];
+    } = {}) => {
     const editor = agent.editor;
     setSending(true);
     try {
       if (!editor) {
-        if (!(await agent.send(text))) restore();
-        return;
+        const sent = await agent.send(text, undefined, "coedit", { attached, reads });
+        if (!sent) restore();
+        return sent;
       }
       const session = editor.storage.scratchDocument.session;
       agent.prepareCompanionMessage();
@@ -566,11 +583,12 @@ export function AgentPanel({
       // The note changed while routing: this message was never meant for the new one.
       if (editor.isDestroyed || editor.storage.scratchDocument.session !== session) {
         restore();
-        return;
+        return false;
       }
       const sent = await agent.send(inlineAgentPrompt(editor, text, mode ?? confidentIntent(decision)), undefined, "coedit",
-        { route: decision?.route, openRequest: leavesRequestOpen(decision), ...(skill ? { skill } : {}) });
+        { route: decision?.route, openRequest: leavesRequestOpen(decision), ...(skill ? { skill } : {}), attached, reads });
       if (!sent) restore();
+      return sent;
     } finally {
       setSending(false);
     }
@@ -701,6 +719,17 @@ export function AgentPanel({
             fastEditor={fastEditorLabel ? { enabled: agent.fastEditorHandoff, label: fastEditorLabel } : null}
             onToggleFastEditor={agent.setFastEditorHandoff}
           />
+          <Tooltip content="Your context (⌘⇧J)">
+            <IconButton
+              tabIndex={0}
+              aria-label="Browse your context"
+              aria-keyshortcuts="Meta+Shift+J"
+              disabled={!currentNote}
+              onClick={() => setContextOpen(true)}
+            >
+              <SearchIcon className="w-4 h-4" />
+            </IconButton>
+          </Tooltip>
           <DropdownMenu.Root>
             <Tooltip content="Earlier conversations">
               <DropdownMenu.Trigger asChild>
@@ -758,6 +787,16 @@ export function AgentPanel({
             <XIcon className="w-4 h-4" />
           </IconButton>
         </header>
+        {contextOpen && (
+          <ContextCenter
+            noteId={currentNote?.id ?? null}
+            onClose={() => setContextOpen(false)}
+            onSend={(message, attached, reads) => deliver(message, () => {}, { attached, reads })}
+            // A background check-in gives way to a message, as it does from the composer.
+            blocked={reason ?? (running && !agent.companionChecking ? "The agent is working on something. Wait for it, or pause it." : null)}
+            onManage={onManageServers ? () => { setContextOpen(false); onManageServers(); } : undefined}
+          />
+        )}
         <div className="agent-panel-context">
           <span className="truncate font-medium text-text" title={contextTitle}>
             {contextTitle || "No note selected"}

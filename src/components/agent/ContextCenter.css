@@ -1,0 +1,536 @@
+/* The context center shares the Peek design: quiet panels, evidence under a rule. */
+.context-scrim,
+.context-chips {
+  --ctx-bg: #f6f7f9;
+  --ctx-head: #eef0f3;
+  --ctx-border: #dfe2e8;
+  --ctx-muted: #6b7080;
+  --ctx-accent: #2563eb;
+  --ctx-on-accent: #fff;
+  --ctx-warn: #b7791f;
+  --ctx-status: #0e7490;
+}
+.dark .context-scrim,
+.dark .context-chips {
+  --ctx-bg: #17181e;
+  --ctx-head: #1b1c23;
+  --ctx-border: #2a2c36;
+  --ctx-muted: #8b8fa3;
+  --ctx-accent: #82aaff;
+  --ctx-on-accent: #0d0e12;
+  --ctx-warn: #e5b567;
+  --ctx-status: #6fd3e4;
+}
+.context-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.32);
+  animation: context-in 120ms ease-out;
+}
+.dark .context-scrim {
+  background: rgb(0 0 0 / 0.5);
+}
+.context-center {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(960px, 100%);
+  height: min(640px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--ctx-border);
+  border-radius: 10px;
+  background: var(--ctx-bg);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.28);
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.context-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ctx-border);
+  color: var(--ctx-muted);
+}
+.context-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--color-text);
+  font-size: 15px;
+}
+.context-center kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--ctx-border);
+  border-radius: 4px;
+  font: 10.5px ui-monospace, monospace;
+  color: var(--ctx-muted);
+}
+.context-scopes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--ctx-border);
+  font-size: 12px;
+}
+.context-scopes button {
+  display: inline-flex;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  color: var(--ctx-muted);
+  cursor: pointer;
+}
+.context-scopes button:hover {
+  color: var(--color-text);
+}
+.context-scopes button[aria-selected="true"] {
+  background: var(--ctx-head);
+  box-shadow: inset 0 0 0 1px var(--ctx-border);
+  color: var(--color-text);
+}
+.context-scopes button span {
+  font-variant-numeric: tabular-nums;
+  color: var(--ctx-muted);
+}
+.context-scopes small {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ctx-muted);
+}
+.context-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 42%);
+  min-height: 0;
+}
+.context-list {
+  margin: 0;
+  padding: 4px 0 8px;
+  overflow-y: auto;
+  list-style: none;
+  border-right: 1px solid var(--ctx-border);
+}
+.context-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.context-group-label {
+  padding: 8px 16px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ctx-muted);
+}
+.context-note {
+  margin: 0;
+  padding: 3px 16px 6px;
+  font-size: 12px;
+  color: var(--ctx-muted);
+}
+.context-warn,
+.context-preview-warn {
+  color: var(--ctx-warn);
+}
+.context-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+.context-row[data-focused] {
+  background: color-mix(in srgb, var(--ctx-accent) 10%, transparent);
+  box-shadow: inset 2px 0 var(--ctx-accent);
+}
+.context-check {
+  position: relative;
+  cursor: pointer;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border: 1px solid color-mix(in srgb, var(--ctx-muted) 60%, transparent);
+  border-radius: 3px;
+}
+.context-check[data-on] {
+  border-color: var(--ctx-accent);
+  background: var(--ctx-accent);
+}
+.context-check[data-on]::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--ctx-on-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.context-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.context-title b {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--ctx-muted);
+}
+.context-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ctx-muted);
+}
+.context-when {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--ctx-muted);
+}
+.context-status {
+  padding: 0 6px;
+  border: 1px solid var(--ctx-border);
+  border-radius: 99px;
+  font-size: 10px;
+  color: var(--ctx-status);
+}
+.context-empty {
+  padding: 20px 16px;
+  color: var(--ctx-muted);
+}
+.context-empty p {
+  margin: 0 0 8px;
+}
+.context-preview {
+  min-width: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+  background: var(--ctx-head);
+  font-size: 12.5px;
+}
+.context-preview h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.context-preview h3 button {
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 25%, transparent);
+  text-underline-offset: 3px;
+}
+.context-preview h3 button:hover {
+  text-decoration-color: currentColor;
+}
+.context-preview p {
+  margin: 0 0 8px;
+}
+.context-preview-meta,
+.context-preview-from,
+.context-preview-muted,
+.context-preview-more {
+  font-size: 11px;
+  color: var(--ctx-muted);
+}
+.context-preview-meta {
+  margin: 2px 0 10px !important;
+}
+.context-preview-from {
+  margin-top: 12px !important;
+}
+.context-preview-plain {
+  white-space: pre-wrap;
+}
+.context-preview section {
+  margin: 0 0 10px;
+}
+.context-preview h4 {
+  margin: 0 0 2px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ctx-accent);
+}
+.context-preview ul {
+  margin: 0;
+  padding-left: 14px;
+}
+.context-preview li {
+  margin: 2px 0;
+}
+.context-preview-facts {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 10px;
+  font-size: 11.5px;
+}
+.context-preview-facts div {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 8px;
+}
+.context-preview-facts dt {
+  color: var(--ctx-muted);
+}
+.context-preview-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.context-link {
+  font-size: 12px;
+  color: var(--ctx-accent);
+  cursor: pointer;
+}
+.context-foot {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ctx-border);
+}
+.context-picked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ctx-muted);
+}
+.context-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--ctx-head);
+  box-shadow: inset 0 0 0 1px var(--ctx-border);
+  font-size: 11.5px;
+  color: var(--color-text);
+}
+.context-chip i {
+  flex: none;
+  font-style: normal;
+  color: var(--ctx-muted);
+}
+.context-chip button {
+  display: inline-flex;
+  color: var(--ctx-muted);
+  cursor: pointer;
+}
+.context-chip button:hover {
+  color: var(--color-text);
+}
+.context-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.context-action,
+.context-send,
+.context-instruction {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--ctx-border);
+  font-size: 12px;
+}
+.context-action {
+  color: var(--color-text);
+  cursor: pointer;
+}
+.context-action:hover:not(:disabled) {
+  background: var(--ctx-head);
+}
+.context-instruction {
+  flex: 1;
+  min-width: 160px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--color-text);
+}
+.context-instruction:focus {
+  box-shadow: inset 0 0 0 1px var(--ctx-accent);
+}
+.context-send {
+  background: var(--ctx-accent);
+  box-shadow: none;
+  font-weight: 600;
+  color: var(--ctx-on-accent);
+  cursor: pointer;
+}
+.context-center button:disabled,
+.context-instruction:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.context-blocked {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ctx-warn);
+}
+/* A meeting read in the preview: summary, then who said what. */
+.transcript-summary {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ctx-border);
+}
+.transcript-summary summary,
+.transcript-bar {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ctx-muted);
+}
+.transcript-summary summary {
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+.transcript-summary .agent-panel-markdown {
+  font-size: 12px;
+}
+.transcript-bar {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0 -16px;
+  padding: 6px 16px;
+  background: var(--ctx-head);
+  border-bottom: 1px solid var(--ctx-border);
+}
+.transcript-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.transcript-steps button {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--color-text);
+  cursor: pointer;
+}
+.transcript-steps button:hover {
+  background: var(--ctx-bg);
+}
+.context-preview .transcript-turns {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.transcript-turn {
+  display: grid;
+  grid-template-columns: 3.1rem minmax(0, 1fr) auto;
+  gap: 8px;
+  margin: 0 -16px !important;
+  padding: 5px 16px 3px;
+}
+.transcript-turn[data-continued] {
+  padding-top: 0;
+}
+.transcript-turn:hover {
+  background: color-mix(in srgb, var(--ctx-border) 35%, transparent);
+}
+.transcript-turn[data-current] {
+  box-shadow: inset 2px 0 var(--ctx-accent);
+}
+.transcript-at {
+  padding-top: 1px;
+  font: 10.5px ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--ctx-muted);
+}
+.transcript-turn[data-continued] .transcript-at {
+  visibility: hidden;
+}
+.transcript-speaker {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.transcript-turn p {
+  margin: 0 !important;
+}
+.transcript-turn mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ctx-warn) 30%, transparent);
+  color: inherit;
+}
+.transcript-quote {
+  align-self: start;
+  font-size: 11px;
+  color: var(--ctx-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.transcript-turn:hover .transcript-quote,
+.transcript-quote:focus-visible,
+.transcript-quote[data-on] {
+  opacity: 1;
+}
+.transcript-quote:hover {
+  color: var(--color-text);
+}
+.transcript-quote[data-on] {
+  color: var(--ctx-accent);
+}
+/* Picks as they went with a message in the conversation. */
+.agent-panel-user .context-chips {
+  margin-top: 6px;
+}
+@media (max-width: 720px) {
+  .context-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .context-preview {
+    display: none;
+  }
+}
+@keyframes context-in {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-scrim { animation: none; }
+  .transcript-quote { transition: none; }
+}
