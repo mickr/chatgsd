@@ -55,7 +55,7 @@ import {
 } from "../lib/agent/writingOffers";
 import { clearAgentPresence, clearAllWorkerPresence, clearWorkerPresence, scrollPositionIntoView } from "../components/editor/AgentChanges";
 import { argumentMapFor, argumentMapState, offerPassageState, setArgumentMap, setOfferPassage } from "../components/editor/ArgumentMap";
-import { noteEditChange, type NoteChange } from "../lib/agent/turnChanges";
+import { fileChange, noteEditChange, type NoteChange } from "../lib/agent/turnChanges";
 import {
   captureRunBinding,
   releaseRunBinding,
@@ -1189,6 +1189,14 @@ export function AgentProvider({
           if (change && !items.some((item) => item.id === `${toolId}:changes`))
             items.push({ id: `${toolId}:changes`, type: "changes", change });
           return { ...conversation, items };
+        }
+        if (event.type === "file_change") {
+          const id = `${payload.runId}:${event.callId}:file:${event.path}`;
+          if (conversation.items.some((item) => item.id === id)) return conversation;
+          return {
+            ...conversation,
+            items: [...conversation.items, { id, type: "changes", change: fileChange(event.path, event.edit) }],
+          };
         }
         if (event.type === "subagent") {
           const itemId = `${payload.runId}:${event.swarmId}`;

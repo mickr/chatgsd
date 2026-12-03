@@ -831,7 +831,7 @@ export function AgentPanel({
                   />
                   </div>
                 ))}
-                <AgentTurnChanges changes={turn.changes} turn={turnIndex + 1} />
+                <AgentTurnChanges items={turn.items} changes={turn.changes} turn={turnIndex + 1} />
               </SuggestionContext.Provider>
             ))}
           {visible && offerControls && !offerInTranscript && <WritingOfferCard {...offerControls} />}

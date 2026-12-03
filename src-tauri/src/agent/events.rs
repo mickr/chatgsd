@@ -37,6 +37,12 @@ pub enum AgentEvent {
         ok: bool,
         output: String,
     },
+    /// A file the engine changed with its own tools, outside ChatGSD's note editing.
+    FileChange {
+        call_id: String,
+        path: String,
+        edit: FileEdit,
+    },
     Expression(ExpressionUpdate),
     /// A skill found on the web, for the user to review and save from a card.
     SkillOffer(SkillOffer),
@@ -53,6 +59,23 @@ pub enum AgentEvent {
         kind: AgentErrorKind,
         message: String,
     },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchKind {
+    Add,
+    Delete,
+    Update,
+}
+
+/// What an engine reported about a file it changed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "format", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum FileEdit {
+    /// As Codex reports it: a unified diff for an update, the file's text for an add or delete.
+    Patch { kind: PatchKind, diff: String },
+    /// The text before and after, as ACP reports it; `before` is absent for a new file.
+    Text { before: Option<String>, after: String },
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -318,6 +318,22 @@ pub async fn antigravity_shutdown() -> Result<(), String> {
     Ok(())
 }
 
+/// The file edits an ACP tool call reports in its `diff` content.
+fn acp_edits(update: &Value) -> Vec<(String, events::FileEdit)> {
+    update["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "diff")
+        .filter_map(|item| {
+            let path = item["path"].as_str()?.to_owned();
+            let after = item["newText"].as_str()?.to_owned();
+            let before = item["oldText"].as_str().map(str::to_owned);
+            Some((path, events::FileEdit::Text { before, after }))
+        })
+        .collect()
+}
+
 fn antigravity_acp_mode(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::ReadOnly | PermissionMode::Ask => "default",
@@ -659,6 +675,8 @@ pub async fn run(
             .map_err(classify_error)?;
 
         let mut native_tool_calls = std::collections::HashSet::<String>::new();
+        // Edits a native call reported, emitted once the call completes.
+        let mut native_edits = std::collections::HashMap::<String, Vec<(String, events::FileEdit)>>::new();
         let result = loop {
             let message = tokio::select! {
                 biased;
@@ -787,6 +805,10 @@ pub async fn run(
                         if !raw_name.starts_with("mcp_scratch_") {
                             if let Some(id) = update["toolCallId"].as_str() {
                                 let call_id = format!("agy-native-{id}");
+                                let edits = acp_edits(update);
+                                if !edits.is_empty() {
+                                    native_edits.insert(call_id.clone(), edits);
+                                }
                                 if native_tool_calls.insert(call_id.clone()) {
                                     let display_name = if raw_name.is_empty()
                                         || raw_name.eq_ignore_ascii_case("run_command")
@@ -818,6 +840,10 @@ pub async fn run(
                         if let Some(id) = update["toolCallId"].as_str() {
                             let call_id = format!("agy-native-{id}");
                             if native_tool_calls.contains(&call_id) {
+                                let edits = acp_edits(update);
+                                if !edits.is_empty() {
+                                    native_edits.insert(call_id.clone(), edits);
+                                }
                                 let status = update["status"].as_str().unwrap_or_default();
                                 if matches!(status, "completed" | "failed" | "cancelled") {
                                     native_tool_calls.remove(&call_id);
@@ -843,11 +869,21 @@ pub async fn run(
                                         &app,
                                         &ctx.run_id,
                                         AgentEvent::ToolResult {
-                                            call_id,
+                                            call_id: call_id.clone(),
                                             ok: status == "completed",
-                                            output: output.chars().take(2000).collect(),
+                                            output: super::codex::native_output(&output),
                                         },
                                     );
+                                    let edits = native_edits.remove(&call_id).unwrap_or_default();
+                                    if status == "completed" {
+                                        for (path, edit) in edits {
+                                            events::emit(
+                                                &app,
+                                                &ctx.run_id,
+                                                AgentEvent::FileChange { call_id: call_id.clone(), path, edit },
+                                            );
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1059,6 +1095,20 @@ pub(super) fn run_worker<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acp_diff_content_becomes_file_edits() {
+        let update = json!({"content": [
+            {"type": "content", "content": {"type": "text", "text": "done"}},
+            {"type": "diff", "path": "/repo/new.js", "oldText": null, "newText": "a\n"},
+            {"type": "diff", "path": "/repo/old.js", "oldText": "a\n", "newText": "b\n"}
+        ]});
+        assert_eq!(acp_edits(&update), vec![
+            ("/repo/new.js".into(), events::FileEdit::Text { before: None, after: "a\n".into() }),
+            ("/repo/old.js".into(), events::FileEdit::Text { before: Some("a\n".into()), after: "b\n".into() }),
+        ]);
+        assert!(acp_edits(&json!({"title": "Read file"})).is_empty());
+    }
 
     /// What a pooled client's recorded list says for a worker wanting `wanted`.
     fn lists(listed: &[Option<&HashSet<String>>], wanted: &HashSet<String>) -> Vec<Option<bool>> {

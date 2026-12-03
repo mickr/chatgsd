@@ -628,9 +628,15 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                         AgentEvent::ToolResult {
                             call_id: id,
                             ok,
-                            output: shown_result(&output_text),
+                            output: native_output(&output_text),
                         },
                     );
+                    transcript.push_str(&readable_item(item).map_err(other)?);
+                } else if item["type"] == "fileChange" && !ctx.read_only {
+                    let id = item["id"].as_str().unwrap_or("patch");
+                    for (path, edit) in file_changes(item) {
+                        events::emit(app, &ctx.run_id, AgentEvent::FileChange { call_id: id.to_owned(), path, edit });
+                    }
                     transcript.push_str(&readable_item(item).map_err(other)?);
                 } else if item["type"] != "dynamicToolCall" && item["type"] != "reasoning" && item["type"] != "userMessage" {
                     // Includes textual native observations, without raw protocol
@@ -787,13 +793,42 @@ fn readable_item(item: &Value) -> Result<String, String> {
 /// and their end, where research lists the pages it opened, so a later trace
 /// can still cite them.
 fn shown_result(text: &str) -> String {
-    const HEAD: usize = 1500;
-    const TAIL: usize = 1000;
+    clip(text, 1500, 1000)
+}
+
+/// A native command's output as the panel keeps it. The receipt checks the
+/// agent's citations against it, so a whole source file has to fit.
+pub(crate) fn native_output(text: &str) -> String {
+    clip(text, 12_000, 8_000)
+}
+
+fn clip(text: &str, head: usize, tail: usize) -> String {
     let count = text.chars().count();
-    if count <= HEAD + TAIL { return text.to_owned(); }
-    let head: String = text.chars().take(HEAD).collect();
-    let tail: String = text.chars().skip(count - TAIL).collect();
-    format!("{head}\n…\n{tail}")
+    if count <= head + tail { return text.to_owned(); }
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(count - tail).collect();
+    format!("{start}\n…\n{end}")
+}
+
+/// The files a completed Codex patch changed, with the diff Codex reports for each.
+fn file_changes(item: &Value) -> Vec<(String, events::FileEdit)> {
+    if item["status"] != "completed" { return Vec::new(); }
+    item["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|change| {
+            let path = change["path"].as_str()?.to_owned();
+            let diff = change["diff"].as_str()?.to_owned();
+            let kind = match change["kind"]["type"].as_str()? {
+                "add" => events::PatchKind::Add,
+                "delete" => events::PatchKind::Delete,
+                "update" => events::PatchKind::Update,
+                _ => return None,
+            };
+            Some((path, events::FileEdit::Patch { kind, diff }))
+        })
+        .collect()
 }
 
 /// Runs one isolated, read-only subagent worker on its own ephemeral Codex process.
@@ -988,6 +1023,24 @@ pub(super) fn run_worker<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_completed_patch_reaches_the_receipt() {
+        let item = json!({"type": "fileChange", "id": "p1", "status": "completed", "changes": [
+            {"path": "/repo/a.js", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-old\n+new\n"},
+            {"path": "/repo/broken.js", "kind": {"type": "add"}}
+        ]});
+        assert_eq!(file_changes(&item), vec![("/repo/a.js".into(), events::FileEdit::Patch { kind: events::PatchKind::Update, diff: "@@ -1 +1 @@\n-old\n+new\n".into() })]);
+        let declined = json!({"type": "fileChange", "status": "declined", "changes": item["changes"].clone()});
+        assert!(file_changes(&declined).is_empty());
+    }
+
+    #[test]
+    fn native_output_keeps_a_whole_source_file() {
+        let file = "const x = 1;\n".repeat(1_000);
+        assert_eq!(native_output(&file), file);
+        assert!(shown_result(&file).len() < file.len());
+    }
 
     #[test]
     fn codex_permission_config_maps_each_mode_to_sandbox_and_approval_policy() {
