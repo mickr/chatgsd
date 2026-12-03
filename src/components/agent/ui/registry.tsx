@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { defineRegistry, useBoundProp } from "@json-render/react";
 import { catalog } from "../../../lib/agent/ui/catalog";
+import { ChatNoteView } from "./NoteView";
 import { cn } from "../../../lib/utils";
 import { isProjectFileId, openFile } from "../../../services/projects";
 import { TraceOutcomeView, TraceStepView, WritingSuggestionView } from "./writingOfferContext";
@@ -180,6 +181,7 @@ export const { registry } = defineRegistry(catalog, {
         <p>{text(props.text)}</p>
       </div>
     ),
+    NoteView: ({ props }) => <ChatNoteView request={props}/>,
     NoteLink: ({ props }) => (
       <NoteLinkView
         id={text(props.id)}
