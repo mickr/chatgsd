@@ -16,10 +16,13 @@ export function conversationTurns(items: TranscriptItem[]) {
   return turns;
 }
 
-export function AgentTurnChanges({ changes, turn }: { changes: NoteChange[]; turn: number }) {
+export function AgentTurnChanges({ items, changes, turn }: { items: TranscriptItem[]; changes: NoteChange[]; turn: number }) {
   const [expanded, setExpanded] = useState(false);
   if (!changes.length) return null;
   const count = changes.reduce((total, change) => total + change.hunks.length, 0);
+  const ranCommand = items.some(
+    (item) => item.type === "tool" && (item.name === "shell_command" || item.name === "run_command") && item.ok !== false,
+  );
   return (
     <details className="agent-turn-changes" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
@@ -29,7 +32,7 @@ export function AgentTurnChanges({ changes, turn }: { changes: NoteChange[]; tur
       <div className="agent-turn-change-caption">Turn {turn} · Recorded at edit time</div>
       {changes.map((change, index) => (
         <section key={index} aria-label={`Change ${index + 1} in ${change.noteTitle}`}>
-          <h3>{change.noteTitle}</h3>
+          <h3 title={change.file ? "A file outside the notes" : undefined}>{change.noteTitle}</h3>
           {change.hunks.map((hunk, hunkIndex) => (
             <div className="agent-turn-hunk" key={hunkIndex}>
               {hunk.line !== undefined && <div className="agent-turn-line">Line {hunk.line}</div>}
@@ -42,6 +45,9 @@ export function AgentTurnChanges({ changes, turn }: { changes: NoteChange[]; tur
           ))}
         </section>
       ))}
+      {ranCommand && (
+        <div className="agent-turn-commands">Commands also ran this turn. Files they changed aren't listed here.</div>
+      )}
     </details>
   );
 }

@@ -13,7 +13,7 @@ function lineRange(input: Record<string, unknown>) {
   if (start === null && end === null) return "";
   return ` (lines ${start ?? 1}–${end ?? "end"})`;
 }
-function toolLabel(item: Extract<TranscriptItem, { type: "tool" }>) {
+export function toolLabel(item: Extract<TranscriptItem, { type: "tool" }>) {
   const input =
     item.input && typeof item.input === "object"
       ? (item.input as Record<string, unknown>)
@@ -93,6 +93,19 @@ function toolLabel(item: Extract<TranscriptItem, { type: "tool" }>) {
     return input.action === "post" ? "Posted to the swarm board" : "Read the swarm board";
   return item.name.replace(/_/g, " ");
 }
+/** Where a call went outside the notes: a command's folder, or the path an engine tool touched. */
+export function toolPlace(item: Extract<TranscriptItem, { type: "tool" }>) {
+  const input =
+    item.input && typeof item.input === "object"
+      ? (item.input as Record<string, unknown>)
+      : {};
+  for (const key of ["cwd", "Cwd", "AbsolutePath", "TargetFile", "file_path", "filePath", "uri"]) {
+    if (typeof input[key] === "string" && input[key]) return input[key] as string;
+  }
+  // `path` is a project address for ChatGSD's own tools; for an engine's tool it's a file.
+  return KNOWN_TOOLS.has(item.name) || typeof input.path !== "string" ? null : input.path;
+}
+const KNOWN_TOOLS = new Set(["list_projects", "search_projects", "read_notes", "list_notes", "find_in_note", "note_links"]);
 /** User messages longer than this start collapsed. */
 const USER_CLAMP_CHARS = 1200;
 const USER_CLAMP_LINES = 14;
@@ -194,7 +207,8 @@ export const AgentMessage = memo(function AgentMessage({
             className={`agent-panel-tool-dot ${item.ok === false ? "bg-red-500" : item.ok ? "bg-accent" : active ? "bg-text-muted animate-pulse" : "bg-text-muted"}`}
           />
           <span className="truncate">{toolLabel(item)}</span>
-          <span className="ml-auto text-[10px] text-text-muted">
+          {toolPlace(item) && <span className="agent-panel-tool-place">{toolPlace(item)}</span>}
+          <span className="ml-auto flex-none text-[10px] text-text-muted">
             {item.ok === false
               ? "Failed"
               : item.output === undefined

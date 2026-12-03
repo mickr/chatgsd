@@ -199,11 +199,16 @@ export type AgentEvent =
   | ({ type: "expression" } & AgentExpression)
   | { type: "tool_call"; callId: string; name: string; input: unknown }
   | { type: "tool_result"; callId: string; ok: boolean; output: string }
+  | { type: "file_change"; callId: string; path: string; edit: FileEdit }
   | ({ type: "skill_offer" } & SkillOffer)
   | ({ type: "subagent" } & SubagentEvent)
   | { type: "swarm_board"; entries: SwarmBoardEntry[] }
   | { type: "done"; stopReason: "completed" | "cancelled" }
   | { type: "error"; kind: AgentErrorKind; message: string };
+/** A file an engine changed with its own tools, as it reported the change. */
+export type FileEdit =
+  | { format: "patch"; kind: "add" | "delete" | "update"; diff: string }
+  | { format: "text"; before: string | null; after: string };
 export interface AgentEventPayload {
   runId: string;
   seq?: number;
