@@ -98,6 +98,15 @@ export function inlineActivity(conversation: Conversation, waiting: boolean, sta
 
 
 /** The face and status line, the same wherever the agent is shown. */
+// Runtime states outrank expressive metadata: a cheerful reply must never read
+// as content through a failure or cancellation.
+export function agentMood(state: InlineActivityState, expression?: AgentExpression): AgentExpression {
+  if (state === "error") return { expression: "concerned", sentiment: -0.6, intensity: 0.7 };
+  if (state === "paused") return { expression: "neutral", sentiment: 0, intensity: 0 };
+  if (state === "waiting") return { expression: "curious", sentiment: 0, intensity: 0.5 };
+  return expression ?? { expression: state === "editing" ? "focused" : "neutral", sentiment: 0, intensity: 0.4 };
+}
+
 export function agentPresence(
   agent: Pick<AgentContextValue, "conversation" | "pendingQuestion" | "writingFocus" | "companionChecking" | "coediting" | "openRequest">,
   sending = false,

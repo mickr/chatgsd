@@ -19,7 +19,6 @@ import { SkillsProvider } from "./context/SkillsContext";
 import { McpProvider } from "./context/McpContext";
 import { AgentPanel } from "./components/agent/AgentPanel";
 import { useAgentPanelShortcut } from "./components/agent/useAgentPanelShortcut";
-import { AgentLauncher } from "./components/agent/AgentLauncher";
 import { KeyboardShortcutsModal } from "./components/shortcuts/KeyboardShortcutsModal";
 import { PreviewApp } from "./components/preview/PreviewApp";
 import { showUpdateToast } from "./lib/updateToast";
@@ -239,7 +238,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
         return;
       }
 
-      if (target.closest(".agent-panel, .agent-launcher-dock") && !e.metaKey && !e.ctrlKey) {
+      if (target.closest(".agent-panel") && !e.metaKey && !e.ctrlKey) {
         if (e.key === "Escape") {
           e.preventDefault();
           editorRef.current?.commands.focus();
@@ -249,7 +248,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
 
       // Trap Tab/Shift+Tab in notes view only - prevent focus navigation
       // TipTap handles indentation internally before event bubbles up
-      if (e.key === "Tab" && !target.closest(".agent-panel, .agent-launcher-dock")) {
+      if (e.key === "Tab" && !target.closest(".agent-panel")) {
         e.preventDefault();
         return;
       }
@@ -468,9 +467,6 @@ function AppWorkspace({ editorRef, onEditorReady }: {
                 agentPanelOpen={agent.open && !focusMode}
                 onToggleAgentPanel={toggleAgentPanel}
               />
-              {currentNote && !(agent.open && !focusMode) && (
-                <AgentLauncher onOpen={focusAgentPanel} />
-              )}
             </div>
             <AgentPanel visible={agent.open && !focusMode} onManageServers={manageMcpServers} />
           </>

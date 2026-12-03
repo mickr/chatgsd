@@ -91,13 +91,6 @@ vi.mock("../editor/Editor", () => ({
   ),
 }));
 
-vi.mock("../agent/AgentLauncher", () => ({
-  AgentLauncher: ({ onOpen }: { onOpen: () => void }) => (
-    <button type="button" data-testid="agent-launcher" onClick={onOpen}>
-      Agent Launcher
-    </button>
-  ),
-}));
 
 vi.mock("../agent/AgentPanel", () => ({
   AgentPanel: ({ visible }: { visible: boolean }) => (
@@ -146,31 +139,26 @@ describe("PreviewApp", () => {
     });
   }
 
-  it("renders the AI toolbar icon, launcher, and agent sidebar in a standalone single-file window", async () => {
+  it("renders the AI toolbar icon and agent sidebar in a standalone single-file window", async () => {
     await act(async () => {
       root.render(<PreviewApp filePath="/Users/mickr/Desktop/standalone.md" projectId={null} />);
     });
     await flush();
 
     const toggleButton = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle agent panel"]');
-    const launcher = container.querySelector<HTMLButtonElement>('[data-testid="agent-launcher"]');
     const panel = container.querySelector<HTMLElement>('[data-testid="agent-panel"]');
     const editor = container.querySelector<HTMLElement>('[data-testid="editor"]');
 
     expect(toggleButton).not.toBeNull();
     expect(toggleButton?.getAttribute("aria-pressed")).toBe("false");
-    expect(launcher).not.toBeNull();
     expect(panel?.getAttribute("data-visible")).toBe("false");
     expect(editor?.getAttribute("data-note-id")).toBe("/Users/mickr/Desktop/standalone.md");
 
     act(() => toggleButton?.click());
     expect(mocks.agentToggle).toHaveBeenCalledTimes(1);
-
-    act(() => launcher?.click());
-    expect(mocks.agentFocusPanel).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the agent sidebar and hides the launcher when the panel is open in a standalone window", async () => {
+  it("shows the agent sidebar when the panel is open in a standalone window", async () => {
     mocks.agentState.open = true;
     await act(async () => {
       root.render(<PreviewApp filePath="/Users/mickr/Desktop/standalone.md" projectId={null} />);
@@ -178,11 +166,9 @@ describe("PreviewApp", () => {
     await flush();
 
     const toggleButton = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle agent panel"]');
-    const launcher = container.querySelector('[data-testid="agent-launcher"]');
     const panel = container.querySelector<HTMLElement>('[data-testid="agent-panel"]');
 
     expect(panel?.getAttribute("data-visible")).toBe("true");
-    expect(launcher).toBeNull();
     expect(toggleButton?.getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -213,6 +199,5 @@ describe("PreviewApp", () => {
 
     const editor = container.querySelector<HTMLElement>('[data-testid="editor"]');
     expect(editor?.getAttribute("data-note-id")).toBe("project:Proj/proj/README");
-    expect(container.querySelector('[data-testid="agent-launcher"]')).not.toBeNull();
   });
 });

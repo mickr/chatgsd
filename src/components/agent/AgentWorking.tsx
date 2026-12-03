@@ -1,7 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import type { AgentExpression } from "../../services/agent";
 import type { InlineActivityState } from "./InlineAgentActivity";
-import { InlineAgentFace } from "./InlineAgentFace";
 import "./AgentWorking.css";
 
 /** Seconds of work before the indicator starts counting, so quick answers stay quiet. */
@@ -32,21 +30,19 @@ export function useLingering(show: boolean, min: number, exit: number) {
 }
 
 /**
- * The agent at work where its next words will appear: its face doing what it
- * is doing, three blocks assembling beside it, what it's on, and the passage
+ * The agent at work where its next words will appear: three blocks assembling,
+ * what it's on, and the passage
  * it's on, one click from view. Takes the place of a bare caret whenever no
  * text is arriving.
  */
 export const AgentWorking = memo(function AgentWorking({
   state,
-  expression,
   label,
   since,
   leaving = false,
   target = null,
 }: {
   state: InlineActivityState;
-  expression?: AgentExpression;
   label: string;
   /** When the work began; the indicator counts from here. */
   since: number;
@@ -63,7 +59,6 @@ export const AgentWorking = memo(function AgentWorking({
   return (
     <div className="agent-working" data-state={state} data-leaving={leaving || undefined}>
       <span className="agent-working-figure" aria-hidden="true">
-        <InlineAgentFace state={state} expression={expression} />
         <span className="agent-working-blocks">
           <i />
           <i />

@@ -147,7 +147,7 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
       introduced = true;
       gesture.shown = true;
       hopping = !!hopFrom;
-      const origin = originRef.current?.querySelector(".inline-agent-face") ?? originRef.current;
+      const origin = originRef.current;
       if (motion.matches || (!hopFrom && !origin?.getClientRects().length)) return;
       const visible = points.filter((point): point is Point => point !== null);
       // If pickup is offscreen, show the proposal at its destination without a
