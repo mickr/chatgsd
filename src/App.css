@@ -791,9 +791,147 @@ ul[data-type="taskList"] li > div > p {
   margin: 0;
 }
 
-ul[data-type="taskList"] li[data-checked="true"] > div {
+/* Only the item's own text: a checked parent leaves its subtasks readable. */
+ul[data-type="taskList"] li[data-checked="true"] > div > p {
+  color: var(--color-text-muted);
   text-decoration: line-through;
-  opacity: 0.6;
+  text-decoration-color: color-mix(in srgb, var(--color-text-muted) 60%, transparent);
+}
+
+/* Checklist presentation (Checklist.ts): checked items fade after a grace
+   period, and each list gets a progress footer with filters. */
+.task-item-grace > div > p {
+  opacity: 0.9;
+}
+
+/* Keep matching subtasks reachable when their parent's own row is filtered out. */
+ul[data-type="taskList"] > li.task-item-hidden:not(:has(li[data-checked]:not(.task-item-hidden))) {
+  display: none;
+}
+
+ul[data-type="taskList"] > li.task-item-hidden > label,
+.task-item-hidden > div > :not([data-type="taskList"]):not(:has([data-type="taskList"])) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  ul[data-type="taskList"] > li > div > p {
+    transition: color 160ms ease-out, opacity 160ms ease-out;
+  }
+
+  li.task-item-fading:not(:has(li[data-checked]:not(.task-item-hidden))) {
+    overflow: clip;
+    animation: task-collapse var(--task-fade) ease-in-out both;
+  }
+
+  li.task-item-fading:has(li[data-checked]:not(.task-item-hidden)) > label,
+  li.task-item-fading:has(li[data-checked]:not(.task-item-hidden)) > div > p {
+    opacity: 0;
+    transition: opacity var(--task-fade) ease-out;
+  }
+
+  .checklist-footer.checklist-complete {
+    animation: checklist-complete-in 220ms ease-out both;
+  }
+}
+
+@keyframes task-collapse {
+  from { max-height: var(--task-height); }
+  to { max-height: 0; padding-block: 0; opacity: 0; }
+}
+
+@keyframes checklist-complete-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+
+ul[data-type="taskList"]:has(+ .checklist-footer) {
+  margin-bottom: 0.35em;
+}
+
+ul[data-type="taskList"]:not(:has(li:not(.task-item-hidden))):has(+ .checklist-footer) {
+  margin-bottom: 0;
+}
+
+.checklist-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 0.75em;
+  margin-bottom: 1em;
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.75em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.checklist-footer[data-empty="true"] {
+  color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
+}
+
+.checklist-footer.checklist-complete {
+  justify-content: space-between;
+  gap: 0.75em;
+  margin: 0.2em 0 1em;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg-muted);
+}
+
+.checklist-complete-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  min-width: 0;
+}
+
+.checklist-complete-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--color-bg-emphasis);
+}
+
+.checklist-complete-badge svg {
+  width: 10px;
+  height: 10px;
+}
+
+.checklist-complete-title {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.checklist-footer button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.checklist-footer button:hover,
+.checklist-footer button[aria-pressed="true"] {
+  color: var(--color-text);
+}
+
+.checklist-footer button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-decoration-color: var(--color-text-muted);
+  text-underline-offset: 0.25em;
+}
+
+.checklist-complete button {
+  font-weight: 500;
 }
 
 /* Task list spacing - breathing room between items */
@@ -1273,6 +1411,10 @@ table.not-prose th {
 
   /* Remove task list checkboxes for printing (show as bullet list) */
   ul[data-type="taskList"] input[type="checkbox"] {
+    display: none !important;
+  }
+
+  .checklist-footer {
     display: none !important;
   }
 
