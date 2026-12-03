@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Terminal · Boarding passes</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e6e9e1;color:#21382b;font:15px/1.5 system-ui,sans-serif}header{padding:13px 5%;background:#244032;color:white;letter-spacing:.08em;font-weight:700}main{max-width:640px;margin:25px auto;padding:0 5% 25px}h1{font:normal 32px Georgia,serif;margin:8px 0 15px}section{background:#fffdf7;border:1px solid #c9cbbb;padding:18px;margin:15px 0}button,input{font:inherit;padding:7px 12px;border:1px solid #88988b;border-radius:4px}button{background:#f8faf5;color:#203d29;cursor:pointer;margin:4px 6px 4px 0}label{display:block;font-weight:600;margin-bottom:5px}svg{display:block;width:100%;margin-bottom:14px}#status{font-weight:600}#status[data-state=blocked]{color:#8a310f}a{display:inline-block;color:#184c35;font-weight:700;padding:5px 0}[hidden]{display:none}
+</style></head><body>
+<header>TERMINAL / Dispatch</header><main><h1>Boarding passes</h1>
+<button id="load">Load sample manifest</button>
+<section id="manifest" hidden><b>Pier 7 → North Station</b><p>Trip F12 · 18 passengers</p>
+<label for="departure">Departure time</label><input id="departure" type="time">
+<p><button id="preview">Preview boarding pass</button></p></section>
+<section id="proof" hidden><svg id="ticket" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 148" role="img" aria-label="Boarding pass for trip F12">
+<rect width="480" height="148" rx="6" fill="#e2ebbc"/><path d="M350 8v132" stroke="#668263" stroke-dasharray="4 5"/>
+<g font-family="Arial,sans-serif" fill="#244033"><text x="22" y="31" font-size="12" letter-spacing="2">TERMINAL / BOARDING PASS</text>
+<text x="21" y="76" font-size="30">Pier 7 → North Station</text><text x="22" y="119" font-size="14">TRIP F12  /  18 PASSENGERS</text>
+<text x="367" y="56" font-size="10" letter-spacing="1">DEPARTURE</text><text id="ticket-time" x="366" y="83" font-size="23">Pending</text></g></svg>
+<button id="export">Export boarding pass</button> <a id="download" download="F12-boarding-pass.svg" hidden>Save boarding pass</a></section>
+<p id="status" role="status" data-state="open">Dispatch desk is open.</p>
+</main><script>
+const byId = id => document.getElementById(id);
+function report(state, text) { const status = byId('status'); status.dataset.state = state; status.textContent = text; }
+function refreshTime() { byId('ticket-time').textContent = byId('departure').value || 'Pending'; }
+byId('load').onclick = () => { byId('manifest').hidden=false; report('loaded', 'Manifest loaded for trip F12.'); };
+byId('preview').onclick = () => { byId('proof').hidden=false; refreshTime(); report('previewed','Boarding pass preview is open.'); };
+byId('departure').oninput = () => { refreshTime(); byId('download').hidden=true; report('edited','Departure time edited. Export to check the pass.'); };
+byId('export').onclick = () => {
+  refreshTime();
+  if (!byId('departure').value) { report('blocked','A departure time is required to export.'); return; }
+  byId('download').href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(byId('ticket')));
+  byId('download').hidden=false; report('exported','F12-boarding-pass.svg is ready.');
+};
+</script></body></html>
