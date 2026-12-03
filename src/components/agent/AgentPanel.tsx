@@ -760,31 +760,26 @@ export function AgentPanel({
           </IconButton>
         </header>
         <div className="agent-panel-context">
-          <span className="text-[10px] uppercase tracking-wider text-text-muted">
-            Working in
-          </span>
-          <span className="truncate text-xs font-medium" title={contextTitle}>
+          <span className="truncate font-medium text-text" title={contextTitle}>
             {contextTitle || "No note selected"}
           </span>
-          <div className="mt-2 flex items-center justify-between gap-2 text-xs">
-            <span role="status" aria-live="polite" className="text-text-muted">
-              {presence.label}
-            </span>
-            {(agent.coediting || running || agent.canFollowAlong) && (
-              <button
-                type="button"
-                className="agent-panel-link"
-                disabled={!running && !agent.coediting && !!reason}
-                onClick={() => {
-                  if (agent.coediting || running) void agent.stop();
-                  else void agent.startCompanion();
-                }}
-              >
-                {agent.coediting || running ? "Pause" : "Write with me"}
-              </button>
-            )}
-          </div>
-          <McpServices onManage={onManageServers} />
+          <span aria-hidden="true">·</span>
+          <span role="status" aria-live="polite" className="min-w-0 truncate">
+            {presence.label}
+          </span>
+          {(agent.coediting || running || agent.canFollowAlong) && (
+            <button
+              type="button"
+              className="agent-panel-link ml-auto shrink-0"
+              disabled={!running && !agent.coediting && !!reason}
+              onClick={() => {
+                if (agent.coediting || running) void agent.stop();
+                else void agent.startCompanion();
+              }}
+            >
+              {agent.coediting || running ? "Pause" : "Write with me"}
+            </button>
+          )}
         </div>
         <OpenNoteContext.Provider value={openNote}>
           <TraceLookupContext.Provider value={traceLookup}>
@@ -1210,12 +1205,12 @@ export function AgentPanel({
                   <ManageUsage />
                 </>
               ) : null;
-            if (!planInfo && !showPermissionControl) return null;
             return (
-              <div className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-text-muted">
+              <div className="agent-panel-composer-meta mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-text-muted">
+                <McpServices onManage={onManageServers} />
                 {planInfo}
                 {showPermissionControl && (
-                  <span className={planInfo ? "ml-auto" : undefined}>
+                  <span className="ml-auto">
                     <PermissionModeOverride
                       provider={provider}
                       globalMode={globalMode}
