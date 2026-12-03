@@ -1536,10 +1536,10 @@ table.not-prose th {
 .agent-panel-tool { font-size: 11px; color: var(--color-text-muted); border: 1px solid var(--color-border); border-radius: 7px; }
 .agent-panel-tool summary { cursor: pointer; display: flex; gap: 7px; align-items: center; padding: 8px 10px; list-style: none; }
 .agent-panel-tool summary::-webkit-details-marker { display: none; }
+.agent-panel-tool-place { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: 10px; opacity: 0.75; }
 .agent-panel-tool-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; }
 .agent-panel-tool pre { padding: 0 10px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; font-size: 10px; }
 .agent-panel-thinking { font-size: 11px; color: var(--color-text-muted); border: 1px solid var(--color-border); border-radius: 7px; background: color-mix(in srgb, var(--color-bg-muted) 55%, var(--color-bg)); }
-.agent-panel-tool-place { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: 10px; opacity: 0.75; }
 .agent-panel-thinking summary { cursor: pointer; display: flex; gap: 7px; align-items: center; padding: 7px 10px; list-style: none; user-select: none; font-weight: 500; }
 .agent-panel-thinking summary::-webkit-details-marker { display: none; }
 .agent-panel-thinking-body { padding: 0 10px 10px 22px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; font-size: 11px; line-height: 1.55; color: var(--color-text-muted); }
@@ -1553,10 +1553,10 @@ table.not-prose th {
 .agent-turn-changes h3 { padding: 8px 12px; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
 .agent-turn-hunk { margin: 0 8px 8px; border-radius: 4px; overflow: hidden; }
 .agent-turn-line { padding: 3px 6px; font-size: 10px; color: var(--color-text-muted); }
+.agent-turn-commands { padding: 0 12px 10px; font-size: 10px; color: var(--color-text-muted); }
 .agent-change-diff { font-size: 12px; line-height: 1.5; min-width: 0; }
 .agent-line-marker { display: inline; width: 0; }
 .agent-line-marker-button { position: absolute; left: -18px; width: 14px; height: 22px; padding: 4px; cursor: pointer; border: 0; background: transparent; }
-.agent-turn-commands { padding: 0 12px 10px; font-size: 10px; color: var(--color-text-muted); }
 .agent-line-marker-button::before { content: ""; display: block; width: 3px; height: 14px; border-radius: 2px; background: var(--color-accent); opacity: .55; }
 .agent-line-marker-button:hover::before, .agent-line-marker-button:focus-visible::before { opacity: 1; }
 .agent-line-marker-button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: 3px; }
@@ -1612,7 +1612,7 @@ table.not-prose th {
 .agent-ui-table { overflow-x: auto; border: 1px solid var(--color-border); border-radius: 7px; }
 .agent-ui-table table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .agent-ui-table th { text-align: left; font-weight: 600; color: var(--color-text-muted); background: var(--color-bg-muted); }
-.agent-ui-table th, .agent-ui-table td { padding: 6px 9px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
+.agent-ui-table th, .agent-ui-table td { padding: 6px 9px; border-bottom: 1px solid var(--color-border); vertical-align: top; overflow-wrap: break-word; }
 .agent-ui-table tr:last-child td { border-bottom: 0; }
 .agent-ui-keyvalue { display: grid; gap: 4px; font-size: 11px; }
 .agent-ui-keyvalue > div { display: grid; grid-template-columns: minmax(80px, 38%) 1fr; gap: 8px; }
