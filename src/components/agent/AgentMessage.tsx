@@ -1,10 +1,6 @@
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useState } from "react";
 import type { QuestionAnswer, TranscriptItem } from "../../context/AgentContext";
 import { AgentMarkdown } from "./AgentMarkdown";
-import { LensContext, type LensSettings } from "./lens/LensContext";
-import { LensPopover } from "./lens/LensPopover";
-import { LensSummary } from "./lens/LensSummary";
-import { useReadingLens, type MarkHit } from "./lens/useReadingLens";
 import { AgentQuestion } from "./AgentQuestion";
 import { TraceRecordCard } from "./TraceRecordCard";
 import { SelectionQuote } from "./SelectionCard";
@@ -165,118 +161,6 @@ function UserMessage({ text, selection, attached }: { text: string; selection?: 
     </div>
   );
 }
-const EMPTY_ITEMS: TranscriptItem[] = [];
-
-function sliceForReply(items: readonly TranscriptItem[], itemId: string) {
-  const index = items.findIndex((entry) => entry.id === itemId);
-  if (index < 0) return { itemsBefore: EMPTY_ITEMS, itemsOfTurn: EMPTY_ITEMS };
-  const itemsBefore = items.slice(0, index);
-  // Same turn boundary rule as `conversationTurns` in AgentTurnChanges.tsx.
-  let turnStart = index;
-  while (turnStart > 0) {
-    const prev = items[turnStart - 1];
-    if (prev.type === "user" || prev.type === "activity" || prev.type === "trace") {
-      turnStart -= 1;
-      break;
-    }
-    turnStart -= 1;
-  }
-  let turnEnd = index + 1;
-  while (turnEnd < items.length) {
-    const next = items[turnEnd];
-    if (next.type === "user" || next.type === "activity" || next.type === "trace") break;
-    turnEnd += 1;
-  }
-  return { itemsBefore, itemsOfTurn: items.slice(turnStart, turnEnd) };
-}
-
-/** A text reply with the reading lens on. With it off, `AgentMessage` renders plain markdown. */
-function LensedReply({
-  item,
-  streaming,
-  lens,
-}: {
-  item: Extract<TranscriptItem, { type: "text" }>;
-  streaming: boolean;
-  lens: LensSettings;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const readItems = lens.items;
-  // Read once the reply is finished: what came before it no longer changes, so
-  // later turns don't recompute its marks.
-  const { itemsBefore, itemsOfTurn } = useMemo(
-    () =>
-      streaming
-        ? { itemsBefore: EMPTY_ITEMS, itemsOfTurn: EMPTY_ITEMS }
-        : sliceForReply(readItems(), item.id),
-    [readItems, item.id, item.text, streaming],
-  );
-  const [popover, setPopover] = useState<{ hit: MarkHit; x: number; y: number } | null>(null);
-
-  const { counts, meaning, hitAtPoint } = useReadingLens({
-    ownerId: item.id,
-    containerRef,
-    text: item.text,
-    streaming,
-    itemsBefore,
-    itemsOfTurn,
-    enabled: true,
-    labelsAllowed: lens.labelsAllowed,
-    engineRoomReady: lens.engineRoomReady,
-  });
-
-  useEffect(() => {
-    if (streaming) setPopover(null);
-  }, [streaming, item.text]);
-
-  const closePopover = useCallback(() => setPopover(null), []);
-
-  const handleClick = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (event.target instanceof Element && event.target.closest("a, button")) return;
-      if (window.getSelection()?.toString().trim()) return;
-      const hit = hitAtPoint(event.clientX, event.clientY);
-      setPopover(hit ? { hit, x: event.clientX, y: event.clientY } : null);
-    },
-    [hitAtPoint],
-  );
-
-  return (
-    <div className="agent-panel-lensed" onClick={streaming ? undefined : handleClick}>
-      {!streaming && (
-        <LensSummary
-          counts={counts}
-          meaning={meaning}
-          labelsAllowed={lens.labelsAllowed}
-          engineRoomReady={lens.engineRoomReady}
-          onEnableLabels={lens.enableLabels}
-        />
-      )}
-      <AgentMarkdown ref={containerRef} text={item.text} streaming={streaming} />
-      {popover && (
-        <LensPopover
-          hit={popover.hit}
-          x={popover.x}
-          y={popover.y}
-          onClose={closePopover}
-        />
-      )}
-    </div>
-  );
-}
-
-function AgentTextMessage({
-  item,
-  streaming,
-}: {
-  item: Extract<TranscriptItem, { type: "text" }>;
-  streaming: boolean;
-}) {
-  const lens = useContext(LensContext);
-  if (!lens) return <AgentMarkdown text={item.text} streaming={streaming} />;
-  return <LensedReply item={item} streaming={streaming} lens={lens} />;
-}
-
 export const AgentMessage = memo(function AgentMessage({
   item,
   streaming,
@@ -367,5 +251,5 @@ export const AgentMessage = memo(function AgentMessage({
     );
   if (item.type === "user")
     return <UserMessage text={item.text} selection={item.selection} attached={item.attached} />;
-  return <AgentTextMessage item={item} streaming={streaming} />;
+  return <AgentMarkdown text={item.text} streaming={streaming} />;
 });

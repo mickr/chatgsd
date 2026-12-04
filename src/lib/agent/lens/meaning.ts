@@ -1,13 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { TranscriptItem } from "../../../context/AgentContext";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import type { LensBlock, LensLabel, LensMark, LensSentence, LensVocabulary } from "./types";
 
 const MAX_BATCH_SENTENCES = 12;
 const CONTEXT_SENTENCES = 4;
-const MIN_REPLY_SENTENCES = 3;
-const MAX_CACHE_ENTRIES = 500;
+export const MIN_REPLY_SENTENCES = 3;
+const MAX_CACHE_ENTRIES = 4000;
 
-const RESEARCH_REFERENCE_RE = /\[[^\]]+\]\([^)\s]+\)|https?:\/\/[^\s)<>]+|\[\d+\]/g;
+const SKIP_VOCAB_NODES = new Set(["codeBlock", "frontmatter", "blockMath"]);
+const BARE_REF_RE = /https?:\/\/[^\s)<>]+|\[\d+\]/g;
 
 const VALID_LABELS = new Set<LensLabel>([
   "claim",
@@ -29,22 +30,26 @@ export interface LensLabelled {
 
 export interface LabelBlocksOptions {
   signal?: AbortSignal;
-  /** Called once per reply if one or more batches fail; other batches' marks are kept. */
+  /** Called once if one or more batches fail; other batches' marks are kept. */
   onError?: (message: string) => void;
+  /**
+   * When set, only sentences in these block indices are fetched when uncached.
+   * All blocks still supply context and return already-cached marks.
+   */
+  visibleBlocks?: ReadonlySet<number>;
 }
 
-interface PositionedSentence {
+interface IndexedSentence {
+  index: number;
   block: number;
   sentence: LensSentence;
 }
 
-const cache = new Map<string, LensLabelled[]>();
-const inFlight = new Map<string, Promise<LensLabelled[]>>();
+const cache = new Map<string, LensLabelled>();
 
 /** Clears the session meaning-label cache (intended for tests). */
 export function clearMeaningCache(): void {
   cache.clear();
-  inFlight.clear();
   gatewayTurn = Promise.resolve();
 }
 
@@ -60,22 +65,44 @@ export function certaintyFor(agreeing: number): "solid" | "dotted" | null {
 }
 
 /**
- * Chooses the labelling vocabulary for a reply: `"research"` when its turn ran
- * the `research` tool or the reply carries three or more links or `[n]`
- * citation markers, otherwise `"general"`.
+ * Chooses the labelling vocabulary for a note: `"research"` when the note has
+ * three or more links (link marks or bare URLs) or `[n]` citation markers,
+ * otherwise `"general"`.
  */
-export function pickVocabulary(
-  itemsOfTurn: readonly TranscriptItem[],
-  replyText: string,
-): LensVocabulary {
-  if (itemsOfTurn.some((item) => item.type === "tool" && item.name === "research")) {
-    return "research";
-  }
-  const refs = replyText.match(RESEARCH_REFERENCE_RE);
-  if (refs && refs.length >= 3) {
-    return "research";
-  }
-  return "general";
+export function pickVocabulary(doc: PMNode): LensVocabulary {
+  let refs = 0;
+
+  doc.descendants((node) => {
+    if (refs >= 3) return false;
+    if (SKIP_VOCAB_NODES.has(node.type.name) || node.type.spec.code) return false;
+    if (!node.isTextblock) return true;
+
+    let prevLinkHref: string | null = null;
+    node.forEach((child) => {
+      if (refs >= 3) return;
+      if (!child.isText || !child.text) {
+        prevLinkHref = null;
+        return;
+      }
+      const linkMark = child.marks.find((mark) => mark.type.name === "link");
+      if (linkMark) {
+        const href = typeof linkMark.attrs?.href === "string" ? linkMark.attrs.href : "";
+        if (prevLinkHref !== href) {
+          refs += 1;
+          prevLinkHref = href;
+        }
+        return;
+      }
+      prevLinkHref = null;
+      if (child.marks.some((mark) => mark.type.name === "code")) return;
+      const matches = child.text.match(BARE_REF_RE);
+      if (matches) refs += matches.length;
+    });
+
+    return false;
+  });
+
+  return refs >= 3 ? "research" : "general";
 }
 
 function formatError(error: unknown): string {
@@ -88,61 +115,70 @@ function formatError(error: unknown): string {
   return String(error);
 }
 
-function batchBlocks(blocks: readonly LensBlock[]): PositionedSentence[][] {
-  const batches: PositionedSentence[][] = [];
-  let current: PositionedSentence[] = [];
+function cacheKey(vocabulary: LensVocabulary, sentence: string): string {
+  return `${vocabulary}\0${sentence}`;
+}
 
-  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
-    const { sentences } = blocks[blockIndex];
-    if (!sentences.length) continue;
+function remember(key: string, result: LensLabelled): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, result);
+}
 
-    if (sentences.length > MAX_BATCH_SENTENCES) {
+function batchUncached(
+  blocks: readonly LensBlock[],
+  allSentences: readonly IndexedSentence[],
+  vocabulary: LensVocabulary,
+  visibleBlocks?: ReadonlySet<number>,
+): IndexedSentence[][] {
+  const byBlock: IndexedSentence[][] = Array.from({ length: blocks.length }, () => []);
+  const queued = new Set<string>();
+
+  for (const entry of allSentences) {
+    if (visibleBlocks && !visibleBlocks.has(entry.block)) continue;
+    const key = cacheKey(vocabulary, entry.sentence.text);
+    if (cache.has(key) || queued.has(key)) continue;
+    queued.add(key);
+    byBlock[entry.block].push(entry);
+  }
+
+  const batches: IndexedSentence[][] = [];
+  let current: IndexedSentence[] = [];
+
+  for (const entries of byBlock) {
+    if (!entries.length) continue;
+
+    if (entries.length > MAX_BATCH_SENTENCES) {
       if (current.length) {
         batches.push(current);
         current = [];
       }
-      for (let i = 0; i < sentences.length; i += MAX_BATCH_SENTENCES) {
-        batches.push(
-          sentences.slice(i, i + MAX_BATCH_SENTENCES).map((sentence) => ({
-            block: blockIndex,
-            sentence,
-          })),
-        );
+      for (let i = 0; i < entries.length; i += MAX_BATCH_SENTENCES) {
+        batches.push(entries.slice(i, i + MAX_BATCH_SENTENCES));
       }
       continue;
     }
 
-    if (current.length > 0 && current.length + sentences.length > MAX_BATCH_SENTENCES) {
+    if (current.length > 0 && current.length + entries.length > MAX_BATCH_SENTENCES) {
       batches.push(current);
       current = [];
     }
-    for (const sentence of sentences) {
-      current.push({ block: blockIndex, sentence });
-    }
+    current.push(...entries);
   }
 
   if (current.length) batches.push(current);
   return batches;
 }
 
-function cacheKey(vocabulary: LensVocabulary, sentences: readonly string[]): string {
-  return JSON.stringify([vocabulary, sentences]);
-}
-
-function remember(key: string, results: LensLabelled[]): void {
-  if (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  cache.set(key, results);
-}
-
 let gatewayTurn: Promise<unknown> = Promise.resolve();
 
 /**
- * One labelling call at a time across the panel. Each call is already three
- * gateway requests, and a long conversation scrolled through quickly would
- * otherwise run into Engine Room's per-minute limit.
+ * One labelling call at a time. Each call is already three gateway requests,
+ * and rapid edits or scrolling would otherwise hit Engine Room's per-minute limit.
  */
 function inTurn<T>(task: () => Promise<T>): Promise<T> {
   const run = gatewayTurn.then(task, task);
@@ -150,87 +186,106 @@ function inTurn<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function fetchBatch(
+async function fetchBatch(
   vocabulary: LensVocabulary,
   sentences: string[],
   context: string[],
-): Promise<LensLabelled[]> {
-  const key = cacheKey(vocabulary, sentences);
-  const cached = cache.get(key);
-  if (cached) return Promise.resolve(cached);
-
-  const pending = inFlight.get(key);
-  if (pending) return pending;
-
-  let request!: Promise<LensLabelled[]>;
-  request = (async () => {
-    try {
-      const results = await inTurn(() =>
-        invoke<LensLabelled[]>("lens_label", { sentences, context, vocabulary }),
-      );
-      remember(key, results);
-      return results;
-    } finally {
-      if (inFlight.get(key) === request) inFlight.delete(key);
+  signal?: AbortSignal,
+): Promise<void> {
+  await inTurn(async () => {
+    if (signal?.aborted) return;
+    const needed = sentences.filter((text) => !cache.has(cacheKey(vocabulary, text)));
+    if (!needed.length) return;
+    const results = await invoke<LensLabelled[]>("lens_label", {
+      sentences: needed,
+      context,
+      vocabulary,
+    });
+    for (let i = 0; i < needed.length; i++) {
+      remember(cacheKey(vocabulary, needed[i]), results[i] ?? { label: null, agreeing: 0 });
     }
-  })();
+  });
+}
 
-  inFlight.set(key, request);
-  return request;
+/** Builds meaning marks synchronously from labels already cached for `vocabulary`. */
+export function cachedMeaningMarks(
+  blocks: readonly LensBlock[],
+  vocabulary: LensVocabulary,
+): LensMark[] {
+  const marks: LensMark[] = [];
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+    for (const sentence of blocks[blockIndex].sentences) {
+      const cached = cache.get(cacheKey(vocabulary, sentence.text));
+      const certainty = certaintyFor(cached?.agreeing ?? 0);
+      if (!certainty || !isLensLabel(cached?.label)) continue;
+      marks.push({
+        kind: "meaning",
+        block: blockIndex,
+        start: sentence.start,
+        end: sentence.end,
+        label: cached.label,
+        certainty,
+      });
+    }
+  }
+  return marks;
+}
+
+/** Whether any sentence in `blocks` (or `visibleBlocks`) still lacks a cached label. */
+export function hasUncachedSentences(
+  blocks: readonly LensBlock[],
+  vocabulary: LensVocabulary,
+  visibleBlocks?: ReadonlySet<number>,
+): boolean {
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+    if (visibleBlocks && !visibleBlocks.has(blockIndex)) continue;
+    for (const sentence of blocks[blockIndex].sentences) {
+      if (!cache.has(cacheKey(vocabulary, sentence.text))) return true;
+    }
+  }
+  return false;
 }
 
 /**
- * Labels sentences in `blocks` in sequential batches of up to 12 sentences,
- * keeping whole blocks together when they fit and passing the preceding four
- * sentences as context. Replies with fewer than three labelled-size sentences
- * are not sent. A failed batch leaves other batches' marks intact and reports
- * the first error once via `options.onError`.
+ * Labels uncached sentences in `blocks` in sequential batches of up to 12,
+ * passing the 4 preceding sentences of the note as context, caching per
+ * `(vocabulary, sentence text)`. Notes with fewer than three labelled-size
+ * sentences are not sent. Returns marks for every sentence with a label.
  */
 export async function labelBlocks(
   blocks: readonly LensBlock[],
   vocabulary: LensVocabulary,
   options?: LabelBlocksOptions,
 ): Promise<LensMark[]> {
-  const totalSentences = blocks.reduce((sum, block) => sum + block.sentences.length, 0);
-  if (totalSentences < MIN_REPLY_SENTENCES) return [];
+  const allSentences: IndexedSentence[] = [];
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+    for (const sentence of blocks[blockIndex].sentences) {
+      allSentences.push({ index: allSentences.length, block: blockIndex, sentence });
+    }
+  }
+  if (allSentences.length < MIN_REPLY_SENTENCES) return [];
 
-  const batches = batchBlocks(blocks);
-  const marks: LensMark[] = [];
-  const seenSentences: string[] = [];
+  const batches = batchUncached(blocks, allSentences, vocabulary, options?.visibleBlocks);
   let firstError: string | null = null;
 
   for (const batch of batches) {
     if (options?.signal?.aborted) break;
     const sentences = batch.map((entry) => entry.sentence.text);
-    const context = seenSentences.slice(-CONTEXT_SENTENCES);
+    const firstIndex = batch[0].index;
+    const context = allSentences
+      .slice(Math.max(0, firstIndex - CONTEXT_SENTENCES), firstIndex)
+      .map((entry) => entry.sentence.text);
 
     try {
-      const results = await fetchBatch(vocabulary, sentences, context);
-      if (options?.signal?.aborted) break;
-      for (let i = 0; i < batch.length; i++) {
-        const result = results[i];
-        const certainty = certaintyFor(result?.agreeing ?? 0);
-        if (!certainty || !isLensLabel(result?.label)) continue;
-        const entry = batch[i];
-        marks.push({
-          kind: "meaning",
-          block: entry.block,
-          start: entry.sentence.start,
-          end: entry.sentence.end,
-          label: result.label,
-          certainty,
-        });
-      }
+      await fetchBatch(vocabulary, sentences, context, options?.signal);
     } catch (error) {
       if (firstError === null) firstError = formatError(error);
     }
-
-    seenSentences.push(...sentences);
   }
 
   if (firstError !== null && !options?.signal?.aborted) {
     options?.onError?.(firstError);
   }
 
-  return marks;
+  return cachedMeaningMarks(blocks, vocabulary);
 }

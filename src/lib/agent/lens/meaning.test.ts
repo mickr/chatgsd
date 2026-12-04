@@ -1,11 +1,34 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { TranscriptItem } from "../../../context/AgentContext";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import Link from "@tiptap/extension-link";
+import { Markdown } from "@tiptap/markdown";
+import { Frontmatter } from "../../../components/editor/Frontmatter";
 import { sentencesIn } from "./blocks";
-import { certaintyFor, clearMeaningCache, labelBlocks, pickVocabulary, type LensLabelled } from "./meaning";
+import {
+  certaintyFor,
+  clearMeaningCache,
+  labelBlocks,
+  pickVocabulary,
+  type LensLabelled,
+} from "./meaning";
 import type { LensBlock } from "./types";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+const editors: Editor[] = [];
+
+function parseNote(markdown: string) {
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [StarterKit.configure({ link: false }), Link.configure({ openOnClick: false }), Frontmatter, Markdown],
+  });
+  editor.commands.setContent(editor.storage.markdown.manager.parse(markdown));
+  editors.push(editor);
+  return editor.state.doc;
+}
 
 function blockWithSentences(count: number, prefix: string): LensBlock {
   const text = Array.from({ length: count }, (_, i) => `${prefix} sentence number ${i + 1} has words.`).join(" ");
@@ -15,6 +38,10 @@ function blockWithSentences(count: number, prefix: string): LensBlock {
 beforeEach(() => {
   invoke.mockReset();
   clearMeaningCache();
+});
+
+afterEach(() => {
+  for (const editor of editors.splice(0)) editor.destroy();
 });
 
 describe("certaintyFor", () => {
@@ -27,30 +54,40 @@ describe("certaintyFor", () => {
 });
 
 describe("pickVocabulary", () => {
-  it("picks research when the turn used the research tool or has three or more links or citations", () => {
-    const researchTurn: TranscriptItem[] = [
-      { id: "t1", type: "tool", name: "research", input: { question: "churn" }, ok: true, output: "report" },
-    ];
-    expect(pickVocabulary(researchTurn, "Plain reply with no links.")).toBe("research");
-
-    const plainTurn: TranscriptItem[] = [{ id: "u1", type: "user", text: "Summarize this." }];
+  it("picks research when the note has three or more links, bare URLs, or citation markers", () => {
     expect(
-      pickVocabulary(plainTurn, "First fact [1]. Second fact [2]. Third fact [3]."),
+      pickVocabulary(parseNote("First fact [1]. Second fact [2]. Third fact [3].")),
     ).toBe("research");
+
     expect(
       pickVocabulary(
-        plainTurn,
-        "See [A](https://a.example), [B](https://b.example), and [C](https://c.example).",
+        parseNote("See [A](https://a.example), [B](https://b.example), and [C](https://c.example)."),
       ),
     ).toBe("research");
+
     expect(
-      pickVocabulary(plainTurn, "Only two links: [A](https://a.example) and https://b.example."),
+      pickVocabulary(
+        parseNote("Sources: https://a.example, [B](https://b.example), and a note [1]."),
+      ),
+    ).toBe("research");
+
+    expect(
+      pickVocabulary(parseNote("Only two links: [A](https://a.example) and https://b.example.")),
+    ).toBe("general");
+
+    // Links or bracketed numbers inside code blocks and inline code don't count as research citations.
+    expect(
+      pickVocabulary(
+        parseNote(
+          "Use `items[1]`, `items[2]`, and `items[3]` here.\n\n```ts\nconst urls = ['https://a.example', 'https://b.example', 'https://c.example'];\n```",
+        ),
+      ),
     ).toBe("general");
   });
 });
 
 describe("labelBlocks", () => {
-  it("runs one labelling call at a time across replies, so scrolling a long conversation stays under the gateway's rate limit", async () => {
+  it("runs one labelling call at a time across concurrent requests, staying under the gateway rate limit", async () => {
     let running = 0;
     let peak = 0;
     invoke.mockImplementation(async (_command: string, args: { sentences: string[] }) => {
@@ -61,15 +98,15 @@ describe("labelBlocks", () => {
       return args.sentences.map(() => ({ label: "claim", agreeing: 3 }));
     });
 
-    const replies = ["First", "Second", "Third"].map((prefix) => [blockWithSentences(4, prefix)]);
-    const marks = await Promise.all(replies.map((blocks) => labelBlocks(blocks, "general")));
+    const notes = ["First", "Second", "Third"].map((prefix) => [blockWithSentences(4, prefix)]);
+    const marks = await Promise.all(notes.map((blocks) => labelBlocks(blocks, "general")));
 
     expect(invoke).toHaveBeenCalledTimes(3);
     expect(peak).toBe(1);
-    expect(marks.map((reply) => reply.length)).toEqual([4, 4, 4]);
+    expect(marks.map((note) => note.length)).toEqual([4, 4, 4]);
   });
 
-  it("keeps labelling later replies after one call fails", async () => {
+  it("keeps labelling later calls after one call fails", async () => {
     invoke.mockRejectedValueOnce("Engine Room is busy.");
     invoke.mockImplementation(async (_command: string, args: { sentences: string[] }) =>
       args.sentences.map(() => ({ label: "claim", agreeing: 3 })),
@@ -86,14 +123,14 @@ describe("labelBlocks", () => {
     expect(labelled).toHaveLength(4);
   });
 
-  it("skips replies with fewer than three labelled-size sentences", async () => {
+  it("skips notes with fewer than three labelled-size sentences", async () => {
     const blocks = [blockWithSentences(2, "Short")];
     const marks = await labelBlocks(blocks, "general");
     expect(marks).toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("batches whole blocks up to 12 sentences, sends last 4 sentences as context, and caches hits", async () => {
+  it("batches whole blocks up to 12 sentences, sends last 4 sentences as context, and caches per sentence", async () => {
     // 5 + 6 = 11 in batch 1; 4 in batch 2 (keeps block boundaries intact).
     const blocks = [
       blockWithSentences(5, "Alpha"),
@@ -129,14 +166,13 @@ describe("labelBlocks", () => {
     expect(secondCall.context).toEqual(firstCall.sentences.slice(-4));
     expect(secondCall.vocabulary).toBe("general");
 
-    // Each batch produces 2 marks (i=0 solid claim, i=1 dotted support; rest agreeing=1 dropped).
     expect(first).toHaveLength(4);
     expect(first[0]).toMatchObject({ kind: "meaning", block: 0, label: "claim", certainty: "solid" });
     expect(first[1]).toMatchObject({ kind: "meaning", block: 0, label: "support", certainty: "dotted" });
     expect(first[2]).toMatchObject({ kind: "meaning", block: 2, label: "claim", certainty: "solid" });
     expect(first[3]).toMatchObject({ kind: "meaning", block: 2, label: "support", certainty: "dotted" });
 
-    // Second call with the same blocks & vocabulary hits the in-memory cache.
+    // Cached sentences produce marks with no gateway call.
     const second = await labelBlocks(blocks, "general");
     expect(second).toEqual(first);
     expect(invoke).toHaveBeenCalledTimes(2);
@@ -144,6 +180,53 @@ describe("labelBlocks", () => {
     // Different vocabulary misses cache and invokes again.
     await labelBlocks(blocks, "research");
     expect(invoke).toHaveBeenCalledTimes(4);
+  });
+
+  it("sends only the edited sentence with its 4 preceding sentences as context when one sentence changes", async () => {
+    const original = [
+      blockWithSentences(3, "Intro"),
+      blockWithSentences(3, "Body"),
+    ];
+    invoke.mockImplementation(async (_cmd: string, args: { sentences: string[] }) =>
+      args.sentences.map((): LensLabelled => ({ label: "support", agreeing: 3 })),
+    );
+
+    const initialMarks = await labelBlocks(original, "general");
+    expect(initialMarks).toHaveLength(6);
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    // Edit just sentence 2 in block 1 (index 4 in the 6-sentence note).
+    const editedBodyText = [
+      "Body sentence number 1 has words.",
+      "Body sentence number 2 was revised by the writer.",
+      "Body sentence number 3 has words.",
+    ].join(" ");
+    const editedBlocks: LensBlock[] = [
+      original[0],
+      { text: editedBodyText, sentences: sentencesIn(editedBodyText) },
+    ];
+
+    invoke.mockResolvedValueOnce([{ label: "claim", agreeing: 3 }]);
+    const updatedMarks = await labelBlocks(editedBlocks, "general");
+
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls[1]).toEqual([
+      "lens_label",
+      {
+        sentences: ["Body sentence number 2 was revised by the writer."],
+        context: [
+          "Intro sentence number 1 has words.",
+          "Intro sentence number 2 has words.",
+          "Intro sentence number 3 has words.",
+          "Body sentence number 1 has words.",
+        ],
+        vocabulary: "general",
+      },
+    ]);
+
+    expect(updatedMarks).toHaveLength(6);
+    expect(updatedMarks[4]).toMatchObject({ kind: "meaning", block: 1, label: "claim", certainty: "solid" });
+    expect(updatedMarks[0]).toMatchObject({ kind: "meaning", block: 0, label: "support", certainty: "solid" });
   });
 
   it("keeps other batches' marks and reports the error once when a batch fails", async () => {

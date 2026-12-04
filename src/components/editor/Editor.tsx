@@ -23,6 +23,7 @@ import { Markdown } from "@tiptap/markdown";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { lowlight } from "./lowlight";
 import { CodeBlockView } from "./CodeBlockView";
+import { NoteReadingLens, ReadingLensToggle } from "./NoteReadingLens";
 import { NoteReadingViews } from "./NoteReadingViews";
 import { AgentChanges, ScratchDocument, setChangeMeta } from "./AgentChanges";
 import { ArgumentMap } from "./ArgumentMap";
@@ -2432,6 +2433,7 @@ export function Editor({
               </IconButton>
             </Tooltip>
           )}
+          {currentNote && !sourceMode && <ReadingLensToggle />}
           {currentNote && (
             <Tooltip
               content={
@@ -2544,6 +2546,14 @@ export function Editor({
           onAddImage={handleAddImage}
         />
       </div>
+
+      {!sourceMode && editor && currentNote && (
+        <NoteReadingLens
+          editor={editor}
+          noteId={currentNote.id}
+          scrollContainerRef={scrollContainerRef}
+        />
+      )}
 
       {/* Editor content area with resize handles overlay */}
       <div data-editor-content-area className="flex-1 relative overflow-hidden">

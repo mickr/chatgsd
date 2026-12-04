@@ -1,0 +1,110 @@
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { sentencesIn } from "./blocks";
+import type { LensBlock } from "./types";
+
+export interface DocTextRun {
+  /** Document position where this text node begins. */
+  from: number;
+  /** Inclusive UTF-16 start offset in `block.text`. */
+  start: number;
+  /** Exclusive UTF-16 end offset in `block.text`. */
+  end: number;
+}
+
+export interface DocLensBlock extends LensBlock {
+  runs: DocTextRun[];
+}
+
+const SKIP_NODES = new Set(["heading", "codeBlock", "frontmatter", "blockMath"]);
+
+/** Extracts one prose textblock at document position `pos`, or null if it has no prose text. */
+export function blockFromTextblock(node: PMNode, pos: number): DocLensBlock | null {
+  if (!node.isTextblock || SKIP_NODES.has(node.type.name) || node.type.spec.code) {
+    return null;
+  }
+
+  const runs: DocTextRun[] = [];
+  let text = "";
+  const contentStart = pos + 1;
+
+  node.forEach((child, offset) => {
+    if (child.isText && child.text) {
+      const start = text.length;
+      text += child.text;
+      runs.push({ from: contentStart + offset, start, end: text.length });
+    } else {
+      // Inline non-text nodes (wikilinks, math, images, hard breaks) separate prose with a space.
+      text += " ";
+    }
+  });
+
+  if (!runs.length || !text.trim().length) return null;
+  return {
+    text,
+    sentences: sentencesIn(text),
+    runs,
+  };
+}
+
+/**
+ * Walks a ProseMirror document and returns one block per prose textblock
+ * (paragraphs anywhere, including inside list items, blockquotes, and table cells),
+ * skipping headings, code blocks, frontmatter, block math, and anything inside them.
+ */
+export function blocksInDoc(doc: PMNode): DocLensBlock[] {
+  const blocks: DocLensBlock[] = [];
+
+  doc.descendants((node, pos) => {
+    if (SKIP_NODES.has(node.type.name) || node.type.spec.code) return false;
+    if (node.isTextblock) {
+      const block = blockFromTextblock(node, pos);
+      if (block) blocks.push(block);
+      return false;
+    }
+    return true;
+  });
+
+  return blocks;
+}
+
+/** Maps a UTF-16 offset in `block.text` to a ProseMirror document position via binary search. */
+export function posFor(block: DocLensBlock, offset: number): number {
+  const { runs } = block;
+  if (!runs.length) return 0;
+
+  const clamped = Math.max(0, Math.min(offset, block.text.length));
+  let lo = 0;
+  let hi = runs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (clamped <= runs[mid].end) hi = mid;
+    else lo = mid + 1;
+  }
+
+  const run = runs[lo];
+  if (clamped < run.start) return run.from;
+  if (clamped > run.end) return run.from + (run.end - run.start);
+  return run.from + (clamped - run.start);
+}
+
+/** Maps a ProseMirror document position inside `block` back to a UTF-16 offset in `block.text`. */
+export function offsetFor(block: DocLensBlock, pos: number): number {
+  const { runs } = block;
+  if (!runs.length) return 0;
+
+  let lo = 0;
+  let hi = runs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const run = runs[mid];
+    const runTo = run.from + (run.end - run.start);
+    if (pos <= runTo) hi = mid;
+    else lo = mid + 1;
+  }
+
+  const run = runs[lo];
+  const runTo = run.from + (run.end - run.start);
+  if (pos < run.from) return run.start;
+  if (pos > runTo) return run.end;
+  return run.start + (pos - run.from);
+}

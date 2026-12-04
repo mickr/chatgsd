@@ -458,10 +458,10 @@ export interface AgentContextValue {
   /** Internet access: the research role and skill offers. */
   webAccess: boolean;
   setWebAccess: (enabled: boolean) => void;
-  /** Reading lens on for finished agent replies in this folder. */
+  /** Reading lens on for notes in this folder. */
   readingLens: boolean;
   setReadingLens: (enabled: boolean) => void;
-  /** Allow sending finished agent replies to Engine Room for meaning labels. */
+  /** Allow sending note text to Engine Room for meaning labels. */
   lensLabels: boolean;
   setLensLabels: (enabled: boolean) => void;
   /** The research role's model: the saved one, else Luna, else `model`. */

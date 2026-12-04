@@ -2,7 +2,7 @@
 
 Most of what a writer reads in ChatGSD was written by a model: agent replies, research reports, meeting summaries, imported documents. That text is fluent, evenly confident, and padded. The reading lens marks what each sentence is doing and what stands behind it, so the reader can find the few sentences that need checking or acting on.
 
-Status: first version built for agent replies, December 4, 2026. Backing checks, three-run meaning labels, panel toggle, summary line, and mark popover are implemented; grammar, substance view, lenses, Jev, notes, and context-center previews remain out of scope.
+Status: built for the note editor, December 4, 2026. Backing checks, three-run meaning labels with per-sentence caching, note toolbar toggle, summary strip, and mark popover are implemented on the note; grammar, substance view, lenses, Jev, agent replies, and context-center previews remain out of scope.
 
 ## What success looks like
 
@@ -97,10 +97,8 @@ Marks are underlines and margin ticks, not filled backgrounds. The lens is off u
 
 ## Where it renders
 
-- **Agent replies and previews** render through `@pierre/words` (`src/components/agent/AgentMarkdown.tsx:79`), which owns its DOM. Draw marks over the rendered text with ranges and the CSS Custom Highlight API so nothing in that DOM is rewritten. To verify: the API's support in the WKWebView versions the app targets, and that underline styles are enough.
-- **Notes and project files** use editor decorations, with ranges carried through edits the way `refreshWritingOffer` carries trace steps (`src/lib/agent/writingOffers.ts:553`).
-
-Order of surfaces: agent replies and research reports first, context-center previews second, the writer's own note last.
+- **Notes and project files** render marks as ProseMirror inline decorations (`src/components/editor/ReadingLens.ts`), with ranges mapped through edits (`inclusiveStart: false, inclusiveEnd: false`) and dropped if their text is deleted.
+- **Agent replies and context-center previews** render through `@pierre/words` (`src/components/agent/AgentMarkdown.tsx`) and do not run the reading lens.
 
 ## Privacy
 
@@ -269,20 +267,20 @@ Still one judge, and the same judge wrote the definitions and Jev's questions.
 
 ## Built
 
-First version (agent replies only, CSS Custom Highlight API over `@pierre/words` DOM without rewriting markup):
+Note-editor reading lens (ProseMirror inline decorations on the open note; no lens on agent chat replies):
 
-- Blocks and sentence offsets: `src/lib/agent/lens/types.ts`, `src/lib/agent/lens/blocks.ts`, `src/components/agent/lens/domBlocks.ts`.
+- Document blocks and sentence offsets: `src/lib/agent/lens/types.ts`, `src/lib/agent/lens/blocks.ts`, `src/lib/agent/lens/docBlocks.ts` (extracts prose paragraphs everywhere, including lists, blockquotes, and table cells; skips headings, code blocks, frontmatter, and block math; maps UTF-16 offsets to document positions via binary search).
 - Backing checks against `mcp_call` and `context_read` outputs: `src/lib/agent/lens/backing.ts` (reusing `SOURCE_READS` and `plain` from `src/lib/agent/citations.ts`).
-- Three-run meaning labeller and majority vote: `src-tauri/src/agent/lens.rs` (`lens_label` command on Engine Room's default fast model) and `src/lib/agent/lens/meaning.ts` (batching, session cache, vocabulary selection, certainty mapping).
-- Highlight registry, styles, and lifecycle hook: `src/components/agent/lens/highlights.ts`, `src/components/agent/lens/useReadingLens.ts`, `::highlight(lens-*)` rules in `src/App.css`.
-- Panel toggle, per-folder settings (`agentReadingLens`, `agentLensLabels`), summary line, and click popover with **Check it**: `src/types/note.ts`, `src-tauri/src/lib.rs`, `src/context/AgentContext.tsx`, `src/components/agent/AgentPanel.tsx`, `src/components/agent/AgentMessage.tsx`, `src/components/agent/lens/LensSummary.tsx`, `src/components/agent/lens/LensPopover.tsx`.
-- The panel provides `LensContext` (`src/components/agent/lens/LensContext.ts`) only while the lens is on. With it off a reply is plain markdown and does no lens work.
+- Three-run meaning labeller and majority vote: `src-tauri/src/agent/lens.rs` (`lens_label` command on Engine Room's default fast model) and `src/lib/agent/lens/meaning.ts` (per-sentence `(vocabulary, sentence)` cache capped at 4,000 entries, batching up to 12 uncached sentences with the 4 preceding sentences of the note as context, document-based vocabulary selection, certainty mapping).
+- Editor plugin, lifecycle component, toolbar toggle, summary strip, click popover with **Check it**, and styles: `src/components/editor/ReadingLens.ts`, `src/components/editor/NoteReadingLens.tsx`, `src/components/editor/NoteLensPopover.tsx`, `src/components/editor/Editor.tsx`, `src/components/agent/lens/LensSummary.tsx`, `.ProseMirror .lens-*` rules in `src/App.css`, and per-folder settings (`agentReadingLens`, `agentLensLabels`) in `src/types/note.ts`, `src-tauri/src/lib.rs`, and `src/context/AgentContext.tsx`.
+- `NoteReadingLens` mounts its plugin only while the lens is on and not in source mode. With the lens off, the editor registers no plugin and does no lens work.
 
 Rules the build settled:
 
-- A figure, date or quotation the writer gave in their own messages is left unmarked. No read could vouch for it, and marking it would be a false alarm.
-- "Not found" means not in what the agent read from connected services (`mcp_call`, `context_read`). The note's own text and research pages are not checked, so a figure taken from the note is marked when the conversation also holds an outside read. The popover says which reads were checked.
-- Labelling calls run one at a time across the panel. Each is three gateway requests, and a long conversation scrolled quickly would otherwise hit the 120 a minute limit.
-- Labels are cached in memory for the session only. Reopening the app labels the replies on screen again.
+- A figure, date, or quotation the writer gave in their own messages is left unmarked. No read could vouch for it, and marking it would be a false alarm.
+- "Not found" means not in what the agent read from connected services (`mcp_call`, `context_read`) anywhere in the note's conversation. Research pages and other notes read are not checked.
+- Backing marks recompute on mount, on new conversation reads, and 400 ms after a document edit. Meaning labelling runs only when `agentLensLabels` is on and Engine Room is ready, 1500 ms after the last document edit and 300 ms after scrolling, labelling only uncached sentences in blocks visible in the scroll container, one call at a time.
+- Labels are cached in memory per `(vocabulary, sentence)` for the session only (up to 4,000 entries), so editing one sentence sends only that sentence. Reopening the app labels the note again.
+- Clicking a missing figure opens a popover whose **Check it** action sends `Check this against a source: <sentence>` via `agent.send(..., undefined, "coedit")` and opens the agent panel if closed.
 
-Not yet checked in the running app: how `::highlight` underlines and colours draw in WKWebView. The tests cover which ranges are registered under which name, not the pixels.
+Not yet checked in the running app: visual polish of `.ProseMirror .lens-*` underlines, wavy underline rendering, and summary strip spacing in WKWebView across light and dark themes.

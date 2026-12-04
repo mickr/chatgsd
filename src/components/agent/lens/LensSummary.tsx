@@ -1,5 +1,16 @@
 import type { LensLabel } from "../../../lib/agent/lens/types";
-import type { LensCounts, MeaningStatus } from "./useReadingLens";
+
+export interface LensCounts {
+  missing: number;
+  unknown: number;
+  found: number;
+  /** Solid meaning marks only, keyed by label. */
+  meaning: Partial<Record<LensLabel, number>>;
+  /** Total labelled-size sentences in the note. */
+  sentences: number;
+}
+
+export type MeaningStatus = "off" | "loading" | "ready" | { error: string };
 
 const MEANING_ORDER: readonly LensLabel[] = [
   "concluded",
@@ -68,10 +79,10 @@ export function LensSummary({
   onEnableLabels: () => void;
 }) {
   const parts = summaryParts(counts);
-  const canLabelReply = counts.sentences >= 3;
-  const showSignedOut = canLabelReply && !engineRoomReady;
-  const showOptIn = canLabelReply && engineRoomReady && !labelsAllowed;
-  const showLoading = canLabelReply && meaning === "loading";
+  const canLabel = counts.sentences >= 3;
+  const showSignedOut = canLabel && !engineRoomReady;
+  const showOptIn = canLabel && engineRoomReady && !labelsAllowed;
+  const showLoading = canLabel && meaning === "loading";
   const error = typeof meaning === "object" ? meaning.error : null;
 
   if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !error) {
@@ -85,7 +96,7 @@ export function LensSummary({
       {showOptIn && (
         <>
           <span>
-            Label what each sentence is doing. Sends this reply to DeepSeek through Engine Room.
+            Label what each sentence is doing. Sends this note's text to DeepSeek through Engine Room.
           </span>
           <button
             type="button"

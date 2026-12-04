@@ -1678,100 +1678,106 @@ table.not-prose th {
 .agent-panel-prose [data-animated="true"] { animation: agent-prose-fade 180ms ease-out backwards; }
 @keyframes agent-prose-fade { from { opacity: 0; } }
 
-/* Reading lens highlights (CSS Custom Highlight API).
-   Backing: missing is the strongest mark in the panel; found is barely there.
-   Meaning: underline colour by family, solid (3/3 runs) vs dotted (2/3 runs), padding dimmed. */
-::highlight(lens-missing) {
-  background-color: color-mix(in srgb, var(--color-syntax-keyword) 16%, transparent);
-  text-decoration: underline solid;
-  text-decoration-color: var(--color-syntax-keyword);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
-}
-::highlight(lens-unknown) {
-  background-color: color-mix(in srgb, var(--color-syntax-variable) 9%, transparent);
+/* Reading lens marks in the note editor (ProseMirror inline decorations).
+   Order sets cascade precedence when a backing mark overlaps a meaning mark:
+   meaning dotted < meaning solid < backing found < unknown < missing. */
+.ProseMirror .lens-support-dotted,
+.ProseMirror .lens-reported-dotted {
   text-decoration: underline dotted;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-variable) 75%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-number) 45%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-found) {
+.ProseMirror .lens-support-solid,
+.ProseMirror .lens-reported-solid {
   text-decoration: underline solid;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-type) 28%, transparent);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-}
-::highlight(lens-support-solid),
-::highlight(lens-reported-solid) {
-  text-decoration: underline solid;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-number) 55%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-number) 60%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-support-dotted),
-::highlight(lens-reported-dotted) {
-  text-decoration: underline dotted;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-number) 42%, transparent);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
-}
-::highlight(lens-claim-solid),
-::highlight(lens-concluded-solid),
-::highlight(lens-assumption-solid) {
-  text-decoration: underline solid;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-function) 65%, transparent);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
-}
-::highlight(lens-claim-dotted),
-::highlight(lens-concluded-dotted),
-::highlight(lens-assumption-dotted) {
+.ProseMirror .lens-claim-dotted,
+.ProseMirror .lens-concluded-dotted,
+.ProseMirror .lens-assumption-dotted {
   text-decoration: underline dotted;
   text-decoration-color: color-mix(in srgb, var(--color-syntax-function) 45%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-recommendation-solid),
-::highlight(lens-commitment-solid) {
+.ProseMirror .lens-claim-solid,
+.ProseMirror .lens-concluded-solid,
+.ProseMirror .lens-assumption-solid {
   text-decoration: underline solid;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-type) 65%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-function) 65%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-recommendation-dotted),
-::highlight(lens-commitment-dotted) {
+.ProseMirror .lens-recommendation-dotted,
+.ProseMirror .lens-commitment-dotted {
   text-decoration: underline dotted;
   text-decoration-color: color-mix(in srgb, var(--color-syntax-type) 45%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-hedge-solid),
-::highlight(lens-question-solid) {
+.ProseMirror .lens-recommendation-solid,
+.ProseMirror .lens-commitment-solid {
   text-decoration: underline solid;
-  text-decoration-color: color-mix(in srgb, var(--color-syntax-variable) 65%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-type) 65%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-hedge-dotted),
-::highlight(lens-question-dotted) {
+.ProseMirror .lens-hedge-dotted,
+.ProseMirror .lens-question-dotted {
   text-decoration: underline dotted;
   text-decoration-color: color-mix(in srgb, var(--color-syntax-variable) 45%, transparent);
   text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
-::highlight(lens-padding-solid) {
+.ProseMirror .lens-hedge-solid,
+.ProseMirror .lens-question-solid {
+  text-decoration: underline solid;
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-variable) 65%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.ProseMirror .lens-padding-dotted {
+  color: color-mix(in srgb, var(--color-text-muted) 72%, var(--color-text));
+}
+.ProseMirror .lens-padding-solid {
   color: var(--color-text-muted);
 }
-::highlight(lens-padding-dotted) {
-  color: color-mix(in srgb, var(--color-text-muted) 72%, var(--color-text));
+.ProseMirror .lens-found {
+  text-decoration: underline solid;
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-type) 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.ProseMirror .lens-unknown {
+  background-color: color-mix(in srgb, var(--color-syntax-variable) 10%, transparent);
+  border-radius: 2px;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--color-syntax-variable) 75%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.ProseMirror .lens-missing {
+  color: var(--color-text);
+  background-color: color-mix(in srgb, var(--color-syntax-keyword) 14%, transparent);
+  border-radius: 2px;
+  text-decoration: underline wavy;
+  text-decoration-color: var(--color-syntax-keyword);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
 }
 
 .agent-lens-summary {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
   font-size: 11px;
   line-height: 1.45;
   color: var(--color-text-muted);
@@ -1923,8 +1929,7 @@ table.not-prose th {
 .agent-panel-user > button { margin-top: 6px; }
 /* Long transcripts: skip layout and paint for messages scrolled out of view. Cards
    are left out because the containment would clip their focus rings. */
-.agent-panel-messages > [data-transcript-item] > :is(.agent-panel-user, .agent-panel-tool, .agent-panel-markdown),
-.agent-panel-messages > [data-transcript-item] > .agent-panel-lensed > .agent-panel-markdown { content-visibility: auto; contain-intrinsic-size: auto 48px; }
+.agent-panel-messages > [data-transcript-item] > :is(.agent-panel-user, .agent-panel-tool, .agent-panel-markdown) { content-visibility: auto; contain-intrinsic-size: auto 48px; }
 @media (prefers-reduced-motion: reduce) {
   .agent-panel { transition: none; }
   .agent-panel-caret, .agent-panel-prose [data-animated="true"], .agent-presence-caret[data-writing="false"] { animation: none; }

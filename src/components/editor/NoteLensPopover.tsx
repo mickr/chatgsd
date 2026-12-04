@@ -1,7 +1,5 @@
-import { useContext, useEffect, useRef } from "react";
-import type { LensLabel, LensMark } from "../../../lib/agent/lens/types";
-import { LensContext } from "./LensContext";
-import type { MarkHit } from "./useReadingLens";
+import { useEffect, useRef } from "react";
+import type { LensLabel, LensMark } from "../../lib/agent/lens/types";
 
 const MEANING_DESCRIPTIONS: Record<LensLabel, string> = {
   claim: "Claim or judgement",
@@ -18,7 +16,9 @@ const MEANING_DESCRIPTIONS: Record<LensLabel, string> = {
 
 export function describeMark(mark: LensMark): string {
   if (mark.kind === "backing") {
-    if (mark.verdict === "missing") return "Not in anything the agent read from your connected services";
+    if (mark.verdict === "missing") {
+      return "Not in anything the agent read from your connected services";
+    }
     if (mark.verdict === "unknown") {
       return "Couldn't be checked. A read was cut off at the recording limit.";
     }
@@ -29,18 +29,23 @@ export function describeMark(mark: LensMark): string {
   return `${MEANING_DESCRIPTIONS[mark.label]} · ${agreement}`;
 }
 
-export function LensPopover({
-  hit,
+export function NoteLensPopover({
+  mark,
+  sentenceText,
   x,
   y,
+  canCheck,
+  onCheck,
   onClose,
 }: {
-  hit: MarkHit;
+  mark: LensMark;
+  sentenceText: string;
   x: number;
   y: number;
+  canCheck: boolean;
+  onCheck: (sentenceText: string) => void;
   onClose: () => void;
 }) {
-  const send = useContext(LensContext)?.send ?? null;
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -65,7 +70,7 @@ export function LensPopover({
   const left = Math.max(8, Math.min(x, viewportWidth - 296));
   const top = Math.max(8, Math.min(y + 10, viewportHeight - 110));
 
-  const isMissing = hit.mark.kind === "backing" && hit.mark.verdict === "missing";
+  const isMissing = mark.kind === "backing" && mark.verdict === "missing";
 
   return (
     <div
@@ -75,15 +80,15 @@ export function LensPopover({
       className="agent-lens-popover"
       style={{ left, top }}
     >
-      <p>{describeMark(hit.mark)}</p>
+      <p>{describeMark(mark)}</p>
       {isMissing && (
         <div className="agent-lens-popover-actions">
           <button
             type="button"
             className="agent-panel-link"
-            disabled={!send}
+            disabled={!canCheck}
             onClick={() => {
-              send?.(`Check this against a source: ${hit.sentenceText}`);
+              onCheck(sentenceText);
               onClose();
             }}
           >
