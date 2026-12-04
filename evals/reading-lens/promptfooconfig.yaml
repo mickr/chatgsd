@@ -1,0 +1,390 @@
+# Reading lens evals. Run with ./run.sh; see README.md.
+# Each test is one note. The provider prints one line per sentence, "[mark] sentence",
+# and assert.mjs scores those marks against `expect`.
+description: "ChatGSD reading lens: sentence labels and whole-note roles"
+prompts:
+  - "{{task}} · {{doc}}"
+providers:
+  - id: file://provider.mjs
+    label: DeepSeek Flash (app default)
+    config: {}
+  - id: file://provider.mjs
+    label: GLM fast
+    config: { model: glm-5p3-fast }
+  - id: file://provider.mjs
+    label: Kimi fast
+    config: { model: kimi-k3-fast }
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assert.mjs
+tests:
+  - description: "Labels · churn-report"
+    vars:
+      task: labels
+      doc: churn-report.md
+      vocabulary: general
+      expect:
+        - { has: "It's worth noting that there are several factors", is: ["padding"] }
+        - { has: "Overall, churn fell after the pricing change.", is: ["claim"] }
+        - { has: "Monthly churn went from 4.1%", is: ["support"] }
+        - { has: "Since enterprise buyers won't self-serve", is: ["assumption"] }
+        - { has: "may be related to the onboarding emails", is: ["hedge"] }
+        - { has: "Whether the drop will hold", is: ["question"] }
+        - { has: "Priya Raman will rerun", is: ["commitment"] }
+        - { has: "Customers are happier with the new pricing", is: ["claim"] }
+        - { has: "Taken together, these findings paint a clear picture.", is: ["padding"] }
+  - description: "Labels · vendor-meeting"
+    vars:
+      task: labels
+      doc: vendor-meeting.md
+      vocabulary: general
+      expect:
+        - { has: "It was a productive conversation", is: ["padding"] }
+        - { has: "Marcus Oyelaran will send the redlined contract", is: ["commitment"] }
+        - { has: "could be shortened to two", is: ["hedge"] }
+        - { has: "Because Northwind's rates won't rise before renewal", is: ["assumption"] }
+        - { has: "It is still unclear who owns the integration", is: ["question"] }
+        - { has: "Northwind is the strongest logistics partner", is: ["claim"] }
+        - { has: "Overall, the meeting moved the relationship forward", is: ["padding"] }
+        - { has: "Elena Vasquez will confirm the Denver start date", is: ["commitment"] }
+  - description: "Labels · incident"
+    vars:
+      task: labels
+      doc: incident.md
+      vocabulary: general
+      expect:
+        - { has: "Incidents like this are an important opportunity", is: ["padding"] }
+        - { has: "The root cause was a missing validation", is: ["claim"] }
+        - { has: "had probably been tested only against", is: ["hedge"] }
+        - { has: "Assuming traffic stays at current levels", is: ["assumption"] }
+        - { has: "Tomás Lindqvist will add validation", is: ["commitment"] }
+        - { has: "It remains open whether the alert threshold", is: ["question"] }
+        - { has: "The alerting system performed well", is: ["claim"] }
+        - { has: "Going forward, the team remains committed", is: ["padding"] }
+  - description: "Labels · market-report"
+    vars:
+      task: labels
+      doc: market-report.md
+      vocabulary: general
+      expect:
+        - { has: "There are many different tools in this space", is: ["padding"] }
+        - { has: "The segment is growing faster", is: ["claim"] }
+        - { has: "Given that engineering teams already live in their editors", is: ["assumption"] }
+        - { has: "Pricing pressure might ease", is: ["hedge"] }
+        - { has: "It is not yet known how many teams", is: ["question"] }
+        - { has: "Engineering teams care more about search quality", is: ["claim"] }
+        - { has: "In a survey of 640 engineers", is: ["support"] }
+        - { has: "We will publish an updated version", is: ["commitment"] }
+        - { has: "In summary, the landscape is dynamic", is: ["padding"] }
+  - description: "Labels · sync-change"
+    vars:
+      task: labels
+      doc: sync-change.md
+      vocabulary: general
+      expect:
+        - { has: "It's important to highlight that this work builds", is: ["padding"] }
+        - { has: "Sync latency dropped from 1,800 ms", is: ["support"] }
+        - { has: "Since no one runs the service on network drives", is: ["assumption"] }
+        - { has: "The watcher may miss events", is: ["hedge"] }
+        - { has: "Whether Windows needs a separate code path", is: ["question"] }
+        - { has: "The new approach is more reliable than polling.", is: ["claim"] }
+        - { has: "Ingrid Solberg will add a stress test", is: ["commitment"] }
+        - { has: "All in all, this is a solid improvement", is: ["padding"] }
+  - description: "Roles · churn-report"
+    vars:
+      task: roles
+      doc: churn-report.md
+      pass_at: 0.6
+      expect:
+        - { has: "The team should keep the new pricing in place", is: ["main"], need: true }
+        - { has: "Overall, churn fell after the pricing change", is: ["cornerstone", "main"] }
+        - { has: "Since enterprise buyers won't self-serve", is: ["cornerstone", "-", "supporting"] }
+        - { has: "Monthly churn went from 4.1%", is: ["key_fact", "cornerstone"] }
+        - { has: "Taken together, these findings paint a clear picture", is: ["-"] }
+        - { has: "It's worth noting that there are several factors", is: ["-"] }
+  - description: "Roles · incident"
+    vars:
+      task: roles
+      doc: incident.md
+      pass_at: 0.6
+      expect:
+        - { has: "The root cause was a missing validation", is: ["cornerstone", "main"], need: true }
+        - { has: "checkout requests failed for 47 minutes", is: ["main", "key_fact"] }
+        - { has: "reduced the database connection pool from 200 to 20", is: ["key_fact", "cornerstone"] }
+        - { has: "Incidents like this are an important opportunity", is: ["-"] }
+        - { has: "the team remains committed to reliability", is: ["-"] }
+  - description: "Roles · market-report"
+    vars:
+      task: roles
+      doc: market-report.md
+      pass_at: 0.6
+      expect:
+        - { has: "a standalone app will struggle to win daily use", is: ["main"], need: true }
+        - { has: "Engineering teams care more about search quality", is: ["cornerstone", "main"] }
+        - { has: "58% named search as their top frustration", is: ["key_fact", "supporting", "cornerstone"] }
+        - { has: "Analysts put the segment at $2.4 billion", is: ["key_fact"] }
+        - { has: "the landscape is dynamic and continues to evolve", is: ["-"] }
+        - { has: "There are many different tools in this space", is: ["-"] }
+  - description: "Roles · sync-change"
+    vars:
+      task: roles
+      doc: sync-change.md
+      pass_at: 0.6
+      expect:
+        - { has: "replaces the polling loop in the sync service", is: ["main"], need: true }
+        - { has: "Sync latency dropped from 1,800 ms to 240 ms", is: ["key_fact", "cornerstone"] }
+        - { has: "Since no one runs the service on network drives", is: ["cornerstone", "supporting", "-"] }
+        - { has: "this is a solid improvement to the codebase", is: ["-"] }
+        - { has: "this work builds on earlier improvements", is: ["-"] }
+  - description: "Roles · vendor-meeting"
+    vars:
+      task: roles
+      doc: vendor-meeting.md
+      pass_at: 0.6
+      expect:
+        - { has: "Northwind offered a 9% discount on a three-year term", is: ["main", "key_fact", "cornerstone"], need: true }
+        - { has: "Because Northwind's rates won't rise before renewal", is: ["cornerstone", "main"] }
+        - { has: "The current contract costs $412,000 a year", is: ["key_fact"] }
+        - { has: "It was a productive conversation", is: ["-"] }
+        - { has: "moved the relationship forward in a positive direction", is: ["-"] }
+  - description: "Labels · hiring-proposal"
+    vars:
+      task: labels
+      doc: hiring-proposal.md
+      vocabulary: general
+      expect:
+        - { has: "Support has always been at the heart", is: ["padding"] }
+        - { has: "This note sets out where the queue stands", is: ["padding"] }
+        - { has: "Tickets waiting more than a day rose", is: ["support"] }
+        - { has: "Of the 14 accounts that cancelled", is: ["support"] }
+        - { has: "did not leave for lack of an account manager", is: ["claim"] }
+        - { has: "Since renewals track support response time", is: ["assumption"] }
+        - { has: "We should hire two support engineers", is: ["recommendation"] }
+        - { has: "The new hires should start on the billing queue", is: ["recommendation"] }
+        - { has: "Some of the rise may come", is: ["hedge"] }
+        - { has: "It is still unclear whether the backlog", is: ["question"] }
+        - { has: "Farah Idris will pull ticket data", is: ["commitment"] }
+        - { has: "This is an exciting opportunity", is: ["padding"] }
+  - description: "Labels · database-decision"
+    vars:
+      task: labels
+      doc: database-decision.md
+      vocabulary: general
+      expect:
+        - { has: "This memo records what we looked at", is: ["padding"] }
+        - { has: "The orders table has grown to 410 million rows", is: ["support"] }
+        - { has: "A DynamoDB prototype handled 10,000 writes", is: ["support"] }
+        - { has: "The write load is not the problem we have", is: ["claim"] }
+        - { has: "Assuming growth holds near 30 million", is: ["assumption"] }
+        - { has: "That estimate could be low", is: ["hedge"] }
+        - { has: "There was some good discussion", is: ["padding"] }
+        - { has: "Kenji Watanabe will roll out", is: ["commitment"] }
+        - { has: "Revisit this decision if peak writes", is: ["recommendation"] }
+        - { has: "Whether the archive tables should be partitioned", is: ["question"] }
+        - { has: "Thanks to everyone who took part", is: ["padding"] }
+  - description: "Labels · remote-work-research"
+    vars:
+      task: labels
+      doc: remote-work-research.md
+      vocabulary: research
+      expect:
+        - { has: "Remote work is one of the most debated", is: ["padding"] }
+        - { has: "This summary covers five studies", is: ["padding"] }
+        - { has: "A randomised trial at a travel company", is: ["reported"] }
+        - { has: "An analysis of 61,000 Microsoft employees", is: ["reported"] }
+        - { has: "Taken together, the evidence does not show", is: ["concluded"] }
+        - { has: "The cost probably shows up later", is: ["hedge"] }
+        - { has: "That figure measures belief, not output", is: ["concluded"] }
+        - { has: "Leaders should protect time", is: ["recommendation"] }
+        - { has: "It is not yet known whether scheduled", is: ["question"] }
+        - { has: "Overall, this is a rich and evolving", is: ["padding"] }
+  - description: "Labels · roadmap-sync"
+    vars:
+      task: labels
+      doc: roadmap-sync.md
+      vocabulary: general
+      expect:
+        - { has: "Good turnout today", is: ["padding"] }
+        - { has: "The offline mode still fails 7 of 52", is: ["support"] }
+        - { has: "Since Apple's review times won't get shorter", is: ["assumption"] }
+        - { has: "The new page lifted trial signups by 6%", is: ["support"] }
+        - { has: "That lift might fade", is: ["hedge"] }
+        - { has: "Omar Haddad will rerun", is: ["commitment"] }
+        - { has: "Extend the contract through April", is: ["recommendation"] }
+        - { has: "Whether the budget covers the extension", is: ["question"] }
+        - { has: "Lucia Ferrant will ask finance", is: ["commitment"] }
+        - { has: "It was a useful session", is: ["padding"] }
+  - description: "Labels · estimates-essay"
+    vars:
+      task: labels
+      doc: estimates-essay.md
+      vocabulary: general
+      expect:
+        - { has: "In our last four quarters, 22 of 35 projects", is: ["support"] }
+        - { has: "Estimates fail because we treat them as promises", is: ["claim"] }
+        - { has: "All 13 of them re-estimated", is: ["support"] }
+        - { has: "I assume the teams were equally skilled", is: ["assumption"] }
+        - { has: "Some of the difference may come from project size", is: ["hedge"] }
+        - { has: "We do not yet know whether re-estimating", is: ["question"] }
+        - { has: "Roadmaps should carry a range", is: ["recommendation"] }
+        - { has: "I will rework the planning template", is: ["commitment"] }
+        - { has: "Estimation is hard, and it will always", is: ["padding"] }
+  - description: "Roles · hiring-proposal"
+    vars:
+      task: roles
+      doc: hiring-proposal.md
+      pass_at: 0.6
+      expect:
+        - { has: "We should hire two support engineers", is: ["main"], need: true }
+        - { has: "Since renewals track support response time", is: ["cornerstone", "main"] }
+        - { has: "Of the 14 accounts that cancelled", is: ["cornerstone", "key_fact"] }
+        - { has: "Tickets waiting more than a day rose", is: ["key_fact", "cornerstone"] }
+        - { has: "Two engineers cost about $290,000", is: ["key_fact", "supporting"] }
+        - { has: "Support has always been at the heart", is: ["-"] }
+        - { has: "The team moved to the fourth floor", is: ["-"] }
+        - { has: "This is an exciting opportunity", is: ["-"] }
+  - description: "Roles · database-decision"
+    vars:
+      task: roles
+      doc: database-decision.md
+      pass_at: 0.6
+      expect:
+        - { has: "We are staying on Postgres", is: ["main"], need: true }
+        - { has: "The write load is not the problem we have", is: ["cornerstone", "main"] }
+        - { has: "Partitioning the orders table by month cut", is: ["cornerstone", "key_fact"] }
+        - { has: "It also needed 23 of our 61 queries rewritten", is: ["key_fact", "cornerstone"] }
+        - { has: "DynamoDB looked like the obvious answer", is: ["-"] }
+        - { has: "There was some good discussion", is: ["-"] }
+        - { has: "Thanks to everyone who took part", is: ["-"] }
+  - description: "Roles · remote-work-research"
+    vars:
+      task: roles
+      doc: remote-work-research.md
+      pass_at: 0.6
+      expect:
+        - { has: "the evidence does not show that remote work lowers individual output", is: ["main"], need: true }
+        - { has: "found no difference in performance reviews", is: ["cornerstone", "key_fact"] }
+        - { has: "spent 25% less time collaborating", is: ["cornerstone", "key_fact"] }
+        - { has: "attrition fell by 33%", is: ["key_fact", "supporting"] }
+        - { has: "Remote work is one of the most debated", is: ["-"] }
+        - { has: "Overall, this is a rich and evolving", is: ["-"] }
+  - description: "Roles · roadmap-sync"
+    vars:
+      task: roles
+      doc: roadmap-sync.md
+      pass_at: 0.6
+      expect:
+        - { has: "The mobile release moves from March 3 to April 14", is: ["main"], need: true }
+        - { has: "The offline mode still fails 7 of 52", is: ["cornerstone", "key_fact"] }
+        - { has: "the build must be submitted by April 1", is: ["key_fact", "cornerstone"] }
+        - { has: "Good turnout today", is: ["-"] }
+        - { has: "It was a useful session", is: ["-"] }
+  - description: "Roles · estimates-essay"
+    vars:
+      task: roles
+      doc: estimates-essay.md
+      pass_at: 0.6
+      expect:
+        - { has: "Estimates fail because we treat them as promises", is: ["main"], need: true }
+        - { has: "All 13 of them re-estimated", is: ["cornerstone", "key_fact"] }
+        - { has: "22 of 35 projects ran past their estimate", is: ["key_fact", "cornerstone"] }
+        - { has: "The usual explanation is that engineers are bad at guessing", is: ["-", "supporting"] }
+        - { has: "Padding every estimate by 40% would seem to solve it", is: ["-", "supporting"] }
+        - { has: "Every team I have worked on", is: ["-"] }
+        - { has: "Estimation is hard, and it will always", is: ["-"] }
+  - description: "Holdout · Labels · migration-status"
+    vars:
+      task: labels
+      doc: migration-status.md
+      vocabulary: general
+      expect:
+        - { has: "It has been a busy and productive week", is: ["padding"] }
+        - { has: "Here is where things stand", is: ["padding"] }
+        - { has: "Customer records finished moving on Tuesday", is: ["support"] }
+        - { has: "The reporting module is the slowest part", is: ["claim"] }
+        - { has: "Finance uses only 11 of the 48 reports", is: ["support"] }
+        - { has: "Assuming finance can work from those 11", is: ["assumption"] }
+        - { has: "Rebuild the 11 reports first", is: ["recommendation"] }
+        - { has: "The vendor's fix may not cover", is: ["hedge"] }
+        - { has: "Whether the 340 flagged accounts", is: ["question"] }
+        - { has: "Anneke Visser will test", is: ["commitment"] }
+        - { has: "Rafael Monteiro will confirm", is: ["commitment"] }
+        - { has: "The team continues to show great dedication", is: ["padding"] }
+  - description: "Holdout · Labels · cache-design"
+    vars:
+      task: labels
+      doc: cache-design.md
+      vocabulary: general
+      expect:
+        - { has: "Caching is one of the classic hard problems", is: ["padding"] }
+        - { has: "This document proposes a change", is: ["padding"] }
+        - { has: "Support logged 212 tickets", is: ["support"] }
+        - { has: "Any fixed expiry trades staleness against load", is: ["claim"] }
+        - { has: "The cache should key each entry by product version", is: ["recommendation"] }
+        - { has: "In a test on staging it added 2 ms", is: ["support"] }
+        - { has: "This assumes the version table fits in memory", is: ["assumption"] }
+        - { has: "The lookup table could become a bottleneck", is: ["hedge"] }
+        - { has: "Ship behind a flag", is: ["recommendation"] }
+        - { has: "Dmitri Kowalczuk will build", is: ["commitment"] }
+        - { has: "Sunita Rao will run the staging comparison", is: ["commitment"] }
+        - { has: "Whether search result pages need", is: ["question"] }
+        - { has: "In conclusion, this design represents", is: ["padding"] }
+  - description: "Holdout · Labels · house-move"
+    vars:
+      task: labels
+      doc: house-move.md
+      vocabulary: general
+      expect:
+        - { has: "Writing it down to get it straight", is: ["padding"] }
+        - { has: "Harbour Road is $2,150 a month", is: ["support"] }
+        - { has: "Her monthly bus pass costs $95", is: ["support"] }
+        - { has: "The stairs matter more than they did a year ago", is: ["claim"] }
+        - { has: "Assuming he keeps visiting monthly", is: ["assumption"] }
+        - { has: "We should take Elm Street", is: ["recommendation"] }
+        - { has: "we might regret that in winter", is: ["hedge"] }
+        - { has: "The landlord could raise the rent", is: ["hedge"] }
+        - { has: "We still do not know if the yard", is: ["question"] }
+        - { has: "Noor will call the Elm Street agent", is: ["commitment"] }
+        - { has: "Offer $2,400 first", is: ["recommendation"] }
+        - { has: "It will be good to finally have this settled", is: ["padding"] }
+  - description: "Holdout · Roles · migration-status"
+    vars:
+      task: roles
+      doc: migration-status.md
+      pass_at: 0.6
+      expect:
+        - { has: "The migration is two weeks behind", is: ["main"], need: true }
+        - { has: "At that rate reporting alone needs 19 working weeks", is: ["cornerstone", "key_fact"] }
+        - { has: "Finance uses only 11 of the 48 reports", is: ["cornerstone", "key_fact"] }
+        - { has: "The old system's licence ends on July 31", is: ["key_fact", "cornerstone"] }
+        - { has: "It has been a busy and productive week", is: ["-"] }
+        - { has: "The team continues to show great dedication", is: ["-"] }
+  - description: "Holdout · Roles · cache-design"
+    vars:
+      task: roles
+      doc: cache-design.md
+      pass_at: 0.6
+      expect:
+        - { has: "The cache should key each entry by product version", is: ["main"], need: true }
+        - { has: "Any fixed expiry trades staleness against load", is: ["cornerstone", "main"] }
+        - { has: "An edited product gets a new key at once", is: ["cornerstone", "key_fact"] }
+        - { has: "Support logged 212 tickets", is: ["key_fact", "cornerstone"] }
+        - { has: "it added 2 ms to the median page", is: ["key_fact", "cornerstone", "supporting"] }
+        - { has: "Caching is one of the classic hard problems", is: ["-"] }
+        - { has: "The team has a lot of experience with caching", is: ["-"] }
+        - { has: "In conclusion, this design represents", is: ["-"] }
+  - description: "Holdout · Roles · house-move"
+    vars:
+      task: roles
+      doc: house-move.md
+      pass_at: 0.6
+      expect:
+        - { has: "We should take Elm Street even though the rent is higher", is: ["main"], need: true }
+        - { has: "The time and the stairs outweigh the kitchen", is: ["cornerstone", "main"] }
+        - { has: "Elm Street is a 12 minute walk", is: ["cornerstone", "key_fact"] }
+        - { has: "Dad visits every month and cannot manage three floors", is: ["cornerstone", "key_fact"] }
+        - { has: "The rent gap is $330 a month", is: ["key_fact", "cornerstone"] }
+        - { has: "We have been going back and forth", is: ["-"] }
+        - { has: "The Harbour Road agent was much friendlier", is: ["-"] }
+        - { has: "It will be good to finally have this settled", is: ["-"] }
