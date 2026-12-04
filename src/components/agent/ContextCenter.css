@@ -1,25 +1,16 @@
-/* The context center shares the Peek design: quiet panels, evidence under a rule. */
+/* Inherits the active theme's surfaces, borders, accent, and semantic tokens. */
 .context-scrim,
 .context-chips {
-  --ctx-bg: #f6f7f9;
-  --ctx-head: #eef0f3;
-  --ctx-border: #dfe2e8;
-  --ctx-muted: #6b7080;
-  --ctx-accent: #2563eb;
-  --ctx-on-accent: #fff;
-  --ctx-warn: #b7791f;
-  --ctx-status: #0e7490;
-}
-.dark .context-scrim,
-.dark .context-chips {
-  --ctx-bg: #17181e;
-  --ctx-head: #1b1c23;
-  --ctx-border: #2a2c36;
-  --ctx-muted: #8b8fa3;
-  --ctx-accent: #82aaff;
-  --ctx-on-accent: #0d0e12;
-  --ctx-warn: #e5b567;
-  --ctx-status: #6fd3e4;
+  --ctx-bg: var(--color-bg);
+  --ctx-head: var(--color-bg-secondary);
+  --ctx-surface: var(--color-bg-muted);
+  --ctx-track: var(--color-bg-emphasis);
+  --ctx-border: var(--color-border);
+  --ctx-muted: var(--color-text-muted);
+  --ctx-accent: var(--color-accent);
+  --ctx-on-accent: var(--color-text-inverse);
+  --ctx-warn: var(--color-syntax-variable);
+  --ctx-status: var(--color-syntax-type);
 }
 .context-scrim {
   position: fixed;
@@ -93,7 +84,7 @@
   color: var(--color-text);
 }
 .context-scopes button[aria-selected="true"] {
-  background: var(--ctx-head);
+  background: var(--ctx-surface);
   box-shadow: inset 0 0 0 1px var(--ctx-border);
   color: var(--color-text);
 }
@@ -152,6 +143,9 @@
   align-items: start;
   padding: 6px 16px;
   cursor: pointer;
+}
+.context-row:hover:not([data-focused]) {
+  background: var(--ctx-surface);
 }
 .context-row[data-focused] {
   background: color-mix(in srgb, var(--ctx-accent) 10%, transparent);
@@ -303,6 +297,8 @@
 .context-link {
   font-size: 12px;
   color: var(--ctx-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 .context-foot {
@@ -335,7 +331,7 @@
   max-width: 220px;
   padding: 2px 8px;
   border-radius: 5px;
-  background: var(--ctx-head);
+  background: var(--ctx-surface);
   box-shadow: inset 0 0 0 1px var(--ctx-border);
   font-size: 11.5px;
   color: var(--color-text);
@@ -373,7 +369,7 @@
   cursor: pointer;
 }
 .context-action:hover:not(:disabled) {
-  background: var(--ctx-head);
+  background: var(--ctx-surface);
 }
 .context-instruction {
   flex: 1;
@@ -471,7 +467,7 @@
   padding-top: 0;
 }
 .transcript-turn:hover {
-  background: color-mix(in srgb, var(--ctx-border) 35%, transparent);
+  background: var(--ctx-surface);
 }
 .transcript-at {
   padding-top: 1px;
@@ -492,7 +488,7 @@
 }
 .transcript-turn mark {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--ctx-warn) 30%, transparent);
+  background: var(--color-selection);
   color: inherit;
 }
 .transcript-quote {
@@ -555,7 +551,7 @@
   padding: 4px 16px;
 }
 .moment:hover {
-  background: color-mix(in srgb, var(--ctx-border) 35%, transparent);
+  background: var(--ctx-surface);
 }
 .moment-jump {
   display: grid;
@@ -637,7 +633,7 @@
   flex: 1 0 100%;
   height: 10px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--ctx-border) 60%, transparent);
+  background: var(--ctx-track);
 }
 .transcript-timeline button {
   position: absolute;
@@ -657,6 +653,9 @@
 /* Picks as they went with a message in the conversation. */
 .agent-panel-user .context-chips {
   margin-top: 6px;
+}
+.agent-panel-user .context-chip {
+  background: var(--color-bg);
 }
 @media (max-width: 720px) {
   .context-body {
