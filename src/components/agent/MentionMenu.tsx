@@ -1,9 +1,6 @@
 import { memo, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
 import type { ReferenceToken, SemanticMatch } from "../../services/semantic";
-import type { MentionRegistry } from "../../lib/agent/mentionToken";
 import { lineBadge } from "../../lib/passage";
-import { useComposerMenuPosition } from "./SkillMenu";
 
 export const mentionOptionId = (listId: string, index: number) => `${listId}-${index}`;
 
@@ -12,12 +9,10 @@ const sourceName = (match: SemanticMatch) => (match.source === "project" ? match
 
 /**
  * The passages an `@` in the composer can reference: the latest changed files
- * before the writer types, then the best matches by meaning. Each row names the
- * file, where it lives, the exact lines and the section they sit under. Like
- * the skill menu, it never takes focus from the composer.
+ * before the writer types, then the best matches by meaning. Rendered inside
+ * the composer container so it rises directly out of it without stealing focus.
  */
 export const MentionMenu = memo(function MentionMenu({
-  anchor,
   id,
   query,
   matches,
@@ -26,7 +21,6 @@ export const MentionMenu = memo(function MentionMenu({
   onHighlight,
   onPick,
 }: {
-  anchor: HTMLElement | null;
   id: string;
   query: string;
   matches: SemanticMatch[];
@@ -37,19 +31,12 @@ export const MentionMenu = memo(function MentionMenu({
   onPick: (index: number) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const { refs, floatingStyles, placement, isPositioned } = useComposerMenuPosition(anchor);
   useEffect(() => {
     list.current?.children[active]?.scrollIntoView?.({ block: "nearest" });
   }, [active, matches]);
   const label = query.trim() ? "Semantic matches" : "Reference note or project";
-  return createPortal(
-    <div
-      ref={refs.setFloating}
-      className="agent-skill-menu agent-mention-menu"
-      data-side={placement.startsWith("bottom") ? "bottom" : "top"}
-      data-positioned={isPositioned || undefined}
-      style={floatingStyles}
-    >
+  return (
+    <div className="agent-skill-menu agent-mention-menu">
       <div className="agent-skill-menu-label" aria-hidden="true">{label}</div>
       <div ref={list} id={id} role="listbox" aria-label={label} aria-busy={searching || undefined} className="agent-skill-menu-list">
         {matches.length === 0 ? (
@@ -78,35 +65,30 @@ export const MentionMenu = memo(function MentionMenu({
           </div>
         ))}
       </div>
-    </div>,
-    document.body,
+    </div>
   );
 });
 
 /**
  * The draft's references as pills above the message: each opens its file, and
- * × takes its token out of the draft. A token typed by hand has no file yet;
- * it is found by its title when the message is sent.
+ * × removes the pill from the draft.
  */
-export function MentionPills({ mentions, registry, onOpen, onRemove }: {
+export function MentionPills({ mentions, onOpen, onRemove }: {
   mentions: ReferenceToken[];
-  registry: MentionRegistry;
   onOpen: (docId: string) => void;
-  onRemove: (token: string) => void;
+  onRemove: (mention: ReferenceToken) => void;
 }) {
   if (!mentions.length) return null;
   return (
     <ul className="agent-mention-pills" aria-label="Referenced passages">
       {mentions.map((mention) => {
         const title = mention.title ?? mention.docId;
-        const known = !!registry[mention.token];
         return (
-          <li key={mention.token} className="agent-mention-pill">
+          <li key={`${mention.docId}#${mention.startLine}-${mention.endLine}`} className="agent-mention-pill">
             <button
               type="button"
               className="agent-mention-pill-open"
-              disabled={!known}
-              title={known ? `Open ${title}` : "Typed by hand: found by its title when you send"}
+              title={`Open ${title}`}
               // Keeps focus, and the caret, in the composer.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onOpen(mention.docId)}
@@ -121,7 +103,7 @@ export function MentionPills({ mentions, registry, onOpen, onRemove }: {
               className="agent-mention-pill-remove"
               aria-label={`Remove reference to ${title}`}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onRemove(mention.token)}
+              onClick={() => onRemove(mention)}
             >
               ×
             </button>

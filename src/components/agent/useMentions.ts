@@ -1,22 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  activeMentions,
-  atomicMentionEdit,
-  insertMention,
   mentionQuery,
-  removeMentionFromText,
-  type MentionRegistry,
+  pickMention,
+  sameReference,
 } from "../../lib/agent/mentionToken";
-import { semanticSearch, type SemanticMatch } from "../../services/semantic";
+import { semanticSearch, type ReferenceToken, type SemanticMatch } from "../../services/semantic";
 
 /** How long typing after `@` pauses before the search runs. */
 const SEARCH_DELAY_MS = 80;
 const RESULTS = 8;
+const NO_MENTIONS: ReferenceToken[] = [];
 
 /**
  * The composer's `@` references for the draft of note `noteId`: the menu the
- * writer is typing into, and the tokens the draft holds with what each names.
- * Registries outlive a note switch, as drafts do.
+ * writer is typing into, and the reference pills attached to that note's draft.
+ * Picked pills outlive a note switch, as drafts do, and leave no `@[...]` text
+ * inside the textarea.
  */
 export function useMentions({ draft, caret, noteId, enabled, setDraft, placeCaret }: {
   draft: string;
@@ -30,7 +29,7 @@ export function useMentions({ draft, caret, noteId, enabled, setDraft, placeCare
   const [index, setIndex] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [results, setResults] = useState<{ query: string; matches: SemanticMatch[] } | null>(null);
-  const [registries, setRegistries] = useState<Record<string, MentionRegistry>>({});
+  const [pickedByNote, setPickedByNote] = useState<Record<string, ReferenceToken[]>>({});
   const trigger = enabled ? mentionQuery(draft, caret, dismissedAt) : null;
   const search = trigger ? trigger.query.trim() : null;
   useEffect(() => {
@@ -52,31 +51,40 @@ export function useMentions({ draft, caret, noteId, enabled, setDraft, placeCare
   // The last results stay up while the next search runs, so the list doesn't flicker.
   const matches = trigger ? (results?.matches ?? []) : [];
   const highlighted = Math.min(index, Math.max(0, matches.length - 1));
-  const registry = useMemo(() => (noteId ? registries[noteId] ?? {} : {}), [noteId, registries]);
-  const mentions = useMemo(() => activeMentions(draft, registry), [draft, registry]);
+  const mentions = useMemo(() => (noteId ? pickedByNote[noteId] ?? NO_MENTIONS : NO_MENTIONS), [noteId, pickedByNote]);
   return {
     trigger,
     matches,
     searching: search !== null && results?.query !== search,
     highlighted,
-    registry,
-    /** The references in the draft, in order. */
+    /** The reference pills attached to the current draft, in pick order. */
     mentions,
     highlight: setIndex,
     move: (step: 1 | -1) => setIndex((highlighted + step + matches.length) % matches.length),
     pick: (at: number) => {
       const match = matches[at];
       if (!noteId || !trigger || !match) return;
-      const next = insertMention(draft, trigger, match, registry);
+      const next = pickMention(draft, trigger, match, mentions);
       setDraft(next.text);
-      setRegistries((previous) => ({ ...previous, [noteId]: next.registry }));
+      setPickedByNote((previous) => ({ ...previous, [noteId]: next.mentions }));
       setIndex(0);
+      setDismissedAt(null);
       placeCaret(next.caret);
     },
-    remove: (token: string) => {
-      const next = removeMentionFromText(draft, token);
-      setDraft(next);
-      placeCaret(Math.min(caret, next.length));
+    remove: (target: ReferenceToken) => {
+      if (!noteId) return;
+      setPickedByNote((previous) => ({
+        ...previous,
+        [noteId]: (previous[noteId] ?? NO_MENTIONS).filter((item) => !sameReference(item, target)),
+      }));
+      placeCaret(caret);
+    },
+    clear: (id: string) => {
+      setPickedByNote((previous) => (previous[id]?.length ? { ...previous, [id]: NO_MENTIONS } : previous));
+    },
+    restore: (id: string, saved: ReferenceToken[]) => {
+      if (!saved.length) return;
+      setPickedByNote((previous) => (previous[id]?.length ? previous : { ...previous, [id]: saved }));
     },
     /** Closes the menu for the `@` being typed; another `@` opens it again. */
     dismiss: () => setDismissedAt(trigger?.start ?? null),
@@ -84,14 +92,6 @@ export function useMentions({ draft, caret, noteId, enabled, setDraft, placeCare
     typed: (text: string) => {
       setIndex(0);
       if (!text) setDismissedAt(null);
-    },
-    /** Backspace or Delete on a token takes the whole token. Returns whether it did. */
-    edit: (selectionStart: number, selectionEnd: number, key: "Backspace" | "Delete") => {
-      const edited = atomicMentionEdit(draft, selectionStart, selectionEnd, key);
-      if (!edited) return false;
-      setDraft(edited.text);
-      placeCaret(edited.caret);
-      return true;
     },
   };
 }

@@ -29,7 +29,7 @@ import { completeSkill, invokedSkill, matchSkills, skillQuery } from "../../lib/
 import { SkillMenu, skillOptionId } from "./SkillMenu";
 import { MentionMenu, MentionPills, mentionOptionId } from "./MentionMenu";
 import { useMentions } from "./useMentions";
-import { resolvedReferencesToContext } from "../../lib/agent/mentionToken";
+import { resolvedReferencesToContext, unverifiedReferenceAttached } from "../../lib/agent/mentionToken";
 import { resolveNoteReferences, type ReferenceToken } from "../../services/semantic";
 import { isProjectFileId, openFile } from "../../services/projects";
 import {
@@ -298,16 +298,23 @@ function PermissionModeOverride({
 
 /**
  * What the writer's `@` references go with the message as: each passage's
- * exact lines as they are now. A failed lookup sends the message without them;
- * the agent can still read a token itself.
+ * exact lines as they are now. A pill whose file couldn't be pre-read still
+ * sends its ID and line range so the agent can look it up itself.
  */
 async function referencesContext(tokens: ReferenceToken[]): Promise<{ attached?: AttachedContext[]; reads?: ContextRead[] }> {
   if (!tokens.length) return {};
   try {
     const resolved = await resolveNoteReferences(tokens);
-    return resolved.length ? resolvedReferencesToContext(resolved) : {};
+    if (!resolved.length) return { attached: tokens.map(unverifiedReferenceAttached) };
+    const found = resolvedReferencesToContext(resolved);
+    const resolvedTokens = new Set(resolved.map((item) => item.token));
+    const missing = tokens.filter((token) => !resolvedTokens.has(token.token)).map(unverifiedReferenceAttached);
+    return {
+      attached: [...found.attached, ...missing],
+      ...(found.reads.length ? { reads: found.reads } : {}),
+    };
   } catch {
-    return {};
+    return { attached: tokens.map(unverifiedReferenceAttached) };
   }
 }
 
@@ -339,7 +346,6 @@ export function AgentPanel({
     return () => window.removeEventListener("keydown", open);
   }, []);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const composerBox = useRef<HTMLDivElement>(null);
   // The `/` skill and `@` reference menus: where the caret is, which row is
   // highlighted, and whether they're closed until the writer types again
   // (blur, or Escape on the skill menu). Escape on an `@` closes that one `@`.
@@ -603,7 +609,11 @@ export function AgentPanel({
       if (!(await agent.steer(text))) setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
       return;
     }
-    const restore = () => setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
+    mention.clear(id);
+    const restore = () => {
+      setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
+      mention.restore(id, references);
+    };
     if (!references.length) {
       await deliver(text, restore, { skill });
       return;
@@ -1132,8 +1142,8 @@ export function AgentPanel({
               Try again
             </button>
           )}
-          {/* Work on the whole note; a highlight brings its own actions instead. */}
-          {!waiting && !draft && !offer && !reason && !selectionSummary && (
+          {/* Work on the whole note; a highlight or reference brings its own focus instead. */}
+          {!waiting && !draft && !mention.mentions.length && !offer && !reason && !selectionSummary && (
             <>
               <AgentActions actions={noteActions} label="Work on the whole note"
                 busy={sending || (running && !agent.companionChecking)} />
@@ -1148,10 +1158,9 @@ export function AgentPanel({
               )}
             </>
           )}
-          <div ref={composerBox} className="agent-panel-input-wrap" data-holding={selectionSummary ? "" : undefined}>
+          <div className="agent-panel-input-wrap" data-holding={selectionSummary || mention.mentions.length ? "" : undefined}>
             {typedSkill !== null && (
               <SkillMenu
-                anchor={composerBox.current}
                 id={skillListId}
                 skills={skillMatches}
                 query={typedSkill}
@@ -1165,7 +1174,6 @@ export function AgentPanel({
             )}
             {mention.trigger !== null && (
               <MentionMenu
-                anchor={composerBox.current}
                 id={mentionListId}
                 query={mention.trigger.query}
                 matches={mention.matches}
@@ -1186,10 +1194,10 @@ export function AgentPanel({
                 compact={!!draft.trim()}
               />
             )}
-            <MentionPills mentions={mention.mentions} registry={mention.registry} onOpen={openReference} onRemove={mention.remove} />
+            <MentionPills mentions={mention.mentions} onOpen={openReference} onRemove={mention.remove} />
             <textarea
               ref={composer}
-              rows={selectionSummary ? 2 : 3}
+              rows={selectionSummary || mention.mentions.length ? 2 : 3}
               aria-label="Message agent"
               aria-haspopup="listbox"
               aria-autocomplete="list"
@@ -1206,7 +1214,9 @@ export function AgentPanel({
                     ? "Steer the agent…"
                     : selectionSummary
                       ? "Ask about this passage…"
-                      : "Ask or describe an edit…"
+                      : mention.mentions.length
+                        ? (mention.mentions.length === 1 ? "Ask about this reference…" : "Ask about these references…")
+                        : "Ask or describe an edit…"
               }
               value={draft}
               readOnly={!currentNote}
@@ -1237,13 +1247,6 @@ export function AgentPanel({
                     event.preventDefault();
                     event.stopPropagation();
                     mention.dismiss();
-                    return;
-                  }
-                }
-                if (!composing && (event.key === "Backspace" || event.key === "Delete")) {
-                  const { selectionStart, selectionEnd } = event.currentTarget;
-                  if (mention.edit(selectionStart, selectionEnd, event.key)) {
-                    event.preventDefault();
                     return;
                   }
                 }

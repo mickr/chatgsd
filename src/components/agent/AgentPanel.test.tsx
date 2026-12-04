@@ -1057,12 +1057,15 @@ describe("referencing a passage with @", () => {
     nextFrame();
   }
 
-  it("searches notes and projects by meaning as the writer types after @", async () => {
+  it("searches notes and projects by meaning inside the composer container as the writer types after @", async () => {
     const input = openPanel();
     await search(input, "Compare @how users sign in");
     expect(calls("semantic_search").slice(-1)[0]?.[1]).toEqual({
       request: { query: "how users sign in", limit: 8, scope: null, project: null, excludeDocId: null },
     });
+    const menu = container.querySelector<HTMLElement>(".agent-panel-input-wrap > .agent-mention-menu")!;
+    expect(menu).not.toBeNull();
+    expect(menu.style.transform).toBe("");
     expect(document.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Semantic matches");
     const [note, file] = options().map((option) => option.textContent);
     expect(note).toBe("HandbookNoteL12–19§ Sign-inEveryone authenticates with the company identity provider.");
@@ -1071,10 +1074,10 @@ describe("referencing a passage with @", () => {
     expect(state.agent.send).not.toHaveBeenCalled();
   });
 
-  it("inserts the highlighted passage as a token and shows it as a pill", async () => {
+  it("strips the @query from the textarea and attaches the passage as a pill", async () => {
     const input = openPanel();
     await pick(input, "Compare @login", 1);
-    expect(input.value).toBe("Compare @[Docs/Spec#L3-L8] ");
+    expect(input.value).toBe("Compare ");
     expect(document.querySelector('[role="listbox"]')).toBeNull();
     const pill = container.querySelector('[aria-label="Referenced passages"] li')!;
     expect(pill.textContent).toBe("@SpecL3–8×");
@@ -1085,14 +1088,11 @@ describe("referencing a passage with @", () => {
     expect(container.querySelector('[aria-label="Referenced passages"]')).toBeNull();
   });
 
-  it("removes a whole token with one Backspace", async () => {
+  it("shows a reference-aware placeholder when a pill is attached to an empty draft", async () => {
     const input = openPanel();
-    await pick(input, "See @sign");
-    expect(input.value).toBe("See @[Handbook#L12-L19] ");
-    const end = "See @[Handbook#L12-L19]".length;
-    input.setSelectionRange(end, end);
-    key(input, "Backspace");
-    expect(input.value).toBe("See ");
+    await pick(input, "@sign");
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("Ask about this reference…");
   });
 
   it("closes on Escape for that @ only, keeping the draft and the composer's focus", async () => {
@@ -1115,7 +1115,7 @@ describe("referencing a passage with @", () => {
     expect(calls("semantic_search")).toEqual([]);
   });
 
-  it("sends the referenced passage's live lines with the message", async () => {
+  it("sends the referenced passage's live lines with the clean message and clears the pill", async () => {
     const input = openPanel();
     await pick(input, "Tighten @sign");
     type(input, `${input.value}against the policy`);
@@ -1127,23 +1127,30 @@ describe("referencing a passage with @", () => {
       }],
     });
     const [prompt, , , sent] = vi.mocked(state.agent.send as (...args: unknown[]) => unknown).mock.calls[0] as [string, unknown, unknown, { attached: { noun: string; title: string }[]; reads: { input: { tool: string }; output: string }[] }];
-    expect(prompt).toContain("Tighten @[Handbook#L12-L19] against the policy");
+    expect(prompt).toContain("User instruction:\n\nTighten against the policy");
+    expect(prompt).not.toContain("Tighten @[Handbook");
     expect(sent.attached).toEqual([expect.objectContaining({ noun: "L14–21", title: "Handbook › Sign-in" })]);
     expect(sent.reads[0].input.tool).toBe("resolve_reference");
     expect(sent.reads[0].output).toContain("Lines 14-21 of 40\n\n14: ## Sign-in");
     expect(input.value).toBe("");
+    expect(container.querySelector('[aria-label="Referenced passages"]')).toBeNull();
   });
 
-  it("still sends when the references can't be read", async () => {
+  it("still sends the pill's file and line range when pre-reading fails, and restores pills if send fails", async () => {
     resolveFails = true;
     const input = openPanel();
     await pick(input, "Tighten @sign");
+    vi.mocked(state.agent.send as () => Promise<boolean>).mockResolvedValueOnce(false);
     await send();
-    const sent = vi.mocked(state.agent.send as (...args: unknown[]) => unknown).mock.calls[0][3] as Record<string, unknown>;
+    expect(input.value).toBe("Tighten ");
+    expect(container.querySelector('[aria-label="Referenced passages"] li')?.textContent).toBe("@Handbook§ Sign-inL12–19×");
+
+    await send();
+    const sent = vi.mocked(state.agent.send as (...args: unknown[]) => unknown).mock.calls[1][3] as { attached?: { noun: string; title: string }[]; reads?: unknown };
     expect(sent.reads).toBeUndefined();
-    expect(sent.attached).toBeUndefined();
-    expect(state.agent.send).toHaveBeenCalledOnce();
+    expect(sent.attached).toEqual([expect.objectContaining({ noun: "L12–19", title: "Handbook › Sign-in" })]);
     expect(input.value).toBe("");
+    expect(container.querySelector('[aria-label="Referenced passages"]')).toBeNull();
   });
 });
 
