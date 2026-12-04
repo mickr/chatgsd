@@ -1146,3 +1146,26 @@ describe("referencing a passage with @", () => {
     expect(input.value).toBe("");
   });
 });
+
+it("keeps the writer's highlight and the note's title while a background check-in reads a newly opened note", () => {
+  // A read-only check-in keeps the conversation's earlier context, which a note just opened doesn't have.
+  const note = new Editor({ element: document.createElement("div"),
+    extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges], content: "<p>A blue boat.</p>" });
+  onTestFinished(() => note.destroy());
+  note.storage.scratchDocument.noteId = "note";
+  note.commands.setTextSelection({ from: 3, to: 7 });
+  state.agent.editor = note;
+  state.agent.conversation = { runId: "check-in", items: [], context: null };
+  state.agent.companionChecking = true;
+  openPanel();
+
+  const card = container.querySelector(".agent-selection-card")!;
+  expect(card).not.toBeNull();
+  expect(card.getAttribute("aria-label")).toBe("Selected passage");
+  const actions = [...card.querySelectorAll<HTMLButtonElement>(".agent-selection-card button")]
+    .filter((button) => button.title !== "Show in note" && button.getAttribute("aria-label") !== "Clear selection");
+  expect(actions.length).toBeGreaterThan(0);
+  expect(actions.every((button) => !button.disabled)).toBe(true);
+  expect(container.textContent).toContain("Note");
+  expect(container.textContent).not.toContain("No note selected");
+});

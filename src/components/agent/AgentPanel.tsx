@@ -361,11 +361,14 @@ export function AgentPanel({
   const [pointerReplay, setPointerReplay] = useState(0);
   const offerInTranscript = useMemo(() => !!agent.writingOffer && hasWritingOfferCard(conversation.items, agent.writingOffer.id), [conversation.items, agent.writingOffer?.id]);
   const running = conversation.runId !== null;
-  const contextTitle = running
+  // A background check-in keeps the conversation's earlier context (none on a
+  // note just opened), so only the writer's own run owns the title and passage.
+  const writerRun = running && !agent.companionChecking;
+  const contextTitle = writerRun
     ? conversation.context?.noteTitle
     : currentNote?.title;
-  const hasRunSelection = running && !!conversation.context?.selection;
-  const selectionSummary = running && !hasRunSelection ? null : selection;
+  const hasRunSelection = writerRun && !!conversation.context?.selection;
+  const selectionSummary = writerRun && !hasRunSelection ? null : selection;
   const draft = currentNote ? (drafts[currentNote.id] ?? "") : "";
   const codexReady = status?.status === "ready";
   const antigravityReady = !!agent.antigravityEnabled && agent.antigravityStatus?.status === "ready";
@@ -1175,11 +1178,11 @@ export function AgentPanel({
             {selectionSummary && (
               <SelectionCard
                 summary={selectionSummary}
-                running={running}
+                running={writerRun}
                 onReveal={revealSelection}
                 onClear={clearSelection}
                 actions={selectionActions}
-                busy={sending || agent.companionChecking}
+                busy={sending}
                 compact={!!draft.trim()}
               />
             )}
