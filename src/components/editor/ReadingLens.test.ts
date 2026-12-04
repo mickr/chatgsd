@@ -176,4 +176,51 @@ describe("ReadingLens ProseMirror plugin", () => {
       { x: 120, y: 85 },
     );
   });
+
+  it("draws role tints alongside meaning underlines, ranks missing > unknown > found > role > meaning, and drops edited role marks", () => {
+    const first = "First paragraph sets context for readers.";
+    const second = "Main thesis carries the whole note forward.";
+    const { editor, element } = createEditor(`<p>${first}</p><p>${second}</p>`);
+    const secondFrom = 1 + first.length + 2;
+    const secondTo = secondFrom + second.length;
+
+    setReadingLensMarks(editor, [
+      {
+        from: secondFrom,
+        to: secondTo,
+        mark: { kind: "meaning", block: 1, start: 0, end: second.length, label: "claim", certainty: "solid" },
+      },
+      {
+        from: secondFrom,
+        to: secondTo,
+        mark: { kind: "role", block: 1, start: 0, end: second.length, role: "main", certainty: "solid" },
+      },
+      {
+        from: secondFrom,
+        to: secondFrom + 4,
+        mark: { kind: "backing", block: 1, start: 0, end: 4, specific: "Main", verdict: "found", readId: "r1" },
+      },
+    ]);
+
+    expect(element.querySelector(".lens-mark.lens-role-main-solid")).not.toBeNull();
+    expect(element.querySelector(".lens-mark.lens-claim-solid")).not.toBeNull();
+    // Found outranks role, role outranks meaning.
+    expect(lensMarkAt(editor.state, secondFrom + 1)?.mark).toMatchObject({ kind: "backing", verdict: "found" });
+    expect(lensMarkAt(editor.state, secondFrom + 10)?.mark).toMatchObject({ kind: "role", role: "main" });
+
+    // Editing another paragraph keeps the role mark mapped in place.
+    editor.view.dispatch(editor.state.tr.insertText("Added ", 1));
+    const shiftedRole = readingLensKey
+      .getState(editor.state)!
+      .marks.find((entry) => entry.mark.kind === "role");
+    expect(shiftedRole).toBeDefined();
+    expect(editor.state.doc.textBetween(shiftedRole!.from, shiftedRole!.to)).toBe(second);
+
+    // Editing inside the role sentence drops the role mark and its decoration immediately.
+    editor.view.dispatch(editor.state.tr.insertText("really ", shiftedRole!.from + 12));
+    expect(
+      readingLensKey.getState(editor.state)!.marks.some((entry) => entry.mark.kind === "role"),
+    ).toBe(false);
+    expect(element.querySelector(".lens-role-main-solid")).toBeNull();
+  });
 });

@@ -13,6 +13,7 @@ import { mod } from "../../lib/platform";
 import * as cliService from "../../services/cli";
 import type { CliStatus } from "../../services/cli";
 import {
+  DEFAULT_LENS_LABELLER,
   DEFAULT_PERMISSION_MODE,
   PERMISSION_MODES,
   errorMessage,
@@ -20,6 +21,7 @@ import {
   parsePermissionMode,
   permissionModeInfo,
   researchBriefDefault,
+  type LensLabeller,
   type PermissionMode,
 } from "../../services/agent";
 
@@ -509,6 +511,158 @@ function InternetAccessSettings() {
   );
 }
 
+function formatDownloadMb(bytes: number): string {
+  return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
+}
+
+const LENS_LABELLER_OPTIONS: ReadonlyArray<{
+  id: LensLabeller;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "assisted",
+    label: "Vote, settled by the local model",
+    description:
+      "Needs Engine Room. Three runs label each sentence and the local model decides where they disagree. Until the model is installed this is the plain vote.",
+  },
+  {
+    id: "vote",
+    label: "Three-run vote",
+    description: "Needs Engine Room. Three runs label each sentence and the label they share wins.",
+  },
+  {
+    id: "local",
+    label: "Local model only",
+    description:
+      "Needs only the model. Works offline, is less accurate and leaves more sentences unmarked.",
+  },
+];
+
+function ReadingLensSettingsCard() {
+  const agent = useAgent();
+  const modelStatus = agent.lensModelStatus ?? null;
+  const installed = Boolean(modelStatus?.installed);
+  const loading = Boolean(agent.lensModelLoading);
+  const installing = Boolean(agent.lensModelInstalling);
+  const removing = Boolean(agent.lensModelRemoving);
+  const progress = agent.lensModelProgress ?? null;
+  const error = agent.lensModelError ?? null;
+  const labeller: LensLabeller = agent.lensLabeller ?? DEFAULT_LENS_LABELLER;
+  const downloadSize = modelStatus ? ` ${formatDownloadMb(modelStatus.archiveBytes)} download.` : "";
+
+  const statusLabel = installing
+    ? "Downloading…"
+    : removing
+      ? "Removing…"
+      : loading && !modelStatus
+        ? "Checking…"
+        : installed
+          ? "Installed"
+          : error
+            ? "Failed"
+            : "Not installed";
+
+  return (
+    <div className="mt-4 rounded-[10px] border border-border p-4 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-medium">Reading lens</h3>
+        <span className="text-xs text-text-muted">{statusLabel}</span>
+      </div>
+
+      {installing && (
+        <div className="space-y-2" role="status" aria-live="polite">
+          <div className="flex items-center gap-2 text-xs text-text-muted">
+            <SpinnerIcon className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span>{progress?.detail ?? "Downloading reading lens model…"}</span>
+          </div>
+          {typeof progress?.percent === "number" && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-muted">
+              <div
+                className="h-full bg-accent transition-[width] duration-150"
+                style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {!installing && error && (
+        <p role="alert" className="text-xs text-red-500">
+          {error}
+        </p>
+      )}
+
+      {!installing && !installed && (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-text-muted leading-relaxed">
+            A small model that runs on this Mac and settles the sentences the three runs disagree on.{downloadSize}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={removing}
+            onClick={() => {
+              void agent.installLensModel?.();
+            }}
+          >
+            {error ? "Retry" : "Install"}
+          </Button>
+        </div>
+      )}
+
+      {!installing && installed && (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-text-muted leading-relaxed">
+            {modelStatus?.source === "override"
+              ? "Using local model from CHATGSD_LENS_MODEL_DIR."
+              : `Local model installed (version ${modelStatus?.version ?? "1"}).`}
+          </p>
+          {modelStatus?.source !== "override" && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={removing}
+              onClick={() => {
+                void agent.removeLensModel?.();
+              }}
+            >
+              {removing ? "Removing…" : "Remove"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      <fieldset className="pt-3 border-t border-border border-dashed space-y-2">
+        <legend className="text-xs font-medium">Sentence labeller</legend>
+        {LENS_LABELLER_OPTIONS.map((option) => {
+          const disabled = option.id === "local" && !installed;
+          return (
+            <label
+              key={option.id}
+              className={`flex items-start gap-2.5 text-xs ${disabled ? "opacity-50" : "cursor-pointer"}`}
+            >
+              <input
+                type="radio"
+                name="lens-labeller"
+                value={option.id}
+                checked={labeller === option.id}
+                disabled={disabled}
+                onChange={() => agent.setLensLabeller?.(option.id)}
+                className="mt-0.5"
+              />
+              <span className="space-y-0.5 leading-relaxed">
+                <span className="block font-medium text-text">{option.label}</span>
+                <span className="block text-text-muted">{option.description}</span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+    </div>
+  );
+}
+
 export function ToolsSettingsSection() {
   const [cli, dispatchCli] = useReducer(cliReducer, cliInitialState);
   const agent = useAgent();
@@ -525,6 +679,7 @@ export function ToolsSettingsSection() {
 
   useEffect(() => { void agent.refreshStatus(); }, [agent.refreshStatus]);
   useEffect(() => { void agent.refreshEngineRoomStatus(true); }, [agent.refreshEngineRoomStatus]);
+  useEffect(() => { void agent.refreshLensModelStatus?.(); }, [agent.refreshLensModelStatus]);
 
   const handleInstallCli = async () => {
     dispatchCli({ type: "operating" });
@@ -571,6 +726,7 @@ export function ToolsSettingsSection() {
               void agent.refreshStatus();
               if (agent.antigravityEnabled) void agent.refreshAntigravityStatus?.();
               void agent.refreshEngineRoomStatus(true);
+              void agent.refreshLensModelStatus?.();
             }}
           >
             Refresh
@@ -619,6 +775,7 @@ export function ToolsSettingsSection() {
         </div>
         <FollowAlongSettings />
         <InternetAccessSettings />
+        <ReadingLensSettingsCard />
       </section>
 
       {/* CLI Tool (macOS only) */}

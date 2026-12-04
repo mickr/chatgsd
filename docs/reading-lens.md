@@ -257,6 +257,92 @@ Standing design: code for what is exact; Jev picks the vocabulary; Flash labels;
 
 Still one judge, and the same judge wrote the definitions and Jev's questions.
 
+## Sixth test: tuning the prompts against evals, December 4, 2026
+
+Setup: `evals/reading-lens/`, thirteen synthetic notes with written answers (ten for tuning, three held out), scored on DeepSeek Flash at five repeats per note. Two baseline measurements differed by 0.008, so a change had to move the score by more than about 0.02 to count. One change per measurement, kept or reverted. Then the same prompts were run over 18 real meeting notes pulled from Engine Room (663 sentences, kept outside the repository), which have no answer key.
+
+| | Before | After |
+|---|---|---|
+| Labels, tuning notes, single run | 0.943 | 0.994 |
+| Labels, tuning notes, after the three-run vote | 0.945 | 0.997 |
+| Labels, held-out notes, single run (36 runs each) | 0.951 | 0.980 |
+| Real notes: action items with a named owner labelled commitment | 31 of 47 | 45 of 47 |
+| Real notes: sentences where all three runs agree | 67% to 74% | 66% |
+| Roles, tuning notes, after the vote | 0.885 | 0.895 |
+| Roles, held-out notes, after the vote | 0.877 | 0.964 |
+| Roles, main point missed after the vote, tuning notes | 18 of 200 | 7 of 200 |
+| Time for a whole note, median | 0.7 s labels, 0.3 s roles | unchanged |
+
+The label "before" is 0.943, not the 0.965 first measured: three examples in the label prompt had been copied from eval notes, and replacing them cost 0.022. That was the first change.
+
+What was kept:
+
+- **Assumption**: the definition names its openers (since, because, given that, assuming) and says the sentence stays an assumption when it goes on to conclude or instruct. Missed assumptions went from 10 of 50 runs to 1.
+- **Padding**: now includes pleasantries, general remarks that would fit any document on the subject, and verdicts with nothing specific in them. 0.960 to 0.989.
+- **Commitment**, found on the real notes: a task with its owner named after it ("Send the contract (Dana)") or before it ("Dana to send the contract") is a commitment. Meeting notes write nearly every action item this way, and a third of them were being called recommendations.
+- **The roles vote**, a code change. A sentence two runs marked under different names (key fact in one, cornerstone in another) used to get nothing, and a key fact needed all three runs. Now two runs that mark a sentence keep it. This was scored offline on saved runs and held on the notes it was not designed on.
+
+What the real notes overturned: removing the `sure` field from the label answer. The app never reads it, the synthetic score held without it, and a note came back about 60 ms sooner. On the real notes three-run agreement fell from about 70% to 61–64%, so the field is back. Writing it seems to make the model commit.
+
+What was tried on the roles prompt and reverted, seven changes in all: dropping the `supporting` role (supporters got promoted instead), a budget for key facts, a stricter definition of the main point, choosing the main point first in a list-per-role answer, writing a one-sentence gist first, a rule separating cornerstone from key fact, and a worked example. The worked example looked best on the tuning notes (0.886 to 0.917 per run, over-marking 30 cases to 3) and was worse on the held-out notes (0.950 to 0.900), so it went too. The roles prompt is unchanged.
+
+What the real notes look like through the lens: 90% of sentences get a label, because terse meeting bullets are nearly all facts, tasks or decisions (recommendation 191, support 179, commitment 108, claim 85; padding 8). With that much marked, the labels say less than they do on prose. Roles mark 18% of sentences, and a main point survives the vote in 16 of 18 notes. Run-to-run disagreement on these notes is mostly a fact being labelled support in one run and nothing in another.
+
+Across models with the final prompts on the synthetic notes, GLM and Kimi label about as well as Flash (0.99 on the tuning notes) and take three to four times as long for a note. Flash stays the default.
+
+Limits: the scored notes are synthetic and short, the expected roles are one reader's, and three held-out notes is a small check. The real notes have no answer key, so they show consistency and one checkable pattern, not accuracy. The incident note's expected main point is disputed by all three models in the same way, which may be the answer key and not the models.
+
+## Seventh test: real notes with an answer key, December 4, 2026
+
+Goal: 90% of sentences in real notes labelled the way a careful reader would. Setup: the 18 Engine Room meeting notes from the sixth test (663 sentences, kept outside the repository) with a hand-written key, one row per sentence listing the labels a reader would accept. 252 sentences accept two, because a terse bullet often reads as either a fact or a judgement. The key was written before looking at what the lens said. Nine notes are for tuning (337 sentences) and nine are held out (326); only totals were read for the held-out nine. Scored by `evals/reading-lens/keyed.mjs`.
+
+| Held-out notes, after the vote | Share of sentences right |
+|---|---|
+| Prompts as the sixth test left them, majority vote | 81% to 85% (four runs) |
+| Fragment rule in the prompt, majority vote | 85.6% to 89.6% (six runs) |
+| Fragment rule and the new vote | 90.8%, 94.5%, 93.6%, 93.6% (four fresh runs) |
+
+On the tuning notes the same three steps read 84% to 86%, 90% to 91%, and 92.0% to 93.8%. A single run is right 85% to 90% of the time, and all three runs agree on 74% to 78% of sentences, up from 66%.
+
+Two changes got there:
+
+- **A fragment rule in the label prompts.** Notes are fragments and bullet points. The prompt now says to label a fragment as the sentence it stands for, that a line stating how things are, what happened or what was agreed is support however short, and that padding and assumption are not for flatly stated facts. Before it, the model left such lines unlabelled or called them claims.
+- **The vote** (`settle_label` in `lens.rs`). A label two runs share still wins. When no two runs share one, the first ordinary label any run gave is kept, in the order recommendation, support, claim, commitment; a rarer label (assumption, hedge, question, padding) still needs two runs. The old vote dropped every sentence without a two-run majority, and on these notes the usual split is one run saying support and two saying nothing. The rule was chosen on the tuning notes and the synthetic notes from five candidates, then checked once on saved held-out runs (87.4% and 89.3% became 92.3% twice) before the fresh runs above. Scored on the same runs, it beats the majority vote by 3 to 7 points on the held-out notes.
+
+A label that won on a split now draws dotted even when only one run gave it, so the popover says the passes did not all agree instead of naming a count. How often each kind is right on the tuning notes: all three runs 96% to 97%, two of three 83% to 88%, one of three 80% to 85%.
+
+The synthetic notes did not move: the tuning notes score 0.997 after the vote (0.994 with the majority vote on the same runs) and the held-out ones 0.980 for a single run, 0.989 after the vote. Time for a note is unchanged; the vote costs nothing and the prompt grew by one paragraph.
+
+What was tried with a local model: Inkling 2 Mini on this Mac's oMLX server. It always reasons before answering. Six request settings were tried and the lowest still spent 175 reasoning tokens and 2.6 s on three sentences, against 0.7 s for a whole note on the gateway, so it cannot be the labeller. As a tie-breaker asked only about sentences the three runs split on, it raised the tuning notes from 92.3% to 94.1% and from 92.0% to 93.5%, and the held-out notes from 93.6% to 94.5%, at a median of 2.5 s for each split sentence, one at a time. A fifth to a third of sentences split, so that is minutes for a long note to move it about one point. Not adopted.
+
+What was tried with a model trained for the job (`evals/reading-lens/distil/`, which also explains the method): a 33M-parameter encoder, bge-small, fine-tuned to copy the three-run vote on 2,000 sentences from 57 more real meeting notes and 12,800 from 300 synthetic notes, with the runs' disagreement kept as soft labels. Settings were chosen on the tuning notes and the held-out notes were read once. Alone it is right on 85.6% to 88.0% of held-out sentences (86.8% with three copies averaged), which is one run of the hosted model (85.2% to 89.6%) and about six points under the vote, at 5 ms a sentence on CPU and 134 MB of weights. Settling split votes with it reads 93.3% to 94.1% against 92.8% for the vote alone, the same point the larger local model bought. The tuning notes had said 90% to 92% alone; they were used to pick the model, the weighting and the epoch, and flattered it by about four points. Trained on the 337 keyed sentences alone, nothing passed 72%, and 2,000 real sentences were worth as much as 12,800 synthetic ones. Not in the app: at 87% alone it does not replace the vote, and more real notes are what would move it.
+
+An action-item pattern matcher ("Task (Owner)", "Owner to task") added nothing once the prompt handled those lines.
+
+Limits: one reader wrote the key, and 38% of sentences accept two labels. Counting only the first label listed, the held-out notes score 80% to 84%. The misses left are mostly claim against support, which is the same ambiguity. All 18 notes are meeting summaries from one source, the held-out totals have now been read about a dozen times, and runs of the same prompt differ by up to four points, so 90.8% and 94.5% are the same result. The research vocabulary's fallback order (`reported` beside support, `concluded` beside claim) follows from the general one and was not measured.
+
+## Eighth test: toward 95%, December 4, 2026
+
+Setup as the seventh test, with a target of 95% on the held-out notes. Details and the method are in `evals/reading-lens/distil/README.md`.
+
+- **The teacher's ceiling.** A vote over nine or more saved runs reads 92% on the tuning notes and 94.5–94.8% on the held-out ones. Past six runs nothing improves: what is left is sentences the model labels the same way every time and the key does not accept.
+- **Prompt.** The fragment paragraph now says a statement is not an assumption because it goes on to say what follows or what someone needs, and that a line naming a topic, scope or date is not padding. Single runs rose from 85.2–89.6% to 89.8–91.6% on the held-out notes; the vote stayed where it was (93.1% to 93.6%), since it was already outvoting those mistakes. The research prompt's fragment paragraph had named `support`, a label that vocabulary lacks; it now says `reported`. One synthetic row regressed (a pleasantry read as a fact).
+- **Local model.** Retrained with 5,134 more sentences from notes written up from 43 Hex transcripts: no gain alone (87.1% held-out), and weighting those notes like real ones lost two points on the tuning notes.
+- **Combined.** When the three runs split, the local model picks among the labels they gave. Over five three-run votes on the held-out notes: 92.9–95.7%, mean 94.7%, against 93.6% for the vote alone. This was measured offline, with three copies of the model averaged; the ninth test covers what shipped.
+
+The lens and the key now disagree on 41 of 663 sentences, mostly claim against support on terse bullets. `evals/reading-lens/review.mjs` writes those rows out for a second reader. The key is one person's, and the remaining gap to 95% is inside what two readers would dispute.
+
+## Ninth test: shipping the local model, December 4, 2026
+
+One copy of the model ships, downloaded by the app on request and run with `candle`. Method and the export script are in `evals/reading-lens/distil/README.md`.
+
+- **What the weights give away.** No sentence can be read back out of a classifier, but its word table has one row per word piece and training moves only the rows of word pieces that occur in the training notes. Subtracting the public `bge-small` table from the trained one picked out all 10,086 training word pieces and nothing else, names included. The shipped model carries the public word table instead. On the tuning notes that changed one answer in 337.
+- **Which copy.** Averaging the three copies' weights into one was no better on the tuning notes. With the public word table, the copy that settled the tuning notes best (95.5%) ships, with 0.8 as the confidence from which its own label draws solid (97.9% right there on the tuning notes).
+- **Held-out notes, read once for this copy.** The vote settled by the model: 94.7%, the mean of five three-run votes, against 93.6% for the vote alone. The model alone, marking at 0.5 confidence or more: marks 87% of sentences and 90.1% of those marks are right; 94.1% of the solid ones and 82.5% of the dotted ones.
+- **The port.** The Rust runtime matches PyTorch to 0.000002 on the 44 parity sentences that travel with the model. A batch of 12 sentences takes 60 ms in a release build.
+
+The assisted mode is the default and is worth about one point over the vote. The model alone is the offline option and is the weaker one.
+
 ## Open questions
 
 - Should pages the research role opened count as backing? They're fetched by the app, but chosen by a model.
@@ -271,16 +357,18 @@ Note-editor reading lens (ProseMirror inline decorations on the open note; no le
 
 - Document blocks and sentence offsets: `src/lib/agent/lens/types.ts`, `src/lib/agent/lens/blocks.ts`, `src/lib/agent/lens/docBlocks.ts` (extracts prose paragraphs everywhere, including lists, blockquotes, and table cells; skips headings, code blocks, frontmatter, and block math; maps UTF-16 offsets to document positions via binary search).
 - Backing checks against `mcp_call` and `context_read` outputs: `src/lib/agent/lens/backing.ts` (reusing `SOURCE_READS` and `plain` from `src/lib/agent/citations.ts`).
-- Three-run meaning labeller and majority vote: `src-tauri/src/agent/lens.rs` (`lens_label` command on Engine Room's default fast model) and `src/lib/agent/lens/meaning.ts` (per-sentence `(vocabulary, sentence)` cache capped at 4,000 entries, batching up to 12 uncached sentences with the 4 preceding sentences of the note as context, document-based vocabulary selection, certainty mapping).
-- Editor plugin, lifecycle component, toolbar toggle, summary strip, click popover with **Check it**, and styles: `src/components/editor/ReadingLens.ts`, `src/components/editor/NoteReadingLens.tsx`, `src/components/editor/NoteLensPopover.tsx`, `src/components/editor/Editor.tsx`, `src/components/agent/lens/LensSummary.tsx`, `.ProseMirror .lens-*` rules in `src/App.css`, and per-folder settings (`agentReadingLens`, `agentLensLabels`) in `src/types/note.ts`, `src-tauri/src/lib.rs`, and `src/context/AgentContext.tsx`.
+- Three-run meaning labeller, local classifier, and installer: `src-tauri/src/agent/lens.rs` (`lens_label` command with `"vote"`, `"assisted"` default, and `"local"` modes), `src-tauri/src/agent/lens_model/` (Candle CPU runtime loading the fine-tuned `bge-small` model lazily from `{APP_DATA}/agent/lens/model/1/` or `CHATGSD_LENS_MODEL_DIR`, plus on-demand installer commands `lens_model_status`, `lens_model_install`, `lens_model_remove` with SHA-256 verification and `lens:model-progress` events), `src/lib/agent/lens/meaning.ts` (per-sentence `(vocabulary, labeller, modelInstalled, sentence)` cache capped at 4,000 entries, batching up to 12 uncached sentences with the 4 preceding sentences of the note as context, document-based vocabulary selection, certainty mapping), and the Reading lens block in `src/components/settings/ToolsSettingsSection.tsx`. In `"assisted"` mode (the default), unanimous runs keep `settle_label`'s answer and split general-vocabulary sentences are settled by the local model picking among the labels at least one run gave (falling back to the plain vote when the model is absent, for `research` notes, or on inference errors); in `"local"` mode the model labels general notes offline using the `solid_at` and `dotted_at` thresholds from `labels.json`.
+- Whole-note structural roles: `lens_roles` in `src-tauri/src/agent/lens.rs`, `src/lib/agent/lens/roles.ts`, and `src/components/editor/useLensRoles.ts` send all sentences of a 5–150 sentence note in one three-pass call through the shared one-at-a-time queue (`src/lib/agent/lens/queue.ts`), caching for the session by the exact sentence list. A sentence keeps a role when two of the three passes gave it one, even under different names (the role two passes share, else `cornerstone` if one said `main`, else `key_fact`); `main` is capped at two and `supporting` never counts. Roles render as soft background tints beneath sentence underlines, appear first on each gutter line and in the summary strip, and stack above a sentence's meaning label in the click popover.
+- Editor plugin, lifecycle component, left-margin gutter overlay, toolbar toggle, summary strip, click popover with **Check it**, and styles: `src/components/editor/ReadingLens.ts`, `src/components/editor/NoteReadingLens.tsx`, `src/components/editor/useLensRoles.ts`, `src/components/editor/LensGutter.tsx`, `src/components/editor/NoteLensPopover.tsx`, `src/components/editor/Editor.tsx`, `src/components/agent/lens/LensSummary.tsx`, `.ProseMirror .lens-*` and `.lens-gutter*` rules in `src/App.css`, and per-folder settings (`agentReadingLens`, `agentLensLabels`, `agentLensLabeller`) in `src/types/note.ts`, `src-tauri/src/lib.rs`, and `src/context/AgentContext.tsx`.
+- `LensGutter` portals right-aligned, underline-colour-matched labels into `[data-editor-scroll]` for each visible line (plus one screen either side) that starts a marked sentence or holds an unbacked/unchecked figure, clicking through to that line's first mark popover. When the left margin is too narrow it reserves `.ProseMirror` padding via `data-lens-gutter`, and it hides while the argument map ("How I got here") is open, in source mode, or when printing.
 - `NoteReadingLens` mounts its plugin only while the lens is on and not in source mode. With the lens off, the editor registers no plugin and does no lens work.
 
 Rules the build settled:
 
 - A figure, date, or quotation the writer gave in their own messages is left unmarked. No read could vouch for it, and marking it would be a false alarm.
 - "Not found" means not in what the agent read from connected services (`mcp_call`, `context_read`) anywhere in the note's conversation. Research pages and other notes read are not checked.
-- Backing marks recompute on mount, on new conversation reads, and 400 ms after a document edit. Meaning labelling runs only when `agentLensLabels` is on and Engine Room is ready, 1500 ms after the last document edit and 300 ms after scrolling, labelling only uncached sentences in blocks visible in the scroll container, one call at a time.
-- Labels are cached in memory per `(vocabulary, sentence)` for the session only (up to 4,000 entries), so editing one sentence sends only that sentence. Reopening the app labels the note again.
+- Backing marks recompute on mount, on new conversation reads, and 400 ms after a document edit. Meaning labelling runs when `agentLensLabels` is on and either Engine Room is ready or `agentLensLabeller` is `"local"` with the model installed, 1500 ms after the last document edit and 300 ms after scrolling, labelling only uncached sentences in blocks visible in the scroll container, one call at a time. Whole-note roles require Engine Room ready and run under `agentLensLabels` when the lens turns on for a note and 5000 ms after the last edit (never on scroll); while typing, unedited role marks stay mapped in place and any role whose sentence is edited drops until the next pass. Notes over 150 sentences skip role detection and show a one-line notice in the summary strip, and a failed roles call leaves sentence labels intact while showing its error in the summary strip.
+- Labels are cached in memory per `(vocabulary, labeller, modelInstalled, sentence)` for the session only (up to 4,000 entries), so editing one sentence sends only that sentence while switching labeller mode or installing/removing the model relabels cleanly. Reopening the app labels the note again.
 - Clicking a missing figure opens a popover whose **Check it** action sends `Check this against a source: <sentence>` via `agent.send(..., undefined, "coedit")` and opens the agent panel if closed.
 
 Not yet checked in the running app: visual polish of `.ProseMirror .lens-*` underlines, wavy underline rendering, and summary strip spacing in WKWebView across light and dark themes.

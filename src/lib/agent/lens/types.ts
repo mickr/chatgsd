@@ -12,6 +12,10 @@ export type LensLabel =
   | "question"
   | "padding";
 
+export type LensRole = "main" | "cornerstone" | "key_fact";
+
+export type LensSettledBy = "vote" | "model";
+
 /** One stretch of prose as rendered: a paragraph, list item, table cell or blockquote line. */
 export interface LensBlock {
   text: string;
@@ -43,5 +47,14 @@ export type LensMark =
       start: number;
       end: number;
       label: LensLabel;
+      certainty: "solid" | "dotted";
+      settledBy?: LensSettledBy;
+    }
+  | {
+      kind: "role";
+      block: number;
+      start: number;
+      end: number;
+      role: LensRole;
       certainty: "solid" | "dotted";
     };

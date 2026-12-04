@@ -30,6 +30,7 @@ vi.mock("../services/agent", async (importOriginal) => ({
   ...(await importOriginal<typeof agent>()),
   getStatus: vi.fn(),
   getEngineRoomStatus: vi.fn(),
+  getLensModelStatus: vi.fn(),
   engineRoomSignIn: vi.fn(),
   engineRoomSignUpStart: vi.fn(),
   engineRoomSignUpVerify: vi.fn(),
@@ -163,6 +164,12 @@ beforeEach(async () => {
   };
   vi.mocked(agent.getStatus).mockResolvedValue(READY);
   vi.mocked(agent.getEngineRoomStatus).mockResolvedValue(ENGINE_ROOM_SIGNED_OUT);
+  vi.mocked(agent.getLensModelStatus).mockResolvedValue({
+    installed: false,
+    version: "1",
+    source: "none",
+    archiveBytes: 61_477_375,
+  });
   vi.mocked(agent.classifyInlineContext).mockResolvedValue({ intent: "suggest", confidence: 0.95, route: "fast" });
   vi.mocked(agent.reviewWriting).mockResolvedValue({ focus: null, anchor: null, route: "fast" });
   vi.mocked(agent.listModels).mockResolvedValue([{ id: "gpt-x", label: "GPT X" }]);

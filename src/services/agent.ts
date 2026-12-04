@@ -93,6 +93,23 @@ export interface AntigravityInstallProgress {
   detail: string;
   percent: number | null;
 }
+export type LensLabeller = "vote" | "assisted" | "local";
+export const DEFAULT_LENS_LABELLER: LensLabeller = "assisted";
+export const parseLensLabeller = (value: string | null | undefined): LensLabeller =>
+  value === "vote" || value === "assisted" || value === "local"
+    ? value
+    : DEFAULT_LENS_LABELLER;
+export interface LensModelStatus {
+  installed: boolean;
+  version: string;
+  source: "installed" | "override" | "none";
+  archiveBytes: number;
+}
+export interface LensModelProgress {
+  stage: string;
+  detail: string;
+  percent: number | null;
+}
 export const isAntigravityModel = (id: string | null | undefined): boolean =>
   typeof id === "string" && id.startsWith("agy:");
 export const isEngineRoomModel = (id: string | null | undefined): boolean =>
@@ -358,6 +375,15 @@ export const onAntigravityInstallProgress = (
   handler: (progress: AntigravityInstallProgress) => void,
 ) =>
   listen<AntigravityInstallProgress>("antigravity:install-progress", ({ payload }) =>
+    handler(payload),
+  );
+export const getLensModelStatus = () => invoke<LensModelStatus>("lens_model_status");
+export const installLensModel = () => invoke<LensModelStatus>("lens_model_install");
+export const removeLensModel = () => invoke<LensModelStatus>("lens_model_remove");
+export const onLensModelProgress = (
+  handler: (progress: LensModelProgress) => void,
+) =>
+  listen<LensModelProgress>("lens:model-progress", ({ payload }) =>
     handler(payload),
   );
 export const setupComputerPermissions = (permission: ComputerPermission) =>

@@ -1,5 +1,5 @@
 import type { LightThemeId, DarkThemeId } from "../lib/themes";
-import type { PermissionMode } from "../services/agent";
+import type { LensLabeller, PermissionMode } from "../services/agent";
 
 export interface NoteMetadata {
   id: string;
@@ -69,6 +69,8 @@ export interface Settings {
   agentWebAccess?: boolean;
   agentReadingLens?: boolean;
   agentLensLabels?: boolean;
+  /** Unset means "assisted": uses the local model on split votes once installed. */
+  agentLensLabeller?: LensLabeller;
   agentResearchModel?: string;
   agentResearchBrief?: string;
   agentAntigravityEnabled?: boolean;

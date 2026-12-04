@@ -3,6 +3,7 @@ import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { useAgent, type AgentContextValue, type TranscriptItem } from "../../context/AgentContext";
+import { DEFAULT_LENS_LABELLER, type LensLabeller } from "../../services/agent";
 import { SOURCE_READS } from "../../lib/agent/citations";
 import { backingMarks } from "../../lib/agent/lens/backing";
 import {
@@ -19,7 +20,7 @@ import {
   MIN_REPLY_SENTENCES,
   pickVocabulary,
 } from "../../lib/agent/lens/meaning";
-import type { LensLabel, LensMark } from "../../lib/agent/lens/types";
+import type { LensLabel, LensMark, LensRole } from "../../lib/agent/lens/types";
 import {
   LensSummary,
   type LensCounts,
@@ -27,13 +28,16 @@ import {
 } from "../agent/lens/LensSummary";
 import { EyeIcon } from "../icons";
 import { IconButton, Tooltip } from "../ui";
+import { LensGutter } from "./LensGutter";
 import { NoteLensPopover } from "./NoteLensPopover";
 import {
   createReadingLensPlugin,
+  markRank,
   readingLensKey,
   setReadingLensMarks,
   type PositionedMark,
 } from "./ReadingLens";
+import { useLensRoles } from "./useLensRoles";
 
 const BACKING_DEBOUNCE_MS = 400;
 const MEANING_IDLE_MS = 1500;
@@ -43,12 +47,14 @@ const EMPTY_COUNTS: LensCounts = {
   missing: 0,
   unknown: 0,
   found: 0,
+  roles: {},
   meaning: {},
   sentences: 0,
 };
 
 interface PopoverState {
   mark: LensMark;
+  secondaryMark: LensMark | null;
   sentenceText: string;
   x: number;
   y: number;
@@ -76,6 +82,7 @@ function countMarks(
   blocks: readonly DocLensBlock[],
   backing: readonly LensMark[],
   meaning: readonly LensMark[],
+  roles: readonly PositionedMark[],
 ): LensCounts {
   let missing = 0;
   let unknown = 0;
@@ -86,13 +93,18 @@ function countMarks(
     else if (mark.verdict === "unknown") unknown++;
     else found++;
   }
+  const byRole: Partial<Record<LensRole, number>> = {};
+  for (const entry of roles) {
+    if (entry.mark.kind !== "role") continue;
+    byRole[entry.mark.role] = (byRole[entry.mark.role] ?? 0) + 1;
+  }
   const byLabel: Partial<Record<LensLabel, number>> = {};
   for (const mark of meaning) {
     if (mark.kind !== "meaning" || mark.certainty !== "solid") continue;
     byLabel[mark.label] = (byLabel[mark.label] ?? 0) + 1;
   }
   const sentences = blocks.reduce((total, block) => total + block.sentences.length, 0);
-  return { missing, unknown, found, meaning: byLabel, sentences };
+  return { missing, unknown, found, roles: byRole, meaning: byLabel, sentences };
 }
 
 function positionMarks(
@@ -194,6 +206,20 @@ export function NoteReadingLens({
   );
 }
 
+export function canLabelMeaning({
+  labelsAllowed,
+  engineRoomReady,
+  labeller,
+  modelInstalled,
+}: {
+  labelsAllowed: boolean;
+  engineRoomReady: boolean;
+  labeller: LensLabeller;
+  modelInstalled: boolean;
+}): boolean {
+  return labelsAllowed && (engineRoomReady || (labeller === "local" && modelInstalled));
+}
+
 function ActiveNoteReadingLens({
   editor,
   noteId,
@@ -209,7 +235,11 @@ function ActiveNoteReadingLens({
   const itemsKey = useMemo(() => backingItemsKey(conversationItems), [conversationItems]);
   const labelsAllowed = agent.lensLabels;
   const engineRoomReady = agent.engineRoomStatus?.status === "ready";
-  const canLabel = labelsAllowed && engineRoomReady;
+  const labeller = agent.lensLabeller ?? DEFAULT_LENS_LABELLER;
+  const modelInstalled = Boolean(agent.lensModelStatus?.installed);
+  const canLabel = canLabelMeaning({ labelsAllowed, engineRoomReady, labeller, modelInstalled });
+  const canLabelRoles = labelsAllowed && engineRoomReady;
+  const localReady = labeller === "local" && modelInstalled;
   const canCheck =
     !agent.conversation?.runId &&
     !agent.pendingQuestion &&
@@ -223,9 +253,12 @@ function ActiveNoteReadingLens({
   itemsRef.current = conversationItems;
   const canLabelRef = useRef(canLabel);
   canLabelRef.current = canLabel;
+  const labelModeRef = useRef({ labeller, modelInstalled });
+  labelModeRef.current = { labeller, modelInstalled };
   const blocksRef = useRef<DocLensBlock[]>([]);
   const backingRef = useRef<LensMark[]>([]);
   const meaningRef = useRef<LensMark[]>([]);
+  const rolesRef = useRef<PositionedMark[]>([]);
   const docRef = useRef<PMNode | null>(null);
   const loadedForNoteRef = useRef<string | null>(null);
   const lastItemsKeyRef = useRef(itemsKey);
@@ -234,20 +267,30 @@ function ActiveNoteReadingLens({
   const meaningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const syncCounts = useCallback(() => {
+    setCounts(
+      countMarks(blocksRef.current, backingRef.current, meaningRef.current, rolesRef.current),
+    );
+  }, []);
+
   const applyPluginMarks = useCallback(() => {
-    const positioned = positionMarks(blocksRef.current, [
-      ...backingRef.current,
-      ...meaningRef.current,
-    ]);
+    const positioned = [
+      ...positionMarks(blocksRef.current, [
+        ...backingRef.current,
+        ...meaningRef.current,
+      ]),
+      ...rolesRef.current,
+    ];
     setReadingLensMarks(editor, positioned);
-    setCounts(countMarks(blocksRef.current, backingRef.current, meaningRef.current));
-  }, [editor]);
+    syncCounts();
+  }, [editor, syncCounts]);
 
   const recomputeBacking = useCallback(() => {
     if (editor.isDestroyed || !noteMatches(editor, noteId)) {
       blocksRef.current = [];
       backingRef.current = [];
       meaningRef.current = [];
+      rolesRef.current = [];
       docRef.current = null;
       setReadingLensMarks(editor, []);
       setCounts(EMPTY_COUNTS);
@@ -256,7 +299,9 @@ function ActiveNoteReadingLens({
     const doc = editor.state.doc;
     const blocks = blocksInDoc(doc);
     const backing = backingMarks(blocks, itemsRef.current as TranscriptItem[]);
-    const meaning = canLabelRef.current ? cachedMeaningMarks(blocks, pickVocabulary(doc)) : [];
+    const meaning = canLabelRef.current
+      ? cachedMeaningMarks(blocks, pickVocabulary(doc), labelModeRef.current)
+      : [];
     blocksRef.current = blocks;
     backingRef.current = backing;
     meaningRef.current = meaning;
@@ -288,9 +333,10 @@ function ActiveNoteReadingLens({
     }
 
     const vocabulary = pickVocabulary(doc);
+    const mode = labelModeRef.current;
     const visible = visibleBlockIndices(editor, scrollContainerRef?.current ?? null, blocks);
-    if (!hasUncachedSentences(blocks, vocabulary, visible)) {
-      meaningRef.current = cachedMeaningMarks(blocks, vocabulary);
+    if (!hasUncachedSentences(blocks, vocabulary, visible, mode)) {
+      meaningRef.current = cachedMeaningMarks(blocks, vocabulary, mode);
       setMeaningStatus("ready");
       applyPluginMarks();
       return;
@@ -304,6 +350,8 @@ function ActiveNoteReadingLens({
     void labelBlocks(blocks, vocabulary, {
       signal: controller.signal,
       visibleBlocks: visible,
+      labeller: mode.labeller,
+      modelInstalled: mode.modelInstalled,
       onError: (message) => {
         reportedError = message;
       },
@@ -335,7 +383,24 @@ function ActiveNoteReadingLens({
     (hit: PositionedMark, coords: { x: number; y: number }) => {
       if (editor.isDestroyed) return;
       const sentenceText = sentenceAtPos(editor.state.doc, hit.from);
-      setPopover({ mark: hit.mark, sentenceText, x: coords.x, y: coords.y });
+      let secondaryMark: LensMark | null = null;
+      if (hit.mark.kind === "role") {
+        const marks = readingLensKey.getState(editor.state)?.marks ?? [];
+        let best: PositionedMark | null = null;
+        let bestRank = -1;
+        for (const entry of marks) {
+          if (entry.mark.kind !== "meaning") continue;
+          if (entry.from < hit.to && entry.to > hit.from) {
+            const rank = markRank(entry.mark);
+            if (rank > bestRank) {
+              best = entry;
+              bestRank = rank;
+            }
+          }
+        }
+        secondaryMark = best?.mark ?? null;
+      }
+      setPopover({ mark: hit.mark, secondaryMark, sentenceText, x: coords.x, y: coords.y });
     },
     [editor],
   );
@@ -437,7 +502,11 @@ function ActiveNoteReadingLens({
       !editor.isDestroyed &&
       docRef.current === editor.state.doc
     ) {
-      meaningRef.current = cachedMeaningMarks(blocksRef.current, pickVocabulary(editor.state.doc));
+      meaningRef.current = cachedMeaningMarks(
+        blocksRef.current,
+        pickVocabulary(editor.state.doc),
+        { labeller, modelInstalled },
+      );
       applyPluginMarks();
     }
 
@@ -453,7 +522,24 @@ function ActiveNoteReadingLens({
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [editor, noteId, canLabel, scrollContainerRef, applyPluginMarks, scheduleMeaning]);
+  }, [editor, noteId, canLabel, labeller, modelInstalled, scrollContainerRef, applyPluginMarks, scheduleMeaning]);
+
+  const handleRolesUpdated = useCallback(() => {
+    if (loadedForNoteRef.current === noteId && !editor.isDestroyed) {
+      applyPluginMarks();
+    }
+  }, [editor, noteId, applyPluginMarks]);
+
+  const { eligibility: roleEligibility, error: rolesError } = useLensRoles({
+    editor,
+    noteId,
+    canLabel: canLabelRoles,
+    rolesRef,
+    noteMatches,
+    positionMarks,
+    onRolesUpdated: handleRolesUpdated,
+    onSurvivingRolesDropped: syncCounts,
+  });
 
   const handleEnableLabels = useCallback(() => {
     agent.setLensLabels(true);
@@ -470,18 +556,31 @@ function ActiveNoteReadingLens({
     [agent],
   );
 
+  const argumentMapOpen = Boolean(agent.argumentMap);
+
   return (
     <>
       <LensSummary
         counts={counts}
         meaning={meaningStatus}
+        roleEligibility={roleEligibility}
+        rolesError={rolesError}
         labelsAllowed={labelsAllowed}
         engineRoomReady={engineRoomReady}
+        localReady={localReady}
         onEnableLabels={handleEnableLabels}
       />
+      {!argumentMapOpen && (
+        <LensGutter
+          editor={editor}
+          scrollContainerRef={scrollContainerRef}
+          onMarkClick={handleMarkClick}
+        />
+      )}
       {popover && (
         <NoteLensPopover
           mark={popover.mark}
+          secondaryMark={popover.secondaryMark}
           sentenceText={popover.sentenceText}
           x={popover.x}
           y={popover.y}

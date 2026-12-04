@@ -9,6 +9,7 @@ pub mod engineroom;
 pub mod events;
 pub mod expression;
 pub mod lens;
+pub mod lens_model;
 pub mod note_edits;
 pub mod profile;
 pub mod projects;

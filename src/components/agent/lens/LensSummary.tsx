@@ -1,9 +1,12 @@
-import type { LensLabel } from "../../../lib/agent/lens/types";
+import type { RoleEligibility } from "../../../lib/agent/lens/roles";
+import type { LensLabel, LensRole } from "../../../lib/agent/lens/types";
 
 export interface LensCounts {
   missing: number;
   unknown: number;
   found: number;
+  /** Whole-note role marks (both solid and dotted counted), keyed by role. */
+  roles?: Partial<Record<LensRole, number>>;
   /** Solid meaning marks only, keyed by label. */
   meaning: Partial<Record<LensLabel, number>>;
   /** Total labelled-size sentences in the note. */
@@ -44,6 +47,20 @@ function plural(count: number, singular: string, pluralForm: string): string {
 
 export function summaryParts(counts: LensCounts): string[] {
   const parts: string[] = [];
+  const main = counts.roles?.main ?? 0;
+  if (main === 1) {
+    parts.push("main point found");
+  } else if (main > 1) {
+    parts.push(`${main} main points`);
+  }
+  const cornerstones = counts.roles?.cornerstone ?? 0;
+  if (cornerstones > 0) {
+    parts.push(plural(cornerstones, "cornerstone", "cornerstones"));
+  }
+  const keyFacts = counts.roles?.key_fact ?? 0;
+  if (keyFacts > 0) {
+    parts.push(plural(keyFacts, "key fact", "key facts"));
+  }
   if (counts.missing > 0) {
     parts.push(
       plural(counts.missing, "figure not in what was read", "figures not in what was read"),
@@ -68,24 +85,33 @@ export function summaryParts(counts: LensCounts): string[] {
 export function LensSummary({
   counts,
   meaning,
+  roleEligibility,
+  rolesError,
   labelsAllowed,
   engineRoomReady,
+  localReady = false,
   onEnableLabels,
 }: {
   counts: LensCounts;
   meaning: MeaningStatus;
+  roleEligibility?: RoleEligibility;
+  rolesError?: string | null;
   labelsAllowed: boolean;
   engineRoomReady: boolean;
+  localReady?: boolean;
   onEnableLabels: () => void;
 }) {
   const parts = summaryParts(counts);
   const canLabel = counts.sentences >= 3;
-  const showSignedOut = canLabel && !engineRoomReady;
-  const showOptIn = canLabel && engineRoomReady && !labelsAllowed;
+  const labellerReady = engineRoomReady || localReady;
+  const showSignedOut = canLabel && !labellerReady;
+  const showOptIn = canLabel && labellerReady && !labelsAllowed;
   const showLoading = canLabel && meaning === "loading";
-  const error = typeof meaning === "object" ? meaning.error : null;
+  const showTooLong = labelsAllowed && engineRoomReady && roleEligibility === "too_long";
+  const meaningError = typeof meaning === "object" ? meaning.error : null;
+  const error = meaningError ?? rolesError ?? null;
 
-  if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !error) {
+  if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !showTooLong && !error) {
     return null;
   }
 
@@ -96,7 +122,9 @@ export function LensSummary({
       {showOptIn && (
         <>
           <span>
-            Label what each sentence is doing. Sends this note's text to DeepSeek through Engine Room.
+            {localReady && !engineRoomReady
+              ? "Label what each sentence is doing using the local model."
+              : "Label what each sentence is doing. Sends this note's text to DeepSeek through Engine Room."}
           </span>
           <button
             type="button"
@@ -108,6 +136,7 @@ export function LensSummary({
         </>
       )}
       {showLoading && <span>Labelling sentences…</span>}
+      {showTooLong && <span>Too long to find the main point (over 150 sentences).</span>}
       {error && (
         <span className="agent-lens-summary-error" role="status">
           {error}

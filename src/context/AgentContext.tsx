@@ -464,6 +464,18 @@ export interface AgentContextValue {
   /** Allow sending note text to Engine Room for meaning labels. */
   lensLabels: boolean;
   setLensLabels: (enabled: boolean) => void;
+  /** Per-folder meaning labeller mode; defaults to "assisted". */
+  lensLabeller: agent.LensLabeller;
+  setLensLabeller: (labeller: agent.LensLabeller) => void;
+  lensModelStatus: agent.LensModelStatus | null;
+  lensModelLoading: boolean;
+  lensModelInstalling: boolean;
+  lensModelRemoving: boolean;
+  lensModelProgress: agent.LensModelProgress | null;
+  lensModelError: string | null;
+  refreshLensModelStatus: () => Promise<void>;
+  installLensModel: () => Promise<void>;
+  removeLensModel: () => Promise<void>;
   /** The research role's model: the saved one, else Luna, else `model`. */
   researchModel: string;
   setResearchModel: (model: string) => void;
@@ -535,6 +547,15 @@ export function AgentProvider({
   const [webAccess, updateWebAccess] = useState(true);
   const [readingLens, updateReadingLens] = useState(false);
   const [lensLabels, updateLensLabels] = useState(false);
+  const [lensLabeller, updateLensLabeller] = useState<agent.LensLabeller>(
+    agent.DEFAULT_LENS_LABELLER,
+  );
+  const [lensModelStatus, setLensModelStatus] = useState<agent.LensModelStatus | null>(null);
+  const [lensModelLoading, setLensModelLoading] = useState(false);
+  const [lensModelInstalling, setLensModelInstalling] = useState(false);
+  const [lensModelRemoving, setLensModelRemoving] = useState(false);
+  const [lensModelProgress, setLensModelProgress] = useState<agent.LensModelProgress | null>(null);
+  const [lensModelError, setLensModelError] = useState<string | null>(null);
   const [savedResearchModel, setSavedResearchModel] = useState<string | null>(null);
   const [researchBrief, updateResearchBrief] = useState<string | null>(null);
   const [coeditingSession, setCoeditingSession] = useState<CoeditingSession | null>(null);
@@ -758,6 +779,19 @@ export function AgentProvider({
   useEffect(() => {
     if (antigravityEnabled) void refreshAntigravityStatus();
   }, [antigravityEnabled, open, refreshAntigravityStatus]);
+  const refreshLensModelStatus = useCallback(async () => {
+    setLensModelLoading(true);
+    try {
+      setLensModelStatus(await agent.getLensModelStatus());
+    } catch {
+      // Non-fatal; status stays null until settings refreshes or installs.
+    } finally {
+      setLensModelLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void refreshLensModelStatus();
+  }, [refreshLensModelStatus]);
   useEffect(() => {
     let active = true;
     setSavedModel(null);
@@ -767,6 +801,7 @@ export function AgentProvider({
     updateResearchBrief(null);
     updateReadingLens(false);
     updateLensLabels(false);
+    updateLensLabeller(agent.DEFAULT_LENS_LABELLER);
     updateFastEditorHandoff(true);
     setSavedFastEditorModel(null);
     setSavedCompanionModel(null);
@@ -801,6 +836,7 @@ export function AgentProvider({
         updateWebAccess(settings.agentWebAccess ?? true);
         updateReadingLens(settings.agentReadingLens ?? false);
         updateLensLabels(settings.agentLensLabels ?? false);
+        updateLensLabeller(agent.parseLensLabeller(settings.agentLensLabeller));
         setSavedResearchModel(settings.agentResearchModel ?? null);
         updateResearchBrief(settings.agentResearchBrief ?? null);
         updateAntigravityEnabled(settings.agentAntigravityEnabled ?? false);
@@ -1824,6 +1860,51 @@ export function AgentProvider({
     updateLensLabels(enabled);
     persist({ agentLensLabels: enabled });
   }, [persist]);
+  const setLensLabeller = useCallback((labeller: agent.LensLabeller) => {
+    updateLensLabeller(labeller);
+    persist({ agentLensLabeller: labeller });
+  }, [persist]);
+  const installLensModel = useCallback(async () => {
+    setLensModelInstalling(true);
+    setLensModelError(null);
+    setLensModelProgress({
+      stage: "downloading",
+      detail: "Downloading reading lens model…",
+      percent: 0,
+    });
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await agent.onLensModelProgress((progress) => {
+        setLensModelProgress(progress);
+      });
+      const next = await agent.installLensModel();
+      setLensModelStatus(next);
+      toast.success("Reading lens model installed.");
+    } catch (error) {
+      const message = agent.errorMessage(error);
+      setLensModelError(message);
+      toast.error(`Reading lens model install: ${message}`);
+    } finally {
+      unlisten?.();
+      setLensModelInstalling(false);
+      setLensModelProgress(null);
+    }
+  }, []);
+  const removeLensModel = useCallback(async () => {
+    setLensModelRemoving(true);
+    setLensModelError(null);
+    try {
+      const next = await agent.removeLensModel();
+      setLensModelStatus(next);
+      toast.success("Reading lens model removed.");
+    } catch (error) {
+      const message = agent.errorMessage(error);
+      setLensModelError(message);
+      toast.error(`Reading lens model remove: ${message}`);
+    } finally {
+      setLensModelRemoving(false);
+    }
+  }, []);
   const setAntigravityEnabled = useCallback((enabled: boolean) => {
     updateAntigravityEnabled(enabled);
     persist({ agentAntigravityEnabled: enabled });
@@ -2915,6 +2996,17 @@ export function AgentProvider({
       setReadingLens,
       lensLabels,
       setLensLabels,
+      lensLabeller,
+      setLensLabeller,
+      lensModelStatus,
+      lensModelLoading,
+      lensModelInstalling,
+      lensModelRemoving,
+      lensModelProgress,
+      lensModelError,
+      refreshLensModelStatus,
+      installLensModel,
+      removeLensModel,
       researchModel,
       setResearchModel,
       researchBrief,
@@ -3038,6 +3130,17 @@ export function AgentProvider({
       setReadingLens,
       lensLabels,
       setLensLabels,
+      lensLabeller,
+      setLensLabeller,
+      lensModelStatus,
+      lensModelLoading,
+      lensModelInstalling,
+      lensModelRemoving,
+      lensModelProgress,
+      lensModelError,
+      refreshLensModelStatus,
+      installLensModel,
+      removeLensModel,
       researchModel,
       setResearchModel,
       researchBrief,

@@ -162,6 +162,8 @@ pub struct Settings {
     pub agent_reading_lens: Option<bool>,
     #[serde(rename = "agentLensLabels")]
     pub agent_lens_labels: Option<bool>,
+    #[serde(rename = "agentLensLabeller")]
+    pub agent_lens_labeller: Option<String>,
     /// Model slug for the research role; `None` picks the default (Luna).
     #[serde(rename = "agentResearchModel")]
     pub agent_research_model: Option<String>,
@@ -4032,6 +4034,10 @@ pub fn run() {
             agent::engineroom::auth::engineroom_sign_up_verify,
             agent::engineroom::auth::engineroom_sign_out,
             agent::lens::lens_label,
+            agent::lens::lens_roles,
+            agent::lens_model::lens_model_status,
+            agent::lens_model::lens_model_install,
+            agent::lens_model::lens_model_remove,
             read_file_direct,
             save_file_direct,
             import_file_to_folder,

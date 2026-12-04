@@ -45,10 +45,10 @@ afterEach(() => {
 });
 
 describe("certaintyFor", () => {
-  it("maps agreement counts to solid, dotted, or unmarked", () => {
+  it("draws solid only when every run agreed, and dotted on a split vote", () => {
     expect(certaintyFor(3)).toBe("solid");
     expect(certaintyFor(2)).toBe("dotted");
-    expect(certaintyFor(1)).toBeNull();
+    expect(certaintyFor(1)).toBe("dotted");
     expect(certaintyFor(0)).toBeNull();
   });
 });
@@ -139,10 +139,11 @@ describe("labelBlocks", () => {
     ];
 
     invoke.mockImplementation(async (_cmd: string, args: { sentences: string[] }) =>
-      args.sentences.map((_, i): LensLabelled => ({
-        label: i % 2 === 0 ? "claim" : "support",
-        agreeing: i === 0 ? 3 : i === 1 ? 2 : 1,
-      })),
+      args.sentences.map((_, i): LensLabelled => {
+        if (i === 0) return { label: "claim", agreeing: 3 };
+        if (i === 1) return { label: "support", agreeing: 2 };
+        return { label: null, agreeing: 0 };
+      }),
     );
 
     const first = await labelBlocks(blocks, "general");
@@ -221,6 +222,7 @@ describe("labelBlocks", () => {
           "Body sentence number 1 has words.",
         ],
         vocabulary: "general",
+        labeller: "assisted",
       },
     ]);
 
@@ -283,5 +285,75 @@ describe("labelBlocks", () => {
     expect(marks[0]).toMatchObject({ kind: "meaning", block: 0, label: "support", certainty: "solid" });
     expect(marks[1]).toMatchObject({ kind: "meaning", block: 2, label: "recommendation", certainty: "solid" });
     expect(onError).toHaveBeenCalledExactlyOnceWith("Temporary 503");
+  });
+
+  it("passes the chosen labeller to lens_label and separates cache entries by labeller and model install state", async () => {
+    const blocks = [blockWithSentences(3, "Mode")];
+
+    invoke.mockResolvedValueOnce([
+      { label: "claim", agreeing: 2, settledBy: "vote" },
+      { label: "support", agreeing: 3, settledBy: "vote" },
+      { label: null, agreeing: 0, settledBy: "vote" },
+    ]);
+    const voteMarks = await labelBlocks(blocks, "general", {
+      labeller: "vote",
+      modelInstalled: false,
+    });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0][1]).toMatchObject({ labeller: "vote" });
+    expect(voteMarks[0]).toMatchObject({ label: "claim", certainty: "dotted", settledBy: "vote" });
+
+    // Switching to assisted must not serve the cached vote labels.
+    invoke.mockResolvedValueOnce([
+      { label: "support", agreeing: 1, settledBy: "model" },
+      { label: "support", agreeing: 3, settledBy: "vote" },
+      { label: null, agreeing: 0, settledBy: "vote" },
+    ]);
+    const assistedWithoutModel = await labelBlocks(blocks, "general", {
+      labeller: "assisted",
+      modelInstalled: false,
+    });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls[1][1]).toMatchObject({ labeller: "assisted" });
+    expect(assistedWithoutModel[0]).toMatchObject({
+      label: "support",
+      certainty: "dotted",
+      settledBy: "model",
+    });
+
+    // Installing the model under assisted must also miss the pre-install cache.
+    invoke.mockResolvedValueOnce([
+      { label: "assumption", agreeing: 1, settledBy: "model" },
+      { label: "support", agreeing: 3, settledBy: "vote" },
+      { label: null, agreeing: 0, settledBy: "vote" },
+    ]);
+    const assistedWithModel = await labelBlocks(blocks, "general", {
+      labeller: "assisted",
+      modelInstalled: true,
+    });
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(assistedWithModel[0]).toMatchObject({
+      label: "assumption",
+      certainty: "dotted",
+      settledBy: "model",
+    });
+
+    // Local mode passes "local" and preserves settledBy: "model" on solid marks.
+    invoke.mockResolvedValueOnce([
+      { label: "claim", agreeing: 3, settledBy: "model" },
+      { label: null, agreeing: 0, settledBy: "model" },
+      { label: null, agreeing: 0, settledBy: "model" },
+    ]);
+    const localMarks = await labelBlocks(blocks, "general", {
+      labeller: "local",
+      modelInstalled: true,
+    });
+    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(invoke.mock.calls[3][1]).toMatchObject({ labeller: "local" });
+    expect(localMarks[0]).toMatchObject({
+      label: "claim",
+      certainty: "solid",
+      settledBy: "model",
+    });
   });
 });

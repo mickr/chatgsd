@@ -383,3 +383,83 @@ it("exposes global harness permission modes and warns on full access", async () 
   await act(async () => { root.render(<ToolsSettingsSection />); });
   expect(container.textContent).toContain("Commands run without sandboxing or confirmation prompts.");
 });
+
+const readingLensCard = () =>
+  [...container.querySelectorAll("h3")].find((heading) => heading.textContent === "Reading lens")!
+    .closest(".rounded-\\[10px\\]")!;
+
+it("shows the reading lens block across not installed, downloading, installed, and failed model states", async () => {
+  const installLensModel = vi.fn();
+  const removeLensModel = vi.fn();
+  const setLensLabeller = vi.fn();
+
+  // Not installed: shows download size, Install button, and disables local mode.
+  state.agent = {
+    ...state.agent,
+    lensLabeller: "assisted",
+    setLensLabeller,
+    lensModelStatus: { installed: false, version: "1", source: "none", archiveBytes: 61_477_375 },
+    lensModelLoading: false,
+    lensModelInstalling: false,
+    lensModelRemoving: false,
+    lensModelProgress: null,
+    lensModelError: null,
+    installLensModel,
+    removeLensModel,
+    refreshLensModelStatus: vi.fn(),
+  };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  let card = readingLensCard();
+  expect(card.textContent).toContain("Not installed");
+  expect(card.textContent).toContain("61 MB download");
+  const localRadio = card.querySelector<HTMLInputElement>('input[name="lens-labeller"][value="local"]')!;
+  const assistedRadio = card.querySelector<HTMLInputElement>('input[name="lens-labeller"][value="assisted"]')!;
+  expect(assistedRadio.checked).toBe(true);
+  expect(localRadio.disabled).toBe(true);
+  act(() => button(card, "Install")!.click());
+  expect(installLensModel).toHaveBeenCalledTimes(1);
+
+  // Downloading with progress: shows detail and progress bar.
+  state.agent = {
+    ...state.agent,
+    lensModelInstalling: true,
+    lensModelProgress: { stage: "downloading", detail: "Downloading reading lens model (45%)…", percent: 45 },
+  };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  card = readingLensCard();
+  expect(card.textContent).toContain("Downloading…");
+  expect(card.textContent).toContain("Downloading reading lens model (45%)…");
+  expect(card.querySelector('[role="status"]')).not.toBeNull();
+
+  // Installed: shows Remove, enables local mode, and updates labeller choice.
+  state.agent = {
+    ...state.agent,
+    lensModelInstalling: false,
+    lensModelProgress: null,
+    lensModelStatus: { installed: true, version: "1", source: "installed", archiveBytes: 61_477_375 },
+  };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  card = readingLensCard();
+  expect(card.textContent).toContain("Installed");
+  const enabledLocalRadio = card.querySelector<HTMLInputElement>('input[name="lens-labeller"][value="local"]')!;
+  expect(enabledLocalRadio.disabled).toBe(false);
+  act(() => enabledLocalRadio.click());
+  expect(setLensLabeller).toHaveBeenCalledWith("local");
+  act(() => button(card, "Remove")!.click());
+  expect(removeLensModel).toHaveBeenCalledTimes(1);
+
+  // Failed: shows error alert and Retry button.
+  state.agent = {
+    ...state.agent,
+    lensModelStatus: { installed: false, version: "1", source: "none", archiveBytes: 61_477_375 },
+    lensModelError: "The reading lens model download isn't available yet (404).",
+  };
+  await act(async () => { root.render(<ToolsSettingsSection />); });
+  card = readingLensCard();
+  expect(card.textContent).toContain("Failed");
+  expect(card.querySelector('[role="alert"]')?.textContent).toBe(
+    "The reading lens model download isn't available yet (404).",
+  );
+  act(() => button(card, "Retry")!.click());
+  expect(installLensModel).toHaveBeenCalledTimes(2);
+});
