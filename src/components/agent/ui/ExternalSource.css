@@ -131,18 +131,30 @@ button.external-source-title:hover {
   color: var(--src-muted);
   white-space: nowrap;
   cursor: pointer;
+  transition: color 120ms, border-color 120ms, background 120ms, opacity 120ms;
 }
 .external-source-moments li .external-source-add {
-  opacity: 0;
-  transition: opacity 120ms;
+  align-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--src-border);
+  border-radius: 999px;
+  background: var(--src-bg);
+  line-height: 1.4;
 }
-.external-source-moments li:hover .external-source-add,
-.external-source-moments li .external-source-add:focus-visible,
-.external-source-add[data-added] {
-  opacity: 1;
+.external-source-moments li:hover .external-source-add:not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-text) 28%, var(--src-border));
+  color: var(--color-text);
 }
 .external-source-add:hover:not(:disabled) {
   color: var(--color-text);
+}
+.external-source-moments li .external-source-add:hover:not(:disabled) {
+  border-color: var(--src-accent);
+  background: color-mix(in srgb, var(--src-accent) 10%, var(--src-bg));
+}
+.external-source-add:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 .external-source-add:disabled {
   cursor: default;
@@ -150,6 +162,7 @@ button.external-source-title:hover {
 }
 .external-source-add[data-added] {
   color: var(--kind-action);
+  border-color: color-mix(in srgb, var(--kind-action) 40%, var(--src-border));
 }
 .external-source footer {
   display: flex;

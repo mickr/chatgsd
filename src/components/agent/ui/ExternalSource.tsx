@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { useEditorState } from "@tiptap/react";
 import { useAgent } from "../../../context/AgentContext";
 import { useAgentDocument } from "../../../context/AgentDocumentContext";
 import type { TranscriptItem } from "../../../context/AgentContext";
-import { attachedRange } from "../../editor/AgentChanges";
-import { insertIntoNote, momentMarkdown, momentsMarkdown, sourceLink } from "../../../lib/agent/bringBack";
-import { outsideReadHolding } from "../../../lib/agent/citations";
+import { attachedRange, scrollPositionIntoView } from "../../editor/AgentChanges";
+import { insertIntoNote, momentMarkdown, momentsMarkdown, sourceLink, type PlacementHint } from "../../../lib/agent/bringBack";
+import { outsideReadHolding, sourceReadHolding } from "../../../lib/agent/citations";
 import { openExternalUrl } from "../../../services/agent";
 import { externalSourceProps, type ExternalSource, type Moment } from "../../../lib/agent/ui/externalSource";
 import { toolLabel } from "../AgentMessage";
@@ -46,16 +47,23 @@ export function ExternalSourceView({
   source,
   items,
   onAdd,
+  onPlace,
 }: {
   source: ExternalSource;
   items: TranscriptItem[];
   /** Puts Markdown into the note; null when no note is open to receive it. */
   onAdd: ((markdown: string) => void) | null;
+  /** Places Markdown into the note using the moment's kind and topic context. */
+  onPlace?: ((markdown: string, hint: PlacementHint) => void) | null;
 }) {
-  const named = [source.title, source.key, source.url].filter((v): v is string => !!v);
-  const read = outsideReadHolding(items, named);
+  const read = sourceReadHolding(items, source);
   const quoted = (moment: Moment) => !!moment.quote && !!outsideReadHolding(items, [moment.quote]);
-  const add = (markdown: string) => (onAdd && markdown ? () => onAdd(markdown) : null);
+  const add = (markdown: string, hint: PlacementHint) => {
+    if (!markdown) return null;
+    if (onPlace) return () => onPlace(markdown, hint);
+    if (onAdd) return () => onAdd(markdown);
+    return null;
+  };
   const decisions = source.moments.filter((m) => m.kind === "decision").length;
   const actions = source.moments.filter((m) => m.kind === "action").length;
   const meta = [source.key && source.kind !== "conversation" ? source.key : null, source.status, source.when]
@@ -103,7 +111,14 @@ export function ExternalSourceView({
                 </div>
                 <AddButton
                   label="Add"
-                  onAdd={moment.kind === "quote" && !vouched ? null : add(momentMarkdown(source, moment, vouched))}
+                  onAdd={
+                    moment.kind === "quote" && !vouched
+                      ? null
+                      : add(momentMarkdown(source, moment, vouched), {
+                          kind: moment.kind,
+                          topic: [moment.text, moment.quote ?? "", moment.owner ?? ""].filter(Boolean),
+                        })
+                  }
                 />
               </li>
             );
@@ -115,9 +130,41 @@ export function ExternalSourceView({
           {read ? `From ${toolLabel(read)}` : "Unchecked source"}
         </span>
         <span className="external-source-actions">
-          {decisions > 0 && <AddButton label={`Add decisions (${decisions})`} onAdd={add(momentsMarkdown(source, ["decision"]))} />}
-          {actions > 0 && <AddButton label={`Add actions (${actions})`} onAdd={add(momentsMarkdown(source, ["action"]))} />}
-          <AddButton label="Link in note" onAdd={read ? add(sourceLink(source)) : null} />
+          {decisions > 0 && (
+            <AddButton
+              label={`Add decisions (${decisions})`}
+              onAdd={add(momentsMarkdown(source, ["decision"]), {
+                kind: "decision",
+                topic: source.moments
+                  .filter((m) => m.kind === "decision")
+                  .flatMap((m) => [m.text, m.quote ?? ""])
+                  .filter(Boolean),
+              })}
+            />
+          )}
+          {actions > 0 && (
+            <AddButton
+              label={`Add actions (${actions})`}
+              onAdd={add(momentsMarkdown(source, ["action"]), {
+                kind: "action",
+                topic: source.moments
+                  .filter((m) => m.kind === "action")
+                  .flatMap((m) => [m.text, m.owner ?? ""])
+                  .filter(Boolean),
+              })}
+            />
+          )}
+          <AddButton
+            label="Link in note"
+            onAdd={
+              read
+                ? add(sourceLink(source), {
+                    kind: "link",
+                    topic: [source.title, source.key ?? ""].filter(Boolean),
+                  })
+                : null
+            }
+          />
         </span>
       </footer>
     </section>
@@ -127,15 +174,25 @@ export function ExternalSourceView({
 export function ChatExternalSource({ props }: { props: unknown }) {
   const { editor, conversation } = useAgent();
   const { currentNote } = useAgentDocument();
+  const loadedNoteId = useEditorState({
+    editor,
+    selector: ({ editor: ed }) => ed?.storage.scratchDocument.noteId ?? null,
+  });
   const parsed = externalSourceProps.safeParse(props);
   if (!parsed.success) return null;
-  const ready = !!editor && editor.storage.scratchDocument.noteId === currentNote?.id;
-  const onAdd = ready
-    ? (markdown: string) => {
-        const pos = insertIntoNote(editor, markdown, attachedRange(editor));
-        const node = editor.view.nodeDOM(pos);
-        if (node instanceof HTMLElement) node.scrollIntoView({ block: "center", behavior: "smooth" });
+  const ready = !!editor && !!currentNote && loadedNoteId === currentNote.id;
+  const onPlace = ready
+    ? (markdown: string, hint: PlacementHint) => {
+        const pos = insertIntoNote(editor, markdown, attachedRange(editor), hint);
+        scrollPositionIntoView(editor, pos);
       }
     : null;
-  return <ExternalSourceView source={parsed.data} items={conversation.items} onAdd={onAdd} />;
+  return (
+    <ExternalSourceView
+      source={parsed.data}
+      items={conversation.items}
+      onAdd={onPlace ? (markdown) => onPlace(markdown, {}) : null}
+      onPlace={onPlace}
+    />
+  );
 }

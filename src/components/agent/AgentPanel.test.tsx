@@ -569,10 +569,33 @@ it("sends a suggested next step exactly as shown, from the latest reply only, an
   expect(input.value).toBe("A half-written thought");
 });
 
-it("holds suggested next steps while the agent is working", () => {
+it("holds suggested next steps while the agent is working, but keeps them clickable across background check-ins and traces", async () => {
   state.agent.conversation = { runId: "run", items: [{ id: "u", type: "user", text: "Go" }, suggestions("a", "Check the dates")] };
   openPanel();
   expect(button("Check the dates").disabled).toBe(true);
+
+  // A background companion check-in or recorded argument map must not strand the latest reply's suggestions.
+  state.agent.companionChecking = true;
+  state.agent.conversation = {
+    runId: "bg-check",
+    items: [
+      { id: "u", type: "user", text: "Go" },
+      suggestions("a", "Check the dates"),
+      {
+        id: "trace:1",
+        type: "trace",
+        offerId: "1",
+        offer: { kind: "question", quote: "Hello", explanation: "Why?", question: "When?", trace: [{ quote: "Hello", reading: "Greeting", sure: true }] },
+        provenance: [null],
+        outcome: null,
+        corrections: [],
+      },
+    ],
+  };
+  act(() => root.render(<Workspace />));
+  expect(button("Check the dates").disabled).toBe(false);
+  await act(async () => { button("Check the dates").click(); });
+  expect(state.agent.send).toHaveBeenCalledOnce();
 });
 
 it("offers work on the whole note, reading it through first, and sends each to the right place", async () => {

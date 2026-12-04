@@ -2,10 +2,22 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { Markdown } from "@tiptap/markdown";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { AgentChanges, ScratchDocument } from "../../editor/AgentChanges";
 import type { TranscriptItem } from "../../../context/AgentContext";
+import { AgentDocumentProvider } from "../../../context/AgentDocumentContext";
 import type { ExternalSource } from "../../../lib/agent/ui/externalSource";
-import { ExternalSourceView } from "./ExternalSource";
+import { ChatExternalSource, ExternalSourceView } from "./ExternalSource";
 import { externalSourceProps } from "../../../lib/agent/ui/externalSource";
+
+const mockAgent = { editor: null as Editor | null, conversation: { items: [] as TranscriptItem[] } };
+vi.mock("../../../context/AgentContext", async () => {
+  const actual = await vi.importActual<typeof import("../../../context/AgentContext")>("../../../context/AgentContext");
+  return { ...actual, useAgent: () => mockAgent };
+});
 
 const meeting: TranscriptItem = {
   id: "call", type: "tool", name: "mcp_call", ok: true,
@@ -93,4 +105,42 @@ it("vouches only for what a service or the app read, not for what the agent coul
   expect(quoted([{ id: "picked", type: "tool", name: "context_read", ok: true,
     input: { server: "Meetings", tool: "get_conversation_context", arguments: { conversation_id: "c-1" } },
     output: `Summary: Repo cleanup sync\nSam (14:05): ${said}` }])).toBe(false);
+});
+
+it("enables Add buttons once the editor finishes loading the active note and places items into matching sections", () => {
+  const editor = new Editor({
+    extensions: [StarterKit, Markdown, TaskList, TaskItem.configure({ nested: true }), ScratchDocument, AgentChanges],
+    contentType: "markdown",
+    content: "# Plan\n\n## Action items\n\n- [ ] Check permissions\n\n## Notes\n\nGeneral context.",
+  });
+  mockAgent.editor = editor;
+  mockAgent.conversation = { items: [meeting] };
+  const note = { id: "plan", title: "Plan", content: editor.getMarkdown(), path: "/notes/plan.md", modified: 1 };
+  const { host, done } = render(
+    <AgentDocumentProvider value={{ currentNote: note, notesFolder: "/notes", selectNote: async () => {} }}>
+      <ChatExternalSource props={source} />
+    </AgentDocumentProvider>,
+  );
+  try {
+    // Before Editor's layout effect sets scratchDocument.noteId, buttons start disabled.
+    const firstRowBtn = host.querySelector("li button") as HTMLButtonElement;
+    expect(firstRowBtn.disabled).toBe(true);
+
+    // Editor finishes loading the note via transaction without changing the Editor instance reference.
+    act(() => {
+      editor.storage.scratchDocument = { noteId: "plan", title: "Plan", session: 1 };
+      editor.view.dispatch(editor.state.tr.setMeta("addToHistory", false));
+    });
+
+    expect(firstRowBtn.disabled).toBe(false);
+    act(() => firstRowBtn.click());
+    expect(firstRowBtn.textContent).toBe("Added");
+    expect(editor.getMarkdown()).toContain(
+      "## Action items\n\n- [ ] Check permissions\n- [ ] Remove old fixture files (Priya) · [Repo cleanup sync](https://example.test/c/1)",
+    );
+  } finally {
+    mockAgent.editor = null;
+    done();
+    editor.destroy();
+  }
 });

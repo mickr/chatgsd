@@ -1899,8 +1899,9 @@ table.not-prose th {
 .agent-skill-instructions summary { cursor: pointer; padding: 7px 10px; }
 .agent-skill-instructions summary:focus-visible, .agent-skill-instructions pre:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 6px; }
 .agent-skill-instructions pre { margin: 0 10px 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 10.5px; line-height: 1.6; color: var(--color-text); }
-.agent-panel-chip { padding: 5px 10px; font-size: 11px; font-weight: 500; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-bg); cursor: pointer; transition: border-color 150ms, background 150ms; }
-.agent-panel-chip:hover { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
+.agent-panel-chip { padding: 5px 10px; font-size: 11px; font-weight: 500; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-bg); cursor: pointer; transition: border-color 150ms, background 150ms, opacity 150ms; }
+.agent-panel-chip:hover:not(:disabled) { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
+.agent-panel-chip:disabled { opacity: .45; cursor: default; }
 .agent-panel-chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .agent-ui { font-size: 12px; line-height: 1.6; display: flex; flex-direction: column; gap: 10px; }
 .agent-ui-card { padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-bg); display: flex; flex-direction: column; gap: 8px; }

@@ -665,9 +665,16 @@ export function AgentPanel({
     }
   };
   // A suggestion goes out as its own message and leaves a half-written draft alone.
-  const sendSuggestion = !reason && !sending && !running && !waiting
+  // A background check-in gives way to a suggestion click just as it does to a typed message.
+  const sendSuggestion = !reason && !sending && !writerRun && !waiting
     ? (message: string) => { void deliver(message, () => {}); }
     : null;
+  const lastReplyTurnIndex = useMemo(() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].items.some((item) => item.type !== "trace" && item.type !== "activity")) return i;
+    }
+    return turns.length - 1;
+  }, [turns]);
   const selectionRange = selectionSummary?.range;
   // An edit or a review goes to the main agent in a mode it already knows;
   // the rest are read-only offers. With a highlight, each works on it, not on
@@ -725,7 +732,8 @@ export function AgentPanel({
   }, [conversation.items]);
   const offer = agent.writingOffer;
   const offerControls: WritingOfferControls | null = offer ? {
-    id: offer.id, offer: offer.prepared, stale: offer.stale, busy: running || sending || waiting || agent.companionChecking || !!reason,
+    id: offer.id, offer: offer.prepared, stale: offer.stale,
+    busy: writerRun || agent.companionRequested || sending || waiting || !!reason,
     draft: agent.writingOfferDraft, onDraftChange: agent.setWritingOfferDraft,
     onAccept: agent.acceptWritingOffer,
     onAnswer: (answer) => { void agent.requestWritingHelp("question", { answer }); },
@@ -915,7 +923,7 @@ export function AgentPanel({
               </div>
             )}
             {turns.map((turn, turnIndex) => (
-              <SuggestionContext.Provider key={turn.id} value={turnIndex === turns.length - 1 ? sendSuggestion : null}>
+              <SuggestionContext.Provider key={turn.id} value={turnIndex === lastReplyTurnIndex ? sendSuggestion : null}>
                 {turn.items.map((item, index) => (
                   // A wrapper that takes no box, so a map step can find the message it came from.
                   <div key={item.id} data-transcript-item={item.id} className="contents">
@@ -1190,7 +1198,7 @@ export function AgentPanel({
                 onReveal={revealSelection}
                 onClear={clearSelection}
                 actions={selectionActions}
-                busy={sending}
+                busy={sending || agent.companionRequested || writerRun}
                 compact={!!draft.trim()}
               />
             )}

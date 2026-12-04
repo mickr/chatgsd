@@ -1,5 +1,7 @@
 import type { TranscriptItem } from "../../context/AgentContext";
 import { CONTEXT_READ } from "./context";
+import { readTranscript } from "./transcript";
+import type { ExternalSource } from "./ui/externalSource";
 
 type ToolItem = Extract<TranscriptItem, { type: "tool" }>;
 export interface Citation {
@@ -105,19 +107,70 @@ export function peekLines(
   });
 }
 
-// What a source can be checked against: a connected service's answer, or what
-// the app itself read for the writer. A command's or a file's output can be
-// whatever the agent made it, so it vouches for nothing.
+// What a source can be checked against: a connected service's answer, a page
+// fetched by research, or what the app itself read for the writer. A command's
+// or a file's output can be whatever the agent made it, so it vouches for nothing.
 export const SOURCE_READS = new Set(["mcp_call", CONTEXT_READ]);
 
-/** Text as a reader sees it: JSON string escapes undone and whitespace collapsed. */
+function isSourceRead(name: string) {
+  return (
+    SOURCE_READS.has(name) ||
+    name === "web_fetch" ||
+    (name.startsWith("mcp_") && name !== "mcp_tools" && !name.startsWith("mcp_scratch_"))
+  );
+}
+
+/** Text as a reader sees it: JSON/HTML escapes undone, quotes unified, and whitespace collapsed. */
 export function plain(text: string) {
   return text
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\([nrt])/g, " ")
     .replace(/\\(["\\/])/g, "$1")
+    .replace(/&(?:apos|#39|#x27);/gi, "'")
+    .replace(/&(?:quot|#34|#x22);/gi, '"')
+    .replace(/&(?:amp|#38|#x26);/gi, "&")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+const TIMED_SPEAKER_LINE =
+  /^(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*|\d{1,2}:\d{2}(?::\d{2})?\s+)?([A-Za-z][A-Za-z0-9 ._-]{0,40}?)(?:\s*\(\d{1,2}:\d{2}(?::\d{2})?\))?:\s+(.+)$/;
+
+/**
+ * Consecutive transcript chunks by the same speaker joined into stretches, so a
+ * quote spanning adjacent ASR segments matches without bridging across speakers.
+ */
+function speakerStretches(raw: string): string {
+  const parsed = readTranscript(raw);
+  if (parsed?.turns.length) {
+    const stretches: string[] = [];
+    for (const turn of parsed.turns) {
+      if (turn.continued && stretches.length) stretches[stretches.length - 1] += ` ${plain(turn.text)}`;
+      else stretches.push(plain(turn.text));
+    }
+    return stretches.join("\n|\n");
+  }
+  const stretches: Array<{ speaker: string; text: string }> = [];
+  for (const line of raw.split("\n")) {
+    const match = TIMED_SPEAKER_LINE.exec(line.trim());
+    if (!match) continue;
+    const [, speaker, words] = match;
+    const cleaned = plain(words);
+    if (!cleaned) continue;
+    const last = stretches[stretches.length - 1];
+    if (last && last.speaker.toLowerCase() === speaker.trim().toLowerCase()) last.text += ` ${cleaned}`;
+    else stretches.push({ speaker: speaker.trim(), text: cleaned });
+  }
+  return stretches.map((s) => s.text).join("\n|\n");
+}
+
+function outputHolds(rawOutput: string, text: string): boolean {
+  if (plain(rawOutput).includes(text)) return true;
+  const stretches = speakerStretches(rawOutput);
+  return !!stretches && stretches.includes(text);
 }
 
 /**
@@ -131,10 +184,54 @@ export function outsideReadHolding(items: TranscriptItem[], texts: string[]): To
   const wanted = texts.map(plain).filter(Boolean);
   if (!wanted.length) return null;
   for (const item of items) {
-    if (item.type !== "tool" || !item.ok || !item.output || !SOURCE_READS.has(item.name)) continue;
-    const output = plain(item.output);
+    if (item.type !== "tool" || !item.ok || !item.output || !isSourceRead(item.name)) continue;
     const sent = plain(JSON.stringify(item.input ?? null));
-    if (wanted.every((text) => output.includes(text) && !sent.includes(text))) return item;
+    if (wanted.every((text) => outputHolds(item.output!, text) && !sent.includes(text))) return item;
   }
   return null;
+}
+
+/**
+ * The service or app read that vouches for an ExternalSource's identity (`title`,
+ * and `url`/`key` when given). A lookup parameter like `key` or `url` may appear
+ * in the read's arguments (`get_issue({ key })`, `web_fetch({ url })`) provided
+ * the read returned the source's `title` without being sent it, and metadata may
+ * also come from the writer's own Context Center attachment alongside `context_read`.
+ */
+export function sourceReadHolding(
+  items: TranscriptItem[],
+  source: Pick<ExternalSource, "title" | "key" | "url">,
+): ToolItem | null {
+  const title = plain(source.title);
+  if (!title) return null;
+  const key = source.key ? plain(source.key) : null;
+  const url = source.url ? plain(source.url) : null;
+  const reads = items.filter(
+    (item): item is ToolItem => item.type === "tool" && !!item.ok && !!item.output && isSourceRead(item.name),
+  );
+  if (!reads.length) return null;
+  // Briefs attached by the writer in Context Center are app-created, never model-authored.
+  const attachedText = plain(
+    items
+      .flatMap((item) => (item.type === "user" && item.attached ? item.attached.map((a) => `${a.title} ${a.key ?? ""} ${a.brief}`) : []))
+      .join(" "),
+  );
+  const contextRead = reads.find((item) => item.name === CONTEXT_READ) ?? null;
+  const titleRead =
+    outsideReadHolding(reads, [source.title]) ??
+    (contextRead && attachedText.includes(title) ? contextRead : null);
+  if (!titleRead) return null;
+  if (key) {
+    const keySeen = reads.some((item) => outputHolds(item.output!, key)) || (!!contextRead && attachedText.includes(key));
+    if (!keySeen) return null;
+  }
+  if (url) {
+    const urlFromRead =
+      outsideReadHolding(reads, [source.url!]) !== null ||
+      outputHolds(titleRead.output!, url) ||
+      plain(JSON.stringify(titleRead.input ?? null)).includes(url) ||
+      (!!contextRead && attachedText.includes(url));
+    if (!urlFromRead) return null;
+  }
+  return titleRead;
 }

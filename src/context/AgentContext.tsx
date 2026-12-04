@@ -2596,12 +2596,15 @@ export function AgentProvider({
     recordTraceMemory({ kind: "meaning", quote: target.quote, meant: target.reading, read_as: "" });
   }, [currentOffer, currentNote, updateConversation, saveConversation, keepConversation, recordTraceMemory]);
   const acceptWritingOffer = useCallback((replacement?: string) => {
-    if (!editor || !currentOffer || currentOffer.stale || conversation.runId || assessingWriting) return;
+    if (!editor || !currentOffer || currentOffer.stale || companionRequested) return;
+    const activeId = currentNote && conversationsRef.current[currentNote.id]?.runId;
+    if (activeId && !runs.current.get(activeId)?.suggestion) return;
+    prepareCompanionMessage();
     try {
       applyWritingOffer(editor, currentOffer.prepared, replacement);
       dismissWritingSuggestion();
     } catch (error) { toast.error(agent.errorMessage(error)); }
-  }, [editor, currentOffer, conversation.runId, assessingWriting, dismissWritingSuggestion]);
+  }, [editor, currentOffer, companionRequested, currentNote, prepareCompanionMessage, dismissWritingSuggestion]);
   const requestWritingHelp = useCallback(async (kind: WritingRequest, { answer, step, focus, whole = false }: WritingHelpOptions = {}) => {
     if (!editor || !ready || modelsLoading || !model || explicitWritingRequest.current === reviewVersion.current) return;
     if (kind === "evidence" && !webAccess) {

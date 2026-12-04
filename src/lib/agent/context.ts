@@ -106,7 +106,7 @@ function detailTool(tools: McpTool[], noun: string): ContextScope["detail"] {
   for (const tool of tools) {
     const schema = schemaOf(tool);
     if (!tool.readOnly || tool.policy === "off" || !schema) continue;
-    if (!new RegExp(`^get_(\\w+_)?${one}(_context|_details?)?$`).test(tool.name)) continue;
+    if (!new RegExp(`^get_(\\w+_)?${one}(_context|_details?|_transcript)?$`).test(tool.name)) continue;
     const required = schema.required ?? [];
     if (required.length === 1 && /(^|_)id$/.test(required[0])) return { tool: tool.name, param: required[0] };
   }
@@ -418,10 +418,11 @@ export function meetingRead(meeting: ContextItem, text: string | null, items: Co
   const quotes = items.flatMap((item) =>
     item.origin.type === "quote" && item.origin.source.id === meeting.id ? [item] : []);
   const transcript = text ? readTranscript(text) : null;
+  const quotedLines = quotes.map((quote) => quote.origin.type === "quote"
+    ? `${quote.origin.speaker}${quote.origin.at ? ` (${quote.origin.at})` : ""}: ${quote.title}` : "").filter(Boolean).join("\n");
   const output = transcript
     ? transcriptText(transcript, { query, quoted: quotes.map((quote) => quote.title) }, MEETING_CHARS)
-    : quotes.map((quote) => quote.origin.type === "quote"
-      ? `${quote.origin.speaker}${quote.origin.at ? ` (${quote.origin.at})` : ""}: ${quote.title}` : "").join("\n");
+    : quotedLines || (text ? text.slice(0, MEETING_CHARS).trim() : "");
   return output ? { input, output } : null;
 }
 
