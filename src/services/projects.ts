@@ -75,9 +75,13 @@ export interface ProjectHit {
   /** Seconds since the Unix epoch. */
   modified: number;
   snippet: string;
+  /** The file is a meeting, transcript and all. */
+  meeting: boolean;
 }
-/** Project files matching `query`, best first. */
+/** Project files matching `query`, best first, or the latest changed for an empty one. */
 export const search = (query: string) => invoke<ProjectHit[]>("projects_search", { query });
+/** A project file's text, by its `project:` ID. */
+export const readFile = (id: string) => invoke<string>("projects_read_file", { id });
 /** Opens a project file in its own window. */
 export const openFile = (id: string) => invoke<void>("projects_open_file", { id });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentions, readTranscript, transcriptText } from "./transcript";
+import { mentions, readMarkdownTranscript, readTranscript, transcriptText } from "./transcript";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1, 10, 0, seconds)).toISOString();
 const meeting = (transcript: unknown[], extra: Record<string, unknown> = {}) =>
@@ -35,6 +35,30 @@ describe("readTranscript", () => {
       { speaker_name: "Ana", text: "And refunds come after the ledger." },
     ]))!;
     expect(transcript.turns.map((turn) => [turn.continued, turn.at])).toEqual([[false, null], [true, null]]);
+  });
+
+  it("splits one long segment at sentence ends, so a recorder's monologue can be quoted a part at a time", () => {
+    const sentence = "The collector service validates each ticket against the standard before it is filed. ";
+    const transcript = readTranscript(meeting([{ speaker_name: "Ana", start_time: at(5), text: sentence.repeat(12).trim() }]))!;
+    expect(transcript.turns.length).toBeGreaterThan(2);
+    for (const turn of transcript.turns) {
+      expect(turn.text.length).toBeLessThan(480);
+      expect(turn.text.endsWith(".")).toBe(true);
+    }
+    expect(transcript.turns.map((turn) => turn.continued)).toEqual(transcript.turns.map((_, index) => index > 0));
+    expect(transcript.turns.map((turn) => turn.text).join(" ")).toBe(sentence.repeat(12).trim());
+  });
+
+  it("times each part of a long segment by how far into it it comes", () => {
+    const sentence = "The collector service validates each ticket against the standard before it is filed. ";
+    const transcript = readTranscript(meeting([
+      { speaker_name: "Ana", start_time: at(0), text: sentence.repeat(12).trim() },
+      { speaker_name: "Ravi", start_time: at(120), text: "Agreed." },
+    ]))!;
+    const times = transcript.turns.map((turn) => turn.at);
+    expect(times[0]).toBe("0:00");
+    expect(times[times.length - 1]).toBe("2:00");
+    expect(new Set(times).size).toBe(times.length);
   });
 
   it("finds no transcript in an answer without one", () => {
@@ -78,5 +102,50 @@ describe("transcriptText", () => {
     expect(text).toContain("[150:00] Ana: The refund path waits for the ledger.");
     expect(text).toContain("…");
     expect(text).not.toContain("Filler turn number 100 ");
+  });
+});
+
+describe("readMarkdownTranscript", () => {
+  it("reads a meeting saved as Markdown with speaker lines above their words", () => {
+    const transcript = readTranscript([
+      "# Ticket standards",
+      "",
+      "<!-- hex:notes -->",
+      "## Summary",
+      "",
+      "Teams should share one ticket template.",
+      "",
+      "_Written on this Mac by Apple Intelligence._",
+      "<!-- /hex:notes -->",
+      "",
+      "## Transcript",
+      "",
+      "**Them** · 00:00",
+      "So as a company we adopted a standard.",
+      "",
+      "**You** · 00:39",
+      "Who enforces it?",
+      "",
+      "**Them** · 01:52",
+      "Nobody, yet.",
+      "Which is the problem.",
+    ].join("\n"))!;
+    expect(transcript.summary).toBe("Teams should share one ticket template.");
+    expect(transcript.turns).toEqual([
+      { speaker: "Them", at: "0:00", text: "So as a company we adopted a standard.", continued: false },
+      { speaker: "You", at: "0:39", text: "Who enforces it?", continued: false },
+      { speaker: "Them", at: "1:52", text: "Nobody, yet. Which is the problem.", continued: false },
+    ]);
+  });
+
+  it("reads one-line turns, timed before or after the name", () => {
+    expect(readMarkdownTranscript("[00:01] Ana: Cards first.\n[00:04] Ravi: Agreed.\n[01:00:09] Ana: Then refunds.")!.turns.map((turn) => turn.at))
+      .toEqual(["0:01", "0:04", "1:00:09"]);
+    expect(readMarkdownTranscript("**Ana** (00:01): Cards first.\n**Ravi** (00:04): Agreed.\n**Ana** (00:09): Then refunds.")!.people)
+      .toEqual(["Ana", "Ravi"]);
+  });
+
+  it("doesn't take an ordinary note for a meeting", () => {
+    expect(readMarkdownTranscript("# Plan\n\nNote: ship cards first.\nRisk: the freeze.\nOwner: Ana\nSee: https://example.test")).toBeNull();
   });
 });

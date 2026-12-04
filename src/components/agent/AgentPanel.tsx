@@ -847,7 +847,7 @@ export function AgentPanel({
         </header>
         {contextOpen && (
           <ContextCenter
-            noteId={currentNote?.id ?? null}
+            note={currentNote}
             onClose={() => setContextOpen(false)}
             onSend={(message, attached, reads) => deliver(message, () => {}, { attached, reads })}
             // A background check-in gives way to a message, as it does from the composer.

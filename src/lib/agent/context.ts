@@ -271,7 +271,7 @@ export function readRecords(output: string, scope: ContextScope, now = new Date(
 export function projectItems(hits: ProjectHit[], now = new Date()): ContextItem[] {
   return hits.map((hit) => ({
     id: `project:${hit.id}`,
-    kind: "document",
+    kind: hit.meeting ? "conversation" : "document",
     title: hit.title || hit.id.split("/").pop() || hit.id,
     key: null,
     detail: hit.snippet || null,
@@ -340,6 +340,17 @@ function readCall(item: ContextItem, scope: ContextScope) {
     : `found with ${scope.tool}`;
 }
 
+/** The read that returns an item whole, named as the agent would make it. */
+export function fullRead(item: ContextItem): ContextRead["input"] | null {
+  if (item.origin.type === "service") {
+    const call = detailCall(item);
+    return call ? { server: item.origin.scope.serverName, tool: call.tool, arguments: call.args } : null;
+  }
+  if (item.origin.type === "project") return { server: "Projects", tool: "read_notes", arguments: { ids: [`project:${item.origin.address}`] } };
+  if (item.origin.type === "note") return { server: "Notes", tool: "read_notes", arguments: { ids: [item.origin.noteId] } };
+  return null;
+}
+
 /** How the agent finds one pick again: what it is, where from, and the call that reads it. */
 function briefFor(item: ContextItem): string {
   if (item.origin.type === "project")
@@ -348,7 +359,9 @@ function briefFor(item: ContextItem): string {
     return `The writer's note ${JSON.stringify(item.title)}: read it with read_notes, ID ${item.origin.noteId}.`;
   if (item.origin.type === "quote") {
     const { source, speaker, at } = item.origin;
-    const from = source.origin.type === "service" ? readCall(source, source.origin.scope) : null;
+    const whole = fullRead(source);
+    const from = source.origin.type === "service" ? readCall(source, source.origin.scope)
+      : whole ? `read it with ${whole.tool}, IDs ${JSON.stringify(whole.arguments.ids)}` : null;
     return `Quote from the ${nameOf(source)} on ${itemSource(source)}, ${speaker}${at ? ` at ${at}` : ""}, word for word: ${JSON.stringify(item.title)}${from ? `. For the rest of the meeting, ${from}` : ""}`;
   }
   const { scope, record } = item.origin;
@@ -381,12 +394,15 @@ export interface ContextRead {
 // What the agent gets of one meeting: a long one is cut to the parts around what was searched and quoted.
 const MEETING_CHARS = 40_000;
 
-/** The meetings the picks come from, each once: picked whole, or quoted from. */
-export function meetingsIn(items: ContextItem[]): ContextItem[] {
+/**
+ * The meetings the picks come from, each once: picked whole, or quoted from.
+ * `meeting` says whether an item is one; a note only shows it is once read.
+ */
+export function meetingsIn(items: ContextItem[], meeting: (item: ContextItem) => boolean = (item) => item.kind === "conversation"): ContextItem[] {
   const meetings = new Map<string, ContextItem>();
   for (const item of items) {
-    const meeting = item.origin.type === "quote" ? item.origin.source : item;
-    if (meeting.kind === "conversation" && detailCall(meeting)) meetings.set(meeting.id, meeting);
+    const source = item.origin.type === "quote" ? item.origin.source : item;
+    if ((item.origin.type === "quote" || meeting(source)) && fullRead(source)) meetings.set(source.id, source);
   }
   return [...meetings.values()];
 }
@@ -394,11 +410,11 @@ export function meetingsIn(items: ContextItem[]): ContextItem[] {
 /**
  * What the app read of a meeting for the writer, as the agent gets it: the
  * transcript as plain turns, holding every quote picked from it word for word.
- * A service whose answer holds no transcript gives only the quotes.
+ * An answer that holds no transcript gives only the quotes.
  */
 export function meetingRead(meeting: ContextItem, text: string | null, items: ContextItem[], query: string): ContextRead | null {
-  const call = detailCall(meeting);
-  if (!call || meeting.origin.type !== "service") return null;
+  const input = fullRead(meeting);
+  if (!input) return null;
   const quotes = items.flatMap((item) =>
     item.origin.type === "quote" && item.origin.source.id === meeting.id ? [item] : []);
   const transcript = text ? readTranscript(text) : null;
@@ -406,7 +422,7 @@ export function meetingRead(meeting: ContextItem, text: string | null, items: Co
     ? transcriptText(transcript, { query, quoted: quotes.map((quote) => quote.title) }, MEETING_CHARS)
     : quotes.map((quote) => quote.origin.type === "quote"
       ? `${quote.origin.speaker}${quote.origin.at ? ` (${quote.origin.at})` : ""}: ${quote.title}` : "").join("\n");
-  return output ? { input: { server: meeting.origin.scope.serverName, tool: call.tool, arguments: call.args }, output } : null;
+  return output ? { input, output } : null;
 }
 
 /** What the agent is told about the picks, ahead of the writer's message. */
@@ -417,7 +433,7 @@ export function attachedBrief(attached: AttachedContext[], reads: ContextRead[] 
     ...reads.map((read) => [
       read.input.tool === REFERENCE_READ
         ? `\nThe lines ${String(read.input.arguments.token ?? "the writer referenced")} points to, read from the file as saved when the writer sent this:`
-        : `\nWhat the app already read for the writer with ${read.input.tool} ${JSON.stringify(read.input.arguments)} on ${read.input.server}. Work from this rather than reading the meeting again, since your own read is cut to its first 30,000 characters:`,
+        : `\nWhat the app already read for the writer with ${read.input.tool} ${JSON.stringify(read.input.arguments)} on ${read.input.server}. Work from this rather than reading the meeting again; your own read of a service is cut to its first 30,000 characters:`,
       read.output,
     ].join("\n")),
   ].join("\n");

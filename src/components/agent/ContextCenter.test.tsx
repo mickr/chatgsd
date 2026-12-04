@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as McpService from "../../services/mcp";
+import type * as AgentService from "../../services/agent";
 import type { McpServer } from "../../services/mcp";
 
 const state = vi.hoisted(() => ({ servers: [] as unknown[] }));
@@ -13,12 +14,17 @@ vi.mock("../../services/mcp", async (original) => ({
   ...await original<typeof McpService>(),
   readTool: vi.fn(),
 }));
-vi.mock("../../services/projects", () => ({ search: vi.fn(() => Promise.resolve([])), openFile: vi.fn() }));
+vi.mock("../../services/agent", async (original) => ({
+  ...await original<typeof AgentService>(),
+  readMeeting: vi.fn(() => Promise.reject("Sign in with ChatGPT")),
+}));
+vi.mock("../../services/projects", () => ({ search: vi.fn(() => Promise.resolve([])), readFile: vi.fn(), openFile: vi.fn() }));
 vi.mock("../../services/notes", () => ({ searchNotes: vi.fn(() => Promise.resolve([
   { id: "current", title: "Open note", preview: "", modified: 0, score: 1 },
   { id: "refund-plan", title: "Refund plan", preview: "Refunds wait for the ledger", modified: 0, score: 1 },
 ])) }));
 const mcp = await import("../../services/mcp");
+const agentService = await import("../../services/agent");
 const { ContextCenter } = await import("./ContextCenter");
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -156,7 +162,7 @@ it("marks where the search turns up in the meeting", async () => {
   ] });
   vi.mocked(mcp.readTool).mockImplementation((_server, tool) =>
     Promise.resolve(tool === "search_conversations" ? MEETINGS : transcript));
-  render({ noteId: "current" });
+  render({ note: { id: "current", title: "Open note", content: "" } });
   const search = document.querySelector<HTMLInputElement>(".context-search input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "refunds");
@@ -170,4 +176,77 @@ it("marks where the search turns up in the meeting", async () => {
   expect(titles).toContain("Refund plan");
   expect(titles).not.toContain("Open note");
   expect([...document.querySelectorAll(".transcript-turn mark")].map((mark) => mark.textContent)).toEqual(["Refunds", "Refunds"]);
+});
+
+it("reads a meeting saved as a Markdown file in a project as a meeting", async () => {
+  const projects = await import("../../services/projects");
+  state.servers = [];
+  vi.mocked(projects.search).mockResolvedValueOnce([
+    { id: "project:Work/hex/2026-12-03 Ticket sync", title: "Ticket sync", modified: 0, snippet: "", meeting: true },
+    { id: "project:Work/docs/architecture", title: "Architecture", modified: 0, snippet: "", meeting: false },
+  ]);
+  vi.mocked(projects.readFile).mockResolvedValue(
+    "# Ticket sync\n\n## Transcript\n\n**Them** · 00:00\nWe adopted a standard.\n\n**You** · 00:39\nWho enforces it?\n\n**Them** · 01:52\nNobody yet.\n");
+  render();
+  await flush();
+  await flush();
+  expect([...document.querySelectorAll(".context-group-label")].map((label) => label.textContent))
+    .toEqual(["Meetings · Projects", "Docs · Projects"]);
+  expect(projects.readFile).toHaveBeenCalledWith("project:Work/hex/2026-12-03 Ticket sync");
+  expect([...document.querySelectorAll(".transcript-speaker")].map((speaker) => speaker.textContent)).toEqual(["Them", "You", "Them"]);
+});
+
+it("calls out what matters in a meeting, and sends one moment off as a ticket", async () => {
+  const transcript = JSON.stringify({ transcript: [
+    { speaker_name: "Ana", text: "Morning all." },
+    { speaker_name: "Ravi", text: "x".repeat(850) },
+    { speaker_name: "Ana", text: "I'll add retry limits to the capture job by Friday." },
+    { speaker_name: "Ravi", text: "Good, and refunds stay after the ledger." },
+  ] });
+  vi.mocked(mcp.readTool).mockImplementation((_server, tool) =>
+    Promise.resolve(tool === "search_conversations" ? MEETINGS : transcript));
+  const empty = { decision: null, commitment: null, risk: null, ticket: null, openQuestion: null, bearsOnNote: null, importance: 1 };
+  vi.mocked(agentService.readMeeting).mockResolvedValue({
+    kind: "decision", worthReading: 0.9, leftOpen: 0.2, bearsOnNote: 0.8,
+    stretches: [empty, { ...empty, commitment: 0.97, ticket: 0.9, importance: 2 }],
+  });
+  const { onSend } = render({ note: { id: "current", title: "Checkout plan", content: "Retries: undecided." } });
+  await flush();
+  await flush();
+  await flush();
+  const [meeting] = vi.mocked(agentService.readMeeting).mock.calls[0];
+  expect(meeting.note).toEqual({ title: "Checkout plan", text: "Retries: undecided." });
+  expect(meeting.stretches.map((stretch) => stretch.turns.length)).toEqual([2, 2]);
+  const flags = document.querySelector(".moments-flags")!.textContent;
+  expect(flags).toContain("Worth reading");
+  expect(flags).toContain("Bears on your note");
+  expect(flags).not.toContain("Left open");
+  const moments = [...document.querySelectorAll(".moment")];
+  expect(moments.map((moment) => moment.querySelector(".moment-tags")!.textContent)).toEqual(["CommitmentTicket"]);
+  expect(document.querySelectorAll(".transcript-timeline button")).toHaveLength(1);
+  await act(async () => [...moments[0].querySelectorAll("button")].find((button) => button.textContent === "Create ticket")!.click());
+  const [message, attached, reads] = (onSend.mock.calls[0] as unknown) as [string, Array<{ noun: string; title: string }>, Array<{ output: string }>];
+  expect(message).toMatch(/Draft a ticket from this moment/);
+  // The moment's own turns go word for word, so the agent's card can vouch for them.
+  expect(attached.map((item) => [item.noun, item.title])).toEqual([
+    ["quote", "I'll add retry limits to the capture job by Friday."],
+    ["quote", "Good, and refunds stay after the ledger."],
+  ]);
+  expect(reads[0].output).toContain("Ana: I'll add retry limits to the capture job by Friday.");
+});
+
+it("still shows the meeting when what matters in it can't be found", async () => {
+  const transcript = JSON.stringify({ transcript: [
+    { speaker_name: "Ana", text: "Refunds wait." },
+    { speaker_name: "Ravi", text: "Cards first." },
+  ] });
+  vi.mocked(mcp.readTool).mockImplementation((_server, tool) =>
+    Promise.resolve(tool === "search_conversations" ? MEETINGS : transcript));
+  vi.mocked(agentService.readMeeting).mockRejectedValue("Sign in with ChatGPT to use Decisions.");
+  render();
+  await flush();
+  await flush();
+  await flush();
+  expect(document.querySelector(".moments-note")!.textContent).toContain("Sign in with ChatGPT");
+  expect(document.querySelectorAll(".transcript-turn")).toHaveLength(2);
 });

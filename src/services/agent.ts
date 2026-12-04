@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
+import type { MeetingContext, MeetingRead } from "../lib/agent/moments";
 
 export interface ChatGptAccount {
   email: string;
@@ -341,6 +342,9 @@ export type WritingFocus = "clarity" | "evidence" | "development";
 export type WritingScores = Record<WritingFocus, number>;
 export const reviewWriting = (context: WritingReviewContext) =>
   invoke<{ revisit?: boolean; focus: WritingFocus | null; anchor: number | null; route: ModelRoute; request?: RequestState | null; scores?: WritingScores }>("agent_review_writing", { context });
+
+/** The decision model's read of a meeting: what kind it is, and where it says something that matters. */
+export const readMeeting = (meeting: MeetingContext) => invoke<MeetingRead>("agent_read_meeting", { meeting });
 
 export const getStatus = () => invoke<AgentStatus>("agent_status");
 export const getAntigravityStatus = () => invoke<AntigravityStatus>("antigravity_status");

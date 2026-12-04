@@ -403,6 +403,9 @@
   font-size: 11px;
   color: var(--ctx-warn);
 }
+.context-preview-doc .agent-panel-markdown {
+  font-size: 12.5px;
+}
 /* A meeting read in the preview: summary, then who said what. */
 .transcript-summary {
   margin: 0 0 10px;
@@ -470,9 +473,6 @@
 .transcript-turn:hover {
   background: color-mix(in srgb, var(--ctx-border) 35%, transparent);
 }
-.transcript-turn[data-current] {
-  box-shadow: inset 2px 0 var(--ctx-accent);
-}
 .transcript-at {
   padding-top: 1px;
   font: 10.5px ui-monospace, monospace;
@@ -515,6 +515,145 @@
 .transcript-quote[data-on] {
   color: var(--ctx-accent);
 }
+/* What matters in a meeting, as the decision model read it. */
+.moments {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ctx-border);
+}
+.moments-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 6px !important;
+}
+.moments-flags span {
+  padding: 0 7px;
+  border: 1px solid var(--ctx-border);
+  border-radius: 99px;
+  font-size: 10.5px;
+  color: var(--ctx-muted);
+}
+.moments-flags [data-tone="good"] { color: var(--ctx-status); }
+.moments-flags [data-tone="warn"] { color: var(--ctx-warn); }
+.moments-flags [data-tone="accent"] { color: var(--ctx-accent); }
+.moments-note {
+  margin: 0 0 10px !important;
+  font-size: 11.5px;
+  color: var(--ctx-muted);
+}
+.context-preview .moments-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.moment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin: 0 -16px !important;
+  padding: 4px 16px;
+}
+.moment:hover {
+  background: color-mix(in srgb, var(--ctx-border) 35%, transparent);
+}
+.moment-jump {
+  display: grid;
+  grid-template-columns: 3.1rem minmax(0, 1fr);
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.moment-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12px;
+  color: var(--color-text);
+}
+.moment-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 1px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.moment-tags span,
+.transcript-timeline button { color: var(--ctx-accent); }
+.moment-tags [data-tag="commitment"],
+.moment-tags [data-tag="ticket"] { color: var(--ctx-status); }
+.moment-tags [data-tag="risk"],
+.moment-tags [data-tag="open_question"] { color: var(--ctx-warn); }
+.moment-actions {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.moment:hover .moment-actions,
+.moment-actions:focus-within {
+  opacity: 1;
+}
+.moment-actions button {
+  font-size: 11px;
+  color: var(--ctx-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.moment-actions button:hover:not(:disabled) {
+  color: var(--ctx-accent);
+}
+.moment-actions button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+/* A moment's turns carry its colour down the transcript. */
+.transcript-turn[data-moment] {
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--ctx-accent) 45%, transparent);
+}
+.transcript-turn[data-moment="commitment"],
+.transcript-turn[data-moment="ticket"] {
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--ctx-status) 45%, transparent);
+}
+.transcript-turn[data-moment="risk"],
+.transcript-turn[data-moment="open_question"] {
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--ctx-warn) 45%, transparent);
+}
+.transcript-turn[data-current] {
+  box-shadow: inset 3px 0 var(--ctx-accent);
+}
+/* The whole meeting as a line, a mark at each moment. */
+.transcript-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.transcript-timeline {
+  position: relative;
+  flex: 1 0 100%;
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ctx-border) 60%, transparent);
+}
+.transcript-timeline button {
+  position: absolute;
+  top: 0;
+  width: 6px;
+  height: 10px;
+  margin-left: -3px;
+  border-radius: 2px;
+  background: currentColor;
+  cursor: pointer;
+}
+.transcript-timeline [data-tag="commitment"],
+.transcript-timeline [data-tag="ticket"] { color: var(--ctx-status); }
+.transcript-timeline [data-tag="risk"],
+.transcript-timeline [data-tag="open_question"] { color: var(--ctx-warn); }
+.transcript-timeline button:hover { transform: scaleY(1.3); }
 /* Picks as they went with a message in the conversation. */
 .agent-panel-user .context-chips {
   margin-top: 6px;
@@ -532,5 +671,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .context-scrim { animation: none; }
-  .transcript-quote { transition: none; }
+  .transcript-quote,
+  .moment-actions { transition: none; }
 }

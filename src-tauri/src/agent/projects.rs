@@ -460,6 +460,13 @@ pub async fn projects_folder_files(app: tauri::AppHandle, id: String, label: Str
     .await
 }
 
+/// A project file's text, by its `project:` ID, for the writer previewing it.
+#[tauri::command]
+pub async fn projects_read_file(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    let path = note_path(&app, &id).await?;
+    blocking(move || std::fs::read_to_string(&path).map_err(|error| format!("Couldn't read {id}: {error}"))).await
+}
+
 /// Opens a project file, by its `project:` ID, in its own window, where the
 /// agent co-edits it under that ID.
 #[tauri::command]
@@ -874,6 +881,8 @@ pub struct Hit {
     start_line: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     end_line: Option<usize>,
+    /// The file is a meeting, transcript and all.
+    meeting: bool,
 }
 
 impl Hit {
@@ -907,6 +916,8 @@ fn with_meaning(mut hits: Vec<Hit>, passages: &[crate::semantic::SemanticMatch])
             section: passage.section.clone(),
             start_line: Some(passage.start_line),
             end_line: Some(passage.end_line),
+            // Only the passage was read; the preview tells a meeting once it reads the file.
+            meeting: false,
         });
     }
     hits
@@ -965,6 +976,7 @@ fn search_hits(projects: &[Project], query: &str, only: Option<&str>, ignored: &
                     section: None,
                     start_line: line,
                     end_line: line,
+                    meeting: is_meeting(&content),
                 });
             }
         }
@@ -973,23 +985,40 @@ fn search_hits(projects: &[Project], query: &str, only: Option<&str>, ignored: &
     Ok(hits)
 }
 
-/// Every linked file, most recently changed first, for browsing before a search.
-fn recent_files(projects: &[Project], ignored: &[String]) -> Vec<Hit> {
-    let mut hits: Vec<Hit> = projects.iter().flat_map(|project| project.folders.iter().map(move |folder| (project, folder)))
+/// The `limit` most recently changed linked files, for browsing before a search.
+fn recent_files(projects: &[Project], ignored: &[String], limit: usize) -> Vec<Hit> {
+    let mut found: Vec<(String, Found)> = projects.iter().flat_map(|project| project.folders.iter().map(move |folder| (project, folder)))
         .filter_map(|(project, folder)| root_of(folder).ok().map(|root| (project, folder, root)))
-        .flat_map(|(project, folder, root)| walk(&root, ignored).into_iter().map(move |file| Hit {
+        .flat_map(|(project, folder, root)| walk(&root, ignored).into_iter().map(move |file| (format!("{}/{}", address(project, folder), file.id), file)))
+        .collect();
+    found.sort_by_key(|(_, file)| std::cmp::Reverse(file.modified));
+    found.into_iter().take(limit).map(|(id, file)| {
+        let content = std::fs::metadata(&file.path).ok().filter(|metadata| metadata.len() <= MAX_SEARCHED_BYTES)
+            .and_then(|_| std::fs::read_to_string(&file.path).ok()).unwrap_or_default();
+        let title = crate::extract_title(&content);
+        Hit {
             score: 0,
-            id: format!("{}/{}", address(project, folder), file.id),
-            title: file.id.rsplit('/').next().unwrap_or(&file.id).to_owned(),
+            title: if title.trim().is_empty() { file.id.rsplit('/').next().unwrap_or(&file.id).to_owned() } else { title },
+            meeting: is_meeting(&content),
+            id,
             modified: file.modified,
             snippet: String::new(),
             section: None,
             start_line: None,
             end_line: None,
-        }))
-        .collect();
-    hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified));
-    hits
+        }
+    }).collect()
+}
+
+/// Whether a file reads as a meeting: a Transcript heading, or three lines that
+/// each start a timed speaker turn ("**Ana** · 04:40", "[04:40] Ana: …"). The
+/// panel's reader (`src/lib/agent/transcript.ts`) reads the turns themselves.
+fn is_meeting(content: &str) -> bool {
+    static TIMED_TURN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+        r"(?m)^(?:\*{0,2}[^*\n:]{1,60}\*{0,2}\s*[·•—–|-]\s*\[?\d{1,2}(?::\d{2}){1,2}\]?\s*$|\[?\d{1,2}(?::\d{2}){1,2}\]?\s+\*{0,2}[A-Za-z][^:\n]{0,40}:\s|\*{0,2}[A-Za-z][^:*\n()]{0,40}\*{0,2}\s*\(\d{1,2}(?::\d{2}){1,2}\):\s)",
+    ).expect("valid pattern"));
+    content.lines().any(|line| line.trim_start_matches('#').trim().eq_ignore_ascii_case("transcript"))
+        || TIMED_TURN.find_iter(content).take(3).count() == 3
 }
 
 /// Project passages that match `query` by meaning, for fusing with keyword hits.
@@ -1015,7 +1044,7 @@ pub async fn projects_search(app: tauri::AppHandle, query: String) -> Result<Vec
     let passages = by_meaning(&app, &query, None, BROWSE_RESULT_LIMIT).await;
     blocking(move || {
         let mut hits = if query.trim().is_empty() {
-            recent_files(&projects, &ignored)
+            recent_files(&projects, &ignored, BROWSE_RESULT_LIMIT)
         } else {
             with_meaning(search_hits(&projects, &query, None, &ignored)?, &passages)
         };
@@ -1094,11 +1123,20 @@ mod tests {
         let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::options().write(true).open(&older).unwrap().set_modified(past).unwrap();
         let projects = vec![project("Handbook", vec![folder("handbook", &root)])];
-        let hits = recent_files(&projects, &ignored());
+        let hits = recent_files(&projects, &ignored(), 20);
         let ids: Vec<&str> = hits.iter().map(|hit| hit.id.as_str()).collect();
         assert!(ids.contains(&"project:Handbook/handbook/readme"), "{ids:?}");
         assert_eq!(ids.last(), Some(&"project:Handbook/handbook/guides/style"), "{ids:?}");
         assert!(!ids.iter().any(|id| id.contains("secret") || id.contains("node_modules")));
+    }
+
+    #[test]
+    fn a_meeting_is_told_from_a_note_by_its_transcript() {
+        assert!(is_meeting("# Sync\n\n## Summary\nCards first.\n\n## Transcript\n\n**Them** · 00:00\nHello."));
+        assert!(is_meeting("[00:01] Ana: hi\n[00:04] Ravi: hello\n[00:09] Ana: so"));
+        assert!(is_meeting("Ana (0:01): hi\nRavi (0:04): hello\nAna (0:09): so"));
+        assert!(!is_meeting("# Plan\n\nNote: ship cards first.\nRisk: freeze on the 12th.\nOwner: Ana"));
+        assert!(!is_meeting("Meeting at 10:30 with Ana.\nThen lunch at 12:00."));
     }
 
     #[test]

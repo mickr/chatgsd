@@ -48,8 +48,20 @@ const isSegments = (value: unknown): value is Entry[] =>
   Array.isArray(value) && value.length > 0 &&
   value.filter((entry) => isEntry(entry) && speakerOf(entry, "") !== null && textOf(entry)).length >= value.length * SEGMENT_SHARE;
 
-// A part of a turn stays under this unless one segment alone is longer.
+// A part of a turn stays under this unless one sentence alone is longer.
 const TURN_CHARS = 480;
+
+/** A long segment as parts of whole sentences, each under TURN_CHARS where the sentences allow. */
+function sentencesUpTo(text: string): string[] {
+  if (text.length < TURN_CHARS) return [text];
+  const parts: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    const last = parts.length - 1;
+    if (last >= 0 && parts[last].length + sentence.length < TURN_CHARS) parts[last] = `${parts[last]} ${sentence}`;
+    else parts.push(sentence);
+  }
+  return parts;
+}
 
 function clock(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -59,26 +71,25 @@ function clock(ms: number) {
 }
 
 /** Turns from timed or untimed segments, each timed from the meeting's first word. */
-export function turnsOf(segments: Entry[], recorder: string | null = null): Turn[] {
+export function turnsOf(segments: Entry[], recorder: string | null = null, origin?: number): Turn[] {
   const starts = segments.map(startOf);
-  const first = starts.find((start): start is number => start !== null) ?? null;
+  const first = origin ?? starts.find((start): start is number => start !== null) ?? null;
   const turns: Turn[] = [];
   segments.forEach((segment, index) => {
     const speaker = speakerOf(segment, recorder);
     const text = textOf(segment);
     if (!speaker || !text) return;
-    const last = turns[turns.length - 1];
-    if (last?.speaker === speaker && last.text.length + text.length < TURN_CHARS) {
-      last.text = `${last.text} ${text}`;
-      return;
-    }
     const start = starts[index];
-    turns.push({
-      speaker,
-      at: start !== null && first !== null ? clock(start - first) : null,
-      text,
-      continued: last?.speaker === speaker,
-    });
+    const next = starts.slice(index + 1).find((later): later is number => later !== null) ?? null;
+    let offset = 0;
+    for (const part of sentencesUpTo(text)) {
+      // A part of a long segment is timed by how far into it its words come, when the next segment's time says how long it ran.
+      const time = start === null ? null : next !== null && next > start ? start + ((next - start) * offset) / text.length : start;
+      offset += part.length + 1;
+      const last = turns[turns.length - 1];
+      if (last?.speaker === speaker && last.text.length + part.length < TURN_CHARS) last.text = `${last.text} ${part}`;
+      else turns.push({ speaker, at: time !== null && first !== null ? clock(time - first) : null, text: part, continued: last?.speaker === speaker });
+    }
   });
   return turns;
 }
@@ -103,7 +114,7 @@ export function readTranscript(output: string): Transcript | null {
   try {
     parsed = JSON.parse(output);
   } catch {
-    return null;
+    return readMarkdownTranscript(output);
   }
   const segments = find(parsed, 3, isSegments) as Entry[] | undefined;
   if (!segments) return null;
@@ -163,4 +174,66 @@ export function transcriptText(transcript: Transcript, focus: { query?: string; 
   const shown = [...chosen].sort((a, b) => a - b);
   const parts = shown.map((index, at) => (at && index !== shown[at - 1] + 1 ? `…\n${lines[index]}` : lines[index]));
   return `${summary}Transcript, only the parts around what was searched for and quoted (${shown.length} of ${lines.length} turns):\n${parts.join("\n")}`;
+}
+
+// A time into the meeting: "4:40", "00:39" or "1:02:15".
+const TIME = String.raw`\d{1,2}(?::\d{2}){1,2}`;
+// "**Them** · 00:39" or "Ana — 4:40" on a line of its own, the words on the lines after it.
+const HEADER = new RegExp(String.raw`^(?:#{1,6}\s+)?\*{0,2}([^*\n:]{1,60}?)\*{0,2}\s*[·•—–|-]\s*\[?(${TIME})\]?\s*$`);
+// "[00:39] Ana: words", "Ana (00:39): words", "**Ana:** words" and the like, all on one line.
+const INLINE = new RegExp(String.raw`^(?:\[?(${TIME})\]?\s+)?\*{0,2}([A-Za-z][^*:\n\[\]()]{0,40}?)\*{0,2}(?:\s*[\[(](${TIME})[\])])?\s*\*{0,2}:\*{0,2}\s+(.+)$`);
+const MIN_TURNS = 3;
+const seconds = (time: string) => time.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+
+/** The text under the first heading matching `name`, up to the next heading as large. */
+function section(lines: string[], name: RegExp): { from: number; to: number } | null {
+  const start = lines.findIndex((line) => /^#{1,6}\s/.test(line) && name.test(line.replace(/^#+\s*/, "")));
+  if (start < 0) return null;
+  const level = /^#+/.exec(lines[start])![0].length;
+  const end = lines.findIndex((line, index) => index > start && new RegExp(`^#{1,${level}}\\s`).test(line));
+  return { from: start + 1, to: end < 0 ? lines.length : end };
+}
+
+/**
+ * A meeting written as Markdown, as recorders such as Hex save one: a summary
+ * section and a transcript of speaker turns, each turn either a "**Name** ·
+ * 00:39" line with the words below it or a "Name (00:39): words" line. Null
+ * when the text holds fewer than three turns, or untimed ones without a
+ * Transcript heading, so ordinary notes with a "Note: …" line aren't taken
+ * for meetings.
+ */
+export function readMarkdownTranscript(markdown: string): Transcript | null {
+  const lines = markdown.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
+  const heading = section(lines, /^transcript\b/i);
+  const body = heading ? lines.slice(heading.from, heading.to) : lines;
+  const segments: Entry[] = [];
+  let open: Entry | null = null;
+  let timed = 0;
+  for (const raw of body) {
+    const line = raw.trim();
+    const header = HEADER.exec(line);
+    if (header) {
+      open = { speaker_name: header[1].trim(), start_time: seconds(header[2]), text: "" };
+      segments.push(open);
+      timed++;
+      continue;
+    }
+    const inline = INLINE.exec(line);
+    if (inline && !/^https?$/i.test(inline[2])) {
+      const time = inline[1] ?? inline[3];
+      open = null;
+      segments.push({ speaker_name: inline[2].trim(), start_time: time ? seconds(time) : null, text: inline[4].trim() });
+      if (time) timed++;
+      continue;
+    }
+    if (open && line) open.text = `${open.text} ${line}`.trim();
+  }
+  const spoken = segments.filter((segment) => segment.text);
+  if (spoken.length < MIN_TURNS || (timed < MIN_TURNS && !heading)) return null;
+  const summaryAt = section(lines, /^(summary|notes|overview)\b/i);
+  const summary = summaryAt
+    ? lines.slice(summaryAt.from, summaryAt.to).filter((line) => !/^_.*_$/.test(line.trim())).join("\n").trim() || null
+    : null;
+  const turns = turnsOf(spoken, null, 0);
+  return { summary, people: [...new Set(turns.map((turn) => turn.speaker))], turns };
 }

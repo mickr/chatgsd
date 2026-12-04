@@ -114,7 +114,7 @@ describe("what the agent is told", () => {
     tool("get_conversation_context", { type: "object", required: ["conversation_id"] }),
   ])]);
   const [meeting] = readRecords(JSON.stringify([{ id: "c-7", title: "Checkout sync" }]), meetings)!;
-  const [doc] = projectItems([{ id: "project:shop/docs/architecture.md", title: "Architecture", modified: 0, snippet: "" }]);
+  const [doc] = projectItems([{ id: "project:shop/docs/architecture.md", title: "Architecture", modified: 0, snippet: "", meeting: false }]);
 
   it("names the exact call that reads each pick, so the agent doesn't search again", () => {
     const brief = attachedBrief([attach(meeting), attach(doc)]);
@@ -156,6 +156,20 @@ describe("what the agent is told", () => {
     expect(note.title).toBe("Refunds");
     expect(note.detail).toBe("Plan wait");
     expect(attach(note)).toMatchObject({ noun: "note", brief: 'The writer\'s note "Refunds": read it with read_notes, ID plans/refunds.' });
+  });
+
+  it("treats a meeting saved as a project file like any meeting, read by its project ID", () => {
+    const [file] = projectItems([{ id: "project:Work/hex/2026-12-03 Ticket sync", title: "Ticket sync", modified: 0, snippet: "", meeting: true }]);
+    expect(file.kind).toBe("conversation");
+    expect(actionsFor([file])[0].label).toBe("Bring decisions into the note");
+    const quote = quoteItem(file, { speaker: "Them", at: "0:39", text: "We don't enforce the standard." });
+    expect(meetingsIn([quote])).toEqual([file]);
+    const markdown = "# Ticket sync\n\n## Transcript\n\n**Them** · 00:00\nWe have a standard.\n\n**You** · 00:20\nWho owns it?\n\n**Them** · 00:39\nWe don't enforce the standard.\n";
+    expect(meetingRead(file, markdown, [quote], "")).toEqual({
+      input: { server: "Projects", tool: "read_notes", arguments: { ids: ["project:Work/hex/2026-12-03 Ticket sync"] } },
+      output: "Transcript:\n[0:00] Them: We have a standard.\n[0:20] You: Who owns it?\n[0:39] Them: We don't enforce the standard.",
+    });
+    expect(attach(quote).brief).toContain('read it with read_notes, IDs ["project:Work/hex/2026-12-03 Ticket sync"]');
   });
 
   it("offers work that fits what was picked", () => {

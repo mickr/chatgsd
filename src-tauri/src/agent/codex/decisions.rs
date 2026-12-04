@@ -83,7 +83,7 @@ fn writing_context(context: &WritingReviewContext) -> Result<Value, String> {
 }
 
 /// The one answer Decisions gave to a question, if it gave one.
-fn find<'a>(answers: &'a [Value], name: &str) -> Result<Option<&'a Value>, String> {
+pub(super) fn find<'a>(answers: &'a [Value], name: &str) -> Result<Option<&'a Value>, String> {
     let mut matching = answers.iter().filter(|answer| answer["name"] == name);
     let first = matching.next();
     if matching.next().is_some() { return Err(format!("Decisions answered {name} more than once.")); }
@@ -294,7 +294,7 @@ pub async fn agent_review_writing(app: tauri::AppHandle, context: WritingReviewC
     Ok(review)
 }
 
-async fn decide(token: &str, context: Value, questions: Value) -> Result<Value, String> {
+pub(super) async fn decide(token: &str, context: Value, questions: Value) -> Result<Value, String> {
     let body = json!({
         "model": "gpt-6-luna",
         "input": [{"role": "user", "content": [{"type": "input_json", "data": context}]}],

@@ -1,5 +1,6 @@
 pub mod account;
 pub mod decisions;
+pub mod meeting;
 mod research;
 mod transport;
 

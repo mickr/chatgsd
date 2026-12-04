@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMcp } from "../../context/McpContext";
-import { errorMessage, openExternalUrl } from "../../services/agent";
+import { errorMessage, openExternalUrl, readMeeting } from "../../services/agent";
 import * as mcp from "../../services/mcp";
 import * as projects from "../../services/projects";
-import { searchNotes } from "../../services/notes";
+import { readNote, searchNotes } from "../../services/notes";
 import {
   KIND_LABELS,
   actionsFor,
@@ -26,14 +26,19 @@ import {
   type ContextKind,
   type ContextScope,
 } from "../../lib/agent/context";
-import { readTranscript, type Turn } from "../../lib/agent/transcript";
+import { readTranscript, type Transcript, type Turn } from "../../lib/agent/transcript";
+import { MOMENT_PROMPTS, meetingContext, stretchesOf, takeOf, type MeetingTake, type Moment, type MomentAction } from "../../lib/agent/moments";
 import { SearchIcon, XIcon } from "../icons";
-import { TranscriptView } from "./TranscriptView";
+import { TranscriptView, type TakeState } from "./TranscriptView";
+import { AgentMarkdown } from "./AgentMarkdown";
 import "./ContextCenter.css";
 
 const SEARCH_DELAY_MS = 250;
+// A document previews its opening; the agent reads it whole.
+const MAX_DOC_CHARS = 20_000;
 const KIND_ORDER: ContextKind[] = ["conversation", "pull_request", "ticket", "document", "record"];
 const PROJECTS = "projects";
+const PROJECT_MEETINGS = "project-meetings";
 const NOTES = "notes";
 
 type Listing =
@@ -44,27 +49,49 @@ type Listing =
 type Detail = { state: "loading" } | { state: "done"; text: string } | { state: "error"; message: string };
 
 type Read = (serverId: string, tool: string, args: Record<string, unknown>) => Promise<string>;
+interface Reads {
+  /** A tool on a connected service. */
+  tool: Read;
+  /** An item's whole text: the service's full answer, a project file, or a note. Null when nothing more can be read. */
+  whole: (item: ContextItem) => Promise<string> | null;
+  /** What the decision model makes of a meeting, asked once per meeting. */
+  take: (item: ContextItem, transcript: Transcript) => Promise<MeetingTake>;
+}
+/** The note the agent is working in. */
+type OpenNote = { id: string; title: string; content: string };
 /**
  * Reads for one opening of the center: going back to something already read
- * shows it again without asking the service twice, and opening the center
- * afresh asks again, so it shows what the agent just created or changed.
+ * shows it again without asking twice, and opening the center afresh asks
+ * again, so it shows what the agent just created or changed.
  */
-function useReads(): Read {
-  const [read] = useState<Read>(() => {
-    const reads = new Map<string, Promise<string>>();
-    const read: Read = (serverId, tool, args) => {
-      const key = `${serverId}\u0000${tool}\u0000${JSON.stringify(args)}`;
-      let value = reads.get(key);
+function useReads(note: OpenNote | null): Reads {
+  const [reads] = useState<Reads>(() => {
+    const kept = new Map<string, Promise<unknown>>();
+    const once = <T,>(key: string, load: () => Promise<T>): Promise<T> => {
+      let value = kept.get(key) as Promise<T> | undefined;
       if (!value) {
-        value = mcp.readTool(serverId, tool, args);
-        reads.set(key, value);
-        value.catch(() => reads.delete(key));
+        value = load();
+        kept.set(key, value);
+        value.catch(() => kept.delete(key));
       }
       return value;
     };
-    return read;
+    const tool: Read = (serverId, name, args) =>
+      once(`${serverId}\u0000${name}\u0000${JSON.stringify(args)}`, () => mcp.readTool(serverId, name, args));
+    const whole = (item: ContextItem) => {
+      const { origin } = item;
+      if (origin.type === "project") return once(item.id, () => projects.readFile(`project:${origin.address}`));
+      if (origin.type === "note") return once(item.id, () => readNote(origin.noteId).then((note) => note.content));
+      const call = detailCall(item);
+      return call ? tool(call.serverId, call.tool, call.args) : null;
+    };
+    const take = (item: ContextItem, transcript: Transcript) => once(`take\u0000${item.id}`, async () => {
+      const stretches = stretchesOf(transcript.turns);
+      return takeOf(await readMeeting(meetingContext(item.title, transcript, stretches, note)), stretches);
+    });
+    return { tool, whole, take };
   });
-  return read;
+  return reads;
 }
 
 function useDebounced<T>(value: T, delay: number) {
@@ -190,15 +217,38 @@ function DetailBody({ text }: { text: string }) {
   );
 }
 
-function Preview({ item, detail, query, picks, onToggle }: {
+/** The decision model's take on the meeting being previewed, read once it is. */
+function useTake(item: ContextItem, transcript: Transcript | null, read: Reads["take"]): TakeState | null {
+  const [take, setTake] = useState<{ id: string; state: TakeState } | null>(null);
+  useEffect(() => {
+    if (!transcript?.turns.length) return;
+    let live = true;
+    const settle = (state: TakeState) => live && setTake({ id: item.id, state });
+    settle({ state: "loading" });
+    read(item, transcript).then(
+      (done) => settle({ state: "done", take: done }),
+      (reason) => settle({ state: "error", message: errorMessage(reason) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [item, transcript, read]);
+  return transcript?.turns.length && take?.id === item.id ? take.state : null;
+}
+
+function Preview({ item, detail, query, picks, disabled, readTake, onToggle, onMoment }: {
   item: ContextItem;
   detail: Detail | null;
   query: string;
   picks: ContextItem[];
+  disabled: boolean;
+  readTake: Reads["take"];
   onToggle: (item: ContextItem) => void;
+  onMoment: (turns: Turn[], action: MomentAction) => void;
 }) {
   const call = detailCall(item);
   const transcript = useMemo(() => (detail?.state === "done" ? readTranscript(detail.text) : null), [detail]);
+  const take = useTake(item, transcript, readTake);
   const quotes = (turn: Turn) => quoteItem(item, turn);
   const address = item.origin.type === "project" ? item.origin.address : null;
   return (
@@ -220,9 +270,14 @@ function Preview({ item, detail, query, picks, onToggle }: {
         <TranscriptView
           transcript={transcript}
           query={query}
+          take={take}
+          disabled={disabled}
           isQuoted={(turn) => picks.some((pick) => pick.id === quotes(turn).id)}
           onQuote={(turn) => onToggle(quotes(turn))}
+          onMoment={(moment: Moment, action) => onMoment(transcript.turns.slice(moment.from, moment.to), action)}
         />
+      ) : detail?.state === "done" && item.origin.type !== "service" ? (
+        <div className="context-preview-doc"><AgentMarkdown text={detail.text.slice(0, MAX_DOC_CHARS)} /></div>
       ) : (
         detail?.state === "done" && <DetailBody text={detail.text} />
       )}
@@ -232,7 +287,7 @@ function Preview({ item, detail, query, picks, onToggle }: {
         </button>
       )}
       <p className="context-preview-from">
-        {call ? `Read from ${itemSource(item)} · ${call.tool}` : `Listed by ${itemSource(item)}`}
+        {call ? `Read from ${itemSource(item)} · ${call.tool}` : detail ? `Read from ${itemSource(item)}` : `Listed by ${itemSource(item)}`}
       </p>
     </div>
   );
@@ -285,22 +340,22 @@ const Row = ({ item, focused, picked, onFocus, onToggle }: {
  * the agent off to work from it. Browsing only runs tools the service says
  * change nothing; the work itself runs as an ordinary message.
  */
-export function ContextCenter({ onClose, onSend, blocked, onManage, noteId = null }: {
+export function ContextCenter({ onClose, onSend, blocked, onManage, note = null }: {
   onClose: () => void;
   /** Sends the writer's message with what they picked; false when it didn't go. */
   onSend: (message: string, attached: AttachedContext[], reads: ContextRead[]) => Promise<boolean>;
   /** Why work can't be sent right now. */
   blocked: string | null;
   onManage?: () => void;
-  /** The note the agent is working in, left out of what the search finds. */
-  noteId?: string | null;
+  /** The note the agent is working in: left out of what the search finds, and what a meeting is checked against. */
+  note?: OpenNote | null;
 }) {
   const { servers } = useMcp();
   const scopes = useMemo(() => browseScopes(servers ?? []), [servers]);
   const [query, setQuery] = useState("");
   const settledQuery = useDebounced(query, SEARCH_DELAY_MS);
-  const readTool = useReads();
-  const listings = useListings(scopes, settledQuery, readTool, noteId);
+  const reads = useReads(note);
+  const listings = useListings(scopes, settledQuery, reads.tool, note?.id ?? null);
   const [kind, setKind] = useState<ContextKind | "all">("all");
   const [picks, setPicks] = useState<ContextItem[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -315,10 +370,17 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, noteId = nul
     const sources = [
       ...scopes.map((scope) => ({ id: scope.id, kind: scope.kind, label: `${scope.label} · ${scope.serverName}`, scope })),
       { id: NOTES, kind: "document" as ContextKind, label: "Notes", scope: null },
+      { id: PROJECT_MEETINGS, kind: "conversation" as ContextKind, label: "Meetings · Projects", scope: null },
       { id: PROJECTS, kind: "document" as ContextKind, label: "Docs · Projects", scope: null },
     ];
+    // Project files come back together and are shown as meetings or docs by what each one is.
+    const listingOf = (id: string, kind: ContextKind): Listing | undefined => {
+      const listing = listings[id === PROJECT_MEETINGS ? PROJECTS : id];
+      if (listing?.state !== "done" || (id !== PROJECTS && id !== PROJECT_MEETINGS)) return listing;
+      return { state: "done", items: listing.items.filter((item) => item.kind === kind) };
+    };
     return KIND_ORDER.flatMap((k) => sources.filter((source) => source.kind === k))
-      .map((source) => ({ ...source, listing: listings[source.id] }))
+      .map((source) => ({ ...source, listing: listingOf(source.id, source.kind) }))
       // A search hides the places with nothing for it; browsing shows where typing would look.
       .filter((group) => group.listing
         ? !((settledQuery.trim() || !group.scope) && group.listing.state === "done" && !group.listing.items.length)
@@ -339,14 +401,14 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, noteId = nul
   const settledFocus = useDebounced(focused, SEARCH_DELAY_MS);
   useEffect(() => {
     const item = settledFocus;
-    const call = item && detailCall(item);
-    if (!item || !call || details[item.id]) return;
+    const read = item && !details[item.id] ? reads.whole(item) : null;
+    if (!item || !read) return;
     setDetails((all) => ({ ...all, [item.id]: { state: "loading" } }));
-    readTool(call.serverId, call.tool, call.args).then(
+    read.then(
       (text) => setDetails((all) => ({ ...all, [item.id]: { state: "done", text } })),
       (reason) => setDetails((all) => ({ ...all, [item.id]: { state: "error", message: errorMessage(reason) } })),
     );
-  }, [settledFocus, details, readTool]);
+  }, [settledFocus, details, reads]);
 
   useEffect(() => {
     if (focusedId) document.getElementById(`context-${focusedId}`)?.scrollIntoView({ block: "nearest" });
@@ -360,18 +422,21 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, noteId = nul
     const at = focused ? visible.indexOf(focused) : -1;
     setFocusId(visible[(at + step + visible.length) % visible.length].id);
   };
-  const actions = actionsFor(picks);
-  const send = async (message: string) => {
-    if (!message.trim() || !picks.length || blocked || sending) return;
+  // A note is a meeting once reading it shows a transcript; a service or project says so up front.
+  const meetings = useMemo(() => new Set(Object.entries(details).flatMap(([id, detail]) =>
+    detail.state === "done" && readTranscript(detail.text) ? [id] : [])), [details]);
+  const isMeeting = (item: ContextItem) => item.kind === "conversation" || meetings.has(item.id);
+  const actions = actionsFor(picks.map((item) => (isMeeting(item) ? { ...item, kind: "conversation" as const } : item)));
+  const send = async (message: string, items = picks) => {
+    if (!message.trim() || !items.length || blocked || sending) return;
     setSending(true);
     try {
       // Each meeting picked or quoted goes with the message as the app read it, so the agent has it whole.
-      const reads = await Promise.all(meetingsIn(picks).map(async (meeting) => {
-        const call = detailCall(meeting)!;
-        const text = await readTool(call.serverId, call.tool, call.args).catch(() => null);
-        return meetingRead(meeting, text, picks, settledQuery);
+      const read = await Promise.all(meetingsIn(items, isMeeting).map(async (meeting) => {
+        const text = await (reads.whole(meeting) ?? Promise.resolve(null)).catch(() => null);
+        return meetingRead(meeting, text, items, settledQuery);
       }));
-      if (await onSend(message.trim(), picks.map(attach), reads.filter((read): read is ContextRead => !!read))) onClose();
+      if (await onSend(message.trim(), items.map(attach), read.filter((done): done is ContextRead => !!done))) onClose();
     } finally {
       setSending(false);
     }
@@ -477,7 +542,10 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, noteId = nul
             ))}
           </ul>
           {focused ? (
-            <Preview item={focused} detail={details[focused.id] ?? null} query={settledQuery} picks={picks} onToggle={toggle} />
+            <Preview item={focused} detail={details[focused.id] ?? null} query={settledQuery} picks={picks}
+              disabled={!!blocked || sending} readTake={reads.take} onToggle={toggle}
+              // A moment goes to the agent on its own, its turns quoted word for word.
+              onMoment={(turns, action) => void send(MOMENT_PROMPTS[action], turns.map((turn) => quoteItem(focused, turn)))} />
           ) : (
             <div className="context-preview context-preview-muted">
               <p>Pick what the agent should work from. Arrows move, Return picks, ⌘Return sends.</p>
