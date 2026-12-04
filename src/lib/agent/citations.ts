@@ -108,10 +108,10 @@ export function peekLines(
 // What a source can be checked against: a connected service's answer, or what
 // the app itself read for the writer. A command's or a file's output can be
 // whatever the agent made it, so it vouches for nothing.
-const SOURCE_READS = new Set(["mcp_call", CONTEXT_READ]);
+export const SOURCE_READS = new Set(["mcp_call", CONTEXT_READ]);
 
 /** Text as a reader sees it: JSON string escapes undone and whitespace collapsed. */
-function plain(text: string) {
+export function plain(text: string) {
   return text
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\([nrt])/g, " ")

@@ -73,6 +73,7 @@ import { AgentMessage } from "./AgentMessage";
 import { ContinueWithChatGPT, ManageUsage, PlanNotice } from "./ChatGPTAccount";
 import { AgentTurnChanges, conversationTurns } from "./AgentTurnChanges";
 import { OpenNoteContext, SuggestionContext } from "./ui/registry";
+import { LensContext, type LensSettings } from "./lens/LensContext";
 import { ComputerPermissions } from "./ComputerPermissions";
 import { SelectionCard } from "./SelectionCard";
 import { AgentActions, type AgentAction } from "./AgentActions";
@@ -658,6 +659,21 @@ export function AgentPanel({
   const sendSuggestion = !reason && !sending && !running && !waiting
     ? (message: string) => { void deliver(message, () => {}); }
     : null;
+  // Replies read these through refs, so a new message or a busy agent doesn't
+  // re-render every finished reply.
+  const itemsRef = useRef(conversation.items);
+  itemsRef.current = conversation.items;
+  const sendSuggestionRef = useRef(sendSuggestion);
+  sendSuggestionRef.current = sendSuggestion;
+  const canSendSuggestion = !!sendSuggestion;
+  const { readingLens, lensLabels, setLensLabels } = agent;
+  const lens = useMemo<LensSettings | null>(() => readingLens ? {
+    labelsAllowed: lensLabels,
+    engineRoomReady,
+    enableLabels: () => setLensLabels(true),
+    items: () => itemsRef.current,
+    send: canSendSuggestion ? (message) => sendSuggestionRef.current?.(message) : null,
+  } : null, [readingLens, lensLabels, setLensLabels, engineRoomReady, canSendSuggestion]);
   const selectionRange = selectionSummary?.range;
   // An edit or a review goes to the main agent in a mode it already knows;
   // the rest are read-only offers. With a highlight, each works on it, not on
@@ -780,6 +796,17 @@ export function AgentPanel({
             fastEditor={fastEditorLabel ? { enabled: agent.fastEditorHandoff, label: fastEditorLabel } : null}
             onToggleFastEditor={agent.setFastEditorHandoff}
           />
+          <Tooltip content={agent.readingLens ? "Reading lens (on)" : "Reading lens"}>
+            <IconButton
+              tabIndex={0}
+              aria-label="Reading lens"
+              aria-pressed={!!agent.readingLens}
+              variant={agent.readingLens ? "secondary" : "ghost"}
+              onClick={() => agent.setReadingLens?.(!agent.readingLens)}
+            >
+              <EyeIcon className="w-4 h-4" />
+            </IconButton>
+          </Tooltip>
           <Tooltip content="Your context (⌘⇧J)">
             <IconButton
               tabIndex={0}
@@ -884,6 +911,7 @@ export function AgentPanel({
           </span>
         </div>
         <OpenNoteContext.Provider value={openNote}>
+          <LensContext.Provider value={lens}>
           <TraceLookupContext.Provider value={traceLookup}>
           <TraceReopenContext.Provider value={agent.reopenTrace}>
           <WritingOfferContext.Provider value={offerControls}>
@@ -1051,6 +1079,7 @@ export function AgentPanel({
           </WritingOfferContext.Provider>
           </TraceReopenContext.Provider>
           </TraceLookupContext.Provider>
+          </LensContext.Provider>
         </OpenNoteContext.Provider>
         {changes.length > 0 && (
           <div className="agent-panel-review" aria-label="Review external changes">

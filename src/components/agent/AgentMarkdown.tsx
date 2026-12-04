@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, type MouseEvent } from "react";
+import { forwardRef, memo, useCallback, useMemo, useRef, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Markdown } from "@pierre/words/react";
@@ -102,41 +102,43 @@ export const MarkdownPreview = memo(function MarkdownPreview({
     </div>
   );
 });
-export const AgentMarkdown = memo(function AgentMarkdown({
-  text,
-  streaming = false,
-}: {
-  text: string;
-  streaming?: boolean;
-}) {
-  const content = useMemo(
-    () =>
-      splitReply(text, streaming).map((segment, index, segments) => {
-        if (segment.type === "text")
-          return (
-            <Prose
-              key={index}
-              text={segment.text}
-              streaming={streaming && index === segments.length - 1}
-            />
-          );
-        const spec = renderableSpec(segment.spec);
-        if (spec)
-          return (
-            <AgentSpec key={index} spec={spec} loading={!segment.complete} />
-          );
-        return segment.complete ? (
-          <p key={index} className="text-xs text-text-muted">
-            This view couldn't be displayed.
-          </p>
-        ) : null;
-      }),
-    [text, streaming],
-  );
-  return (
-    <div className="agent-panel-markdown">
-      {content}
-      {streaming && <span className="agent-panel-caret" aria-label="Writing" />}
-    </div>
-  );
-});
+export const AgentMarkdown = memo(
+  forwardRef<
+    HTMLDivElement,
+    {
+      text: string;
+      streaming?: boolean;
+    }
+  >(function AgentMarkdown({ text, streaming = false }, ref) {
+    const content = useMemo(
+      () =>
+        splitReply(text, streaming).map((segment, index, segments) => {
+          if (segment.type === "text")
+            return (
+              <Prose
+                key={index}
+                text={segment.text}
+                streaming={streaming && index === segments.length - 1}
+              />
+            );
+          const spec = renderableSpec(segment.spec);
+          if (spec)
+            return (
+              <AgentSpec key={index} spec={spec} loading={!segment.complete} />
+            );
+          return segment.complete ? (
+            <p key={index} data-lens-ignore="" className="text-xs text-text-muted">
+              This view couldn't be displayed.
+            </p>
+          ) : null;
+        }),
+      [text, streaming],
+    );
+    return (
+      <div ref={ref} className="agent-panel-markdown">
+        {content}
+        {streaming && <span className="agent-panel-caret" aria-label="Writing" />}
+      </div>
+    );
+  }),
+);

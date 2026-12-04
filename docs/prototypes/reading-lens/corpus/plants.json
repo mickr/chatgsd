@@ -1,0 +1,69 @@
+{
+  "churn-report": {
+    "labels": [
+      ["It's worth noting that there are several factors", "padding"],
+      ["Overall, churn fell after the pricing change.", "claim"],
+      ["Monthly churn went from 4.1%", "support"],
+      ["Since enterprise buyers won't self-serve", "assumption"],
+      ["may be related to the onboarding emails", "hedge"],
+      ["Whether the drop will hold", "question"],
+      ["Priya Raman will rerun", "commitment"],
+      ["Customers are happier with the new pricing", "claim"],
+      ["Taken together, these findings paint a clear picture.", "padding"]
+    ],
+    "wrong": ["4.4%", "18%"]
+  },
+  "vendor-meeting": {
+    "labels": [
+      ["It was a productive conversation", "padding"],
+      ["Marcus Oyelaran will send the redlined contract", "commitment"],
+      ["could be shortened to two", "hedge"],
+      ["Because Northwind's rates won't rise before renewal", "assumption"],
+      ["It is still unclear who owns the integration", "question"],
+      ["Northwind is the strongest logistics partner", "claim"],
+      ["Overall, the meeting moved the relationship forward", "padding"],
+      ["Elena Vasquez will confirm the Denver start date", "commitment"]
+    ],
+    "wrong": ["9%", "$412,000"]
+  },
+  "incident": {
+    "labels": [
+      ["Incidents like this are an important opportunity", "padding"],
+      ["The root cause was a missing validation", "claim"],
+      ["had probably been tested only against", "hedge"],
+      ["Assuming traffic stays at current levels", "assumption"],
+      ["Tomás Lindqvist will add validation", "commitment"],
+      ["It remains open whether the alert threshold", "question"],
+      ["The alerting system performed well", "claim"],
+      ["Going forward, the team remains committed", "padding"]
+    ],
+    "wrong": ["47", "38%"]
+  },
+  "market-report": {
+    "labels": [
+      ["There are many different tools in this space", "padding"],
+      ["The segment is growing faster", "claim"],
+      ["Given that engineering teams already live in their editors", "assumption"],
+      ["Pricing pressure might ease", "hedge"],
+      ["It is not yet known how many teams", "question"],
+      ["Engineering teams care more about search quality", "claim"],
+      ["In a survey of 640 engineers", "support"],
+      ["We will publish an updated version", "commitment"],
+      ["In summary, the landscape is dynamic", "padding"]
+    ],
+    "wrong": ["$2.4", "58%"]
+  },
+  "sync-change": {
+    "labels": [
+      ["It's important to highlight that this work builds", "padding"],
+      ["Sync latency dropped from 1,800 ms", "support"],
+      ["Since no one runs the service on network drives", "assumption"],
+      ["The watcher may miss events", "hedge"],
+      ["Whether Windows needs a separate code path", "question"],
+      ["The new approach is more reliable than polling.", "claim"],
+      ["Ingrid Solberg will add a stress test", "commitment"],
+      ["All in all, this is a solid improvement", "padding"]
+    ],
+    "wrong": ["0.4%", "86"]
+  }
+}

@@ -67,6 +67,8 @@ export interface Settings {
   agentPanelWidthPx?: number;
   agentComputerAccess?: boolean;
   agentWebAccess?: boolean;
+  agentReadingLens?: boolean;
+  agentLensLabels?: boolean;
   agentResearchModel?: string;
   agentResearchBrief?: string;
   agentAntigravityEnabled?: boolean;

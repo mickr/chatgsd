@@ -458,6 +458,12 @@ export interface AgentContextValue {
   /** Internet access: the research role and skill offers. */
   webAccess: boolean;
   setWebAccess: (enabled: boolean) => void;
+  /** Reading lens on for finished agent replies in this folder. */
+  readingLens: boolean;
+  setReadingLens: (enabled: boolean) => void;
+  /** Allow sending finished agent replies to Engine Room for meaning labels. */
+  lensLabels: boolean;
+  setLensLabels: (enabled: boolean) => void;
   /** The research role's model: the saved one, else Luna, else `model`. */
   researchModel: string;
   setResearchModel: (model: string) => void;
@@ -527,6 +533,8 @@ export function AgentProvider({
     agent.DEFAULT_PERMISSION_MODE,
   );
   const [webAccess, updateWebAccess] = useState(true);
+  const [readingLens, updateReadingLens] = useState(false);
+  const [lensLabels, updateLensLabels] = useState(false);
   const [savedResearchModel, setSavedResearchModel] = useState<string | null>(null);
   const [researchBrief, updateResearchBrief] = useState<string | null>(null);
   const [coeditingSession, setCoeditingSession] = useState<CoeditingSession | null>(null);
@@ -757,6 +765,8 @@ export function AgentProvider({
     updatePriorityMode(false);
     setSavedResearchModel(null);
     updateResearchBrief(null);
+    updateReadingLens(false);
+    updateLensLabels(false);
     updateFastEditorHandoff(true);
     setSavedFastEditorModel(null);
     setSavedCompanionModel(null);
@@ -789,6 +799,8 @@ export function AgentProvider({
         updateComputerAccess(settings.agentComputerAccess ?? true);
         updatePermissionMode(agent.parsePermissionMode(settings.agentPermissionMode));
         updateWebAccess(settings.agentWebAccess ?? true);
+        updateReadingLens(settings.agentReadingLens ?? false);
+        updateLensLabels(settings.agentLensLabels ?? false);
         setSavedResearchModel(settings.agentResearchModel ?? null);
         updateResearchBrief(settings.agentResearchBrief ?? null);
         updateAntigravityEnabled(settings.agentAntigravityEnabled ?? false);
@@ -1803,6 +1815,14 @@ export function AgentProvider({
   const setWebAccess = useCallback((enabled: boolean) => {
     updateWebAccess(enabled);
     persist({ agentWebAccess: enabled });
+  }, [persist]);
+  const setReadingLens = useCallback((enabled: boolean) => {
+    updateReadingLens(enabled);
+    persist({ agentReadingLens: enabled });
+  }, [persist]);
+  const setLensLabels = useCallback((enabled: boolean) => {
+    updateLensLabels(enabled);
+    persist({ agentLensLabels: enabled });
   }, [persist]);
   const setAntigravityEnabled = useCallback((enabled: boolean) => {
     updateAntigravityEnabled(enabled);
@@ -2888,6 +2908,10 @@ export function AgentProvider({
       setChatPermissionMode,
       webAccess,
       setWebAccess,
+      readingLens,
+      setReadingLens,
+      lensLabels,
+      setLensLabels,
       researchModel,
       setResearchModel,
       researchBrief,
@@ -3007,6 +3031,10 @@ export function AgentProvider({
       setChatPermissionMode,
       webAccess,
       setWebAccess,
+      readingLens,
+      setReadingLens,
+      lensLabels,
+      setLensLabels,
       researchModel,
       setResearchModel,
       researchBrief,
