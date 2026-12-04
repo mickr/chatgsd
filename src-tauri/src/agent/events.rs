@@ -90,8 +90,9 @@ pub fn emit(app: &tauri::AppHandle, run_id: &str, event: AgentEvent) {
     let _ = app.emit("agent:event", EventEnvelope { run_id, seq, event });
 }
 // ChatGSD's own reads of notes and projects: the panel only needs a glimpse.
-const NOTE_TOOLS: [&str; 8] = [
+const NOTE_TOOLS: [&str; 10] = [
     "read_document", "read_notes", "find_in_note", "search_notes", "list_notes", "note_links", "list_projects", "search_projects",
+    "semantic_search", "resolve_reference",
 ];
 
 /// What the panel keeps of a tool's result. A long one keeps its opening and its

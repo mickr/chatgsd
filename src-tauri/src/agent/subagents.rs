@@ -619,6 +619,11 @@ pub(super) fn activity_label(tool: &str, args: &Value) -> String {
         "note_links" => "Checking note links".into(),
         "list_projects" => "Inspecting linked projects".into(),
         "search_projects" => "Searching linked projects".into(),
+        "semantic_search" => match args["query"].as_str().filter(|q| !q.is_empty()) {
+            Some(query) => format!("Searching notes and projects for “{}”", clip_chars(query, 36)),
+            None => "Searching notes and projects".into(),
+        },
+        "resolve_reference" => "Reading referenced passage".into(),
         "read_skill" => "Reading skill".into(),
         "research" => match args["question"].as_str().filter(|q| !q.is_empty()) {
             Some(question) => format!("Researching “{}”", clip_chars(question, 40)),

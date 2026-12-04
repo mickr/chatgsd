@@ -27,6 +27,11 @@ import { useAgentDocument } from "../../context/AgentDocumentContext";
 import { useSkills } from "../../context/SkillsContext";
 import { completeSkill, invokedSkill, matchSkills, skillQuery } from "../../lib/agent/skillCommand";
 import { SkillMenu, skillOptionId } from "./SkillMenu";
+import { MentionMenu, MentionPills, mentionOptionId } from "./MentionMenu";
+import { useMentions } from "./useMentions";
+import { resolvedReferencesToContext } from "../../lib/agent/mentionToken";
+import { resolveNoteReferences, type ReferenceToken } from "../../services/semantic";
+import { isProjectFileId, openFile } from "../../services/projects";
 import {
   activeFocusRange,
   attachedRange,
@@ -291,6 +296,21 @@ function PermissionModeOverride({
   );
 }
 
+/**
+ * What the writer's `@` references go with the message as: each passage's
+ * exact lines as they are now. A failed lookup sends the message without them;
+ * the agent can still read a token itself.
+ */
+async function referencesContext(tokens: ReferenceToken[]): Promise<{ attached?: AttachedContext[]; reads?: ContextRead[] }> {
+  if (!tokens.length) return {};
+  try {
+    const resolved = await resolveNoteReferences(tokens);
+    return resolved.length ? resolvedReferencesToContext(resolved) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function AgentPanel({
   visible,
   onManageServers,
@@ -320,12 +340,14 @@ export function AgentPanel({
   }, []);
   const composer = useRef<HTMLTextAreaElement>(null);
   const composerBox = useRef<HTMLDivElement>(null);
-  // The `/` skill menu: where the caret is, which row is highlighted, and
-  // whether Escape closed it until the writer types again.
+  // The `/` skill and `@` reference menus: where the caret is, which row is
+  // highlighted, and whether they're closed until the writer types again
+  // (blur, or Escape on the skill menu). Escape on an `@` closes that one `@`.
   const [caret, setCaret] = useState(0);
   const [skillIndex, setSkillIndex] = useState(0);
-  const [skillMenuClosed, setSkillMenuClosed] = useState(false);
+  const [menusClosed, setMenusClosed] = useState(false);
   const skillListId = useId();
+  const mentionListId = useId();
   const { skills } = useSkills();
   const scroll = useRef<HTMLDivElement>(null);
   const status = agent.status;
@@ -505,7 +527,7 @@ export function AgentPanel({
   const sendLabel = pendingQuestion ? "Send answer" : steering ? "Steer agent" : "Send message";
   // A skill starts a request, so answers and steering stay plain text.
   const offersSkills = visible && !!currentNote && !pendingQuestion && !steering && skills !== null;
-  const typedSkill = offersSkills && !skillMenuClosed ? skillQuery(draft, caret) : null;
+  const typedSkill = offersSkills && !menusClosed ? skillQuery(draft, caret) : null;
   const skillMatches = useMemo(
     () => (typedSkill === null || !skills ? [] : matchSkills(skills, typedSkill)),
     [skills, typedSkill],
@@ -515,6 +537,28 @@ export function AgentPanel({
   const invoked = offersSkills ? invokedSkill(draft, skills) : null;
   const setDraft = (text: string) => {
     if (currentNote) setDrafts((previous) => ({ ...previous, [currentNote.id]: text }));
+  };
+  /** Puts the caret at `position` once the draft it belongs to has rendered. */
+  const placeCaret = (position: number) => {
+    setCaret(position);
+    requestAnimationFrame(() => {
+      composer.current?.focus({ preventScroll: true });
+      composer.current?.setSelectionRange(position, position);
+    });
+  };
+  // A reference goes with a request; answers and steering stay plain text.
+  const mention = useMentions({
+    draft,
+    caret,
+    noteId: currentNote?.id ?? null,
+    enabled: visible && !!currentNote && !pendingQuestion && !steering && !menusClosed && !skillMenuOpen,
+    setDraft,
+    placeCaret,
+  });
+  const mentionMenuOpen = mention.trigger !== null;
+  const openReference = (docId: string) => {
+    if (isProjectFileId(docId)) void openFile(docId).catch(() => {});
+    else void selectNote(docId);
   };
   const pickSkill = (name: string) => {
     const next = completeSkill(draft, name);
@@ -549,13 +593,27 @@ export function AgentPanel({
     }
     const text = draft;
     const skill = invoked;
+    const references = mention.mentions;
     setDrafts((previous) => ({ ...previous, [id]: "" }));
     // A background writing check gives way to a message; any other run is steered by it.
     if (steering) {
       if (!(await agent.steer(text))) setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
       return;
     }
-    await deliver(text, () => setDrafts((previous) => ({ ...previous, [id]: previous[id] || text })), { skill });
+    const restore = () => setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
+    if (!references.length) {
+      await deliver(text, restore, { skill });
+      return;
+    }
+    const editor = agent.editor;
+    const session = editor?.storage.scratchDocument.session;
+    const context = await referencesContext(references);
+    // The note changed while the references were read: this message was never meant for the new one.
+    if (editor && (editor.isDestroyed || editor.storage.scratchDocument.session !== session)) {
+      restore();
+      return;
+    }
+    await deliver(text, restore, { skill, ...context });
   };
   /**
    * Route and send one message; `restore` puts it back if it never left. A
@@ -1102,6 +1160,18 @@ export function AgentPanel({
                 onPick={pickSkill}
               />
             )}
+            {mention.trigger !== null && (
+              <MentionMenu
+                anchor={composerBox.current}
+                id={mentionListId}
+                query={mention.trigger.query}
+                matches={mention.matches}
+                active={mention.highlighted}
+                searching={mention.searching}
+                onHighlight={mention.highlight}
+                onPick={mention.pick}
+              />
+            )}
             {selectionSummary && (
               <SelectionCard
                 summary={selectionSummary}
@@ -1113,15 +1183,19 @@ export function AgentPanel({
                 compact={!!draft.trim()}
               />
             )}
+            <MentionPills mentions={mention.mentions} registry={mention.registry} onOpen={openReference} onRemove={mention.remove} />
             <textarea
               ref={composer}
               rows={selectionSummary ? 2 : 3}
               aria-label="Message agent"
               aria-haspopup="listbox"
               aria-autocomplete="list"
-              aria-controls={skillMenuOpen ? skillListId : undefined}
+              aria-controls={skillMenuOpen ? skillListId : mentionMenuOpen ? mentionListId : undefined}
               aria-activedescendant={skillMenuOpen && skillMatches.length
-                ? skillOptionId(skillListId, highlightedSkill) : undefined}
+                ? skillOptionId(skillListId, highlightedSkill)
+                : mentionMenuOpen && mention.matches.length
+                  ? mentionOptionId(mentionListId, mention.highlighted)
+                  : undefined}
               placeholder={
                 pendingQuestion
                   ? "Type your answer…"
@@ -1137,11 +1211,39 @@ export function AgentPanel({
                 setDraft(event.target.value);
                 setCaret(event.target.selectionStart);
                 setSkillIndex(0);
-                setSkillMenuClosed(false);
+                setMenusClosed(false);
+                mention.typed(event.target.value);
               }}
               onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-              onBlur={() => setSkillMenuClosed(true)}
+              onBlur={() => setMenusClosed(true)}
               onKeyDown={(event) => {
+                const composing = event.nativeEvent.isComposing;
+                if (mentionMenuOpen && !composing) {
+                  const count = mention.matches.length;
+                  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && count) {
+                    event.preventDefault();
+                    mention.move(event.key === "ArrowDown" ? 1 : -1);
+                    return;
+                  }
+                  if (count && !event.shiftKey && (event.key === "Tab" || event.key === "Enter")) {
+                    event.preventDefault();
+                    mention.pick(mention.highlighted);
+                    return;
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    mention.dismiss();
+                    return;
+                  }
+                }
+                if (!composing && (event.key === "Backspace" || event.key === "Delete")) {
+                  const { selectionStart, selectionEnd } = event.currentTarget;
+                  if (mention.edit(selectionStart, selectionEnd, event.key)) {
+                    event.preventDefault();
+                    return;
+                  }
+                }
                 if (skillMenuOpen && !event.nativeEvent.isComposing) {
                   const count = skillMatches.length;
                   if ((event.key === "ArrowDown" || event.key === "ArrowUp") && count) {
@@ -1159,7 +1261,7 @@ export function AgentPanel({
                   if (event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
-                    setSkillMenuClosed(true);
+                    setMenusClosed(true);
                     return;
                   }
                 }
@@ -1182,6 +1284,8 @@ export function AgentPanel({
               <span className="min-w-0 text-[10px] text-text-muted">
                 {skillMenuOpen && skillMatches.length
                   ? "↑↓ to choose · Tab to complete · Esc to close"
+                  : mentionMenuOpen && mention.matches.length
+                  ? "↑↓ to choose · Tab to reference · Esc to close"
                   : invoked
                   ? `Enter to run /${invoked} · ⇧ Enter for newline`
                   : pendingQuestion

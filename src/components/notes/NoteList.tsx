@@ -15,6 +15,9 @@ import {
 } from "../ui";
 import { cleanTitle, formatDate } from "../../lib/utils";
 import * as notesService from "../../services/notes";
+import { semanticSearch, type SemanticMatch } from "../../services/semantic";
+import { openFile } from "../../services/projects";
+import { bestPassages, passageSubtitle } from "../../lib/passage";
 import { FolderTreeView } from "./FolderTreeView";
 import {
   PinIcon,
@@ -27,6 +30,10 @@ const menuItemClass =
   "px-3 py-1.5 text-sm text-text cursor-pointer outline-none hover:bg-bg-muted focus:bg-bg-muted flex items-center gap-2 rounded-sm";
 
 const menuSeparatorClass = "h-px bg-border my-1";
+
+/** Project files shown under the notes a sidebar search finds. */
+const PROJECT_RESULTS = 8;
+const SEARCH_DEBOUNCE_MS = 150;
 
 // Memoized note item component (used in flat list)
 interface NoteItemProps {
@@ -220,7 +227,29 @@ export function NoteList({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [noteToDelete, setNoteToDelete] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [projectMatches, setProjectMatches] = useState<SemanticMatch[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // A search covers linked projects too, by meaning, below the notes it finds.
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!query) {
+      setProjectMatches([]);
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      semanticSearch(query, { limit: PROJECT_RESULTS, scope: "projects" })
+        .catch(() => [])
+        .then((matches) => {
+          if (current) setProjectMatches([...bestPassages(matches, "project").values()]);
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
 
   // Load settings when notes change
   useEffect(() => {
@@ -306,7 +335,7 @@ export function NoteList({
     );
   }
 
-  if (isSearching && displayItems.length === 0) {
+  if (isSearching && displayItems.length === 0 && projectMatches.length === 0) {
     return (
       <div className="p-4 text-center text-sm text-text-muted select-none">
         No results found
@@ -385,6 +414,21 @@ export function NoteList({
             onRefreshSettings={refreshSettings}
           />
         ))}
+        {isSearching && projectMatches.length > 0 && (
+          <section aria-label="Projects" className="flex flex-col gap-1 pt-2">
+            <div className="px-2.5 pt-1 text-xs font-medium text-text-muted select-none">Projects</div>
+            {projectMatches.map((match) => (
+              <ListItem
+                key={match.docId}
+                title={match.title}
+                subtitle={passageSubtitle(match, match.projectName)}
+                meta={formatDate(match.modified)}
+                isSelected={false}
+                onClick={() => void openFile(match.docId).catch(() => {})}
+              />
+            ))}
+          </section>
+        )}
       </div>
 
       {/* Delete confirmation dialog */}

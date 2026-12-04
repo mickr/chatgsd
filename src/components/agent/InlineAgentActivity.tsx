@@ -86,7 +86,7 @@ export function inlineActivity(conversation: Conversation, waiting: boolean, sta
         return { state: "thinking", label: "Draining agents" };
       if (item.name === "spawn_subagents")
         return { state: "thinking", label: "Coordinating agents" };
-      if (["read_document", "read_notes", "search_notes", "list_notes", "list_projects", "search_projects", "find_in_note", "note_links", "read_skill"].includes(item.name))
+      if (["read_document", "read_notes", "search_notes", "list_notes", "list_projects", "search_projects", "semantic_search", "resolve_reference", "find_in_note", "note_links", "read_skill"].includes(item.name))
         return { state: "reading", label: "Reading" };
       return { state: "thinking", label: "Working" };
     }

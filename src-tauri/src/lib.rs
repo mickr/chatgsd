@@ -18,6 +18,7 @@ use tokio::io::AsyncWriteExt;
 
 mod git;
 mod agent;
+mod semantic;
 mod legacy_data;
 mod menu;
 
@@ -382,6 +383,7 @@ pub struct AppState {
     pub notes_cache: RwLock<HashMap<String, NoteMetadata>>,
     pub file_watcher: Mutex<Option<FileWatcherState>>,
     pub search_index: Mutex<Option<SearchIndex>>,
+    pub semantic: semantic::Semantic,
     pub debounce_map: Arc<Mutex<HashMap<PathBuf, Instant>>>,
 }
 
@@ -393,6 +395,7 @@ impl Default for AppState {
             notes_cache: RwLock::new(HashMap::new()),
             file_watcher: Mutex::new(None),
             search_index: Mutex::new(None),
+            semantic: semantic::Semantic::default(),
             debounce_map: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -908,6 +911,8 @@ fn initialize_notes_folder(app: &AppHandle, path_buf: &PathBuf, state: &AppState
             *index = Some(search_index);
         }
     }
+    state.semantic.invalidate();
+    semantic::warm(app);
 
     Ok(normalized_path)
 }
@@ -1210,6 +1215,7 @@ async fn save_note(
             let _ = search_index.index_note(&final_id, &title, &content, modified);
         }
     }
+    state.semantic.invalidate();
 
     // Update cache (remove old entry if renamed)
     if let Some((ref old_id_str, _)) = old_id {
@@ -1251,6 +1257,7 @@ async fn delete_note(app: AppHandle, id: String, state: State<'_, AppState>) -> 
             let _ = search_index.delete_note(&id);
         }
     }
+    state.semantic.invalidate();
 
     // Remove from cache
     {
@@ -1352,6 +1359,7 @@ async fn create_note(target_folder: Option<String>, state: State<'_, AppState>) 
             let _ = search_index.index_note(&final_id, &display_title, &content, modified);
         }
     }
+    state.semantic.invalidate();
 
     Ok(Note {
         id: final_id,
@@ -1498,6 +1506,7 @@ async fn delete_folder(app: AppHandle, path: String, state: State<'_, AppState>)
             }
         }
     }
+    state.semantic.invalidate();
 
     // Remove notes from cache
     {
@@ -1622,6 +1631,7 @@ async fn rename_folder(
             let _ = search_index.rebuild_index(&folder_root, &ignored_dirs);
         }
     }
+    state.semantic.invalidate();
 
     Ok(())
 }
@@ -1712,6 +1722,7 @@ async fn move_note(
             let _ = search_index.rebuild_index(&folder_root, &ignored_dirs);
         }
     }
+    state.semantic.invalidate();
 
     Ok(new_id)
 }
@@ -1829,6 +1840,7 @@ async fn move_folder(
             let _ = search_index.rebuild_index(&folder_root, &ignored_dirs);
         }
     }
+    state.semantic.invalidate();
 
     Ok(())
 }
@@ -2098,6 +2110,7 @@ async fn import_file_to_folder(
             let _ = search_index.index_note(&final_id, &extracted_title, &content, modified);
         }
     }
+    state.semantic.invalidate();
 
     let preview = content
         .lines()
@@ -2129,18 +2142,73 @@ async fn import_file_to_folder(
     Ok(metadata)
 }
 
+/// The most notes one search returns.
+const SEARCH_RESULT_LIMIT: usize = 20;
+/// Reciprocal rank fusion's damping: ranks deep in either list count for little.
+const FUSION_RANK_OFFSET: f32 = 60.0;
+
+/// Notes matching `query` by their words and by meaning, as one list.
 #[tauri::command]
-async fn search_notes(query: String, state: State<'_, AppState>) -> Result<Vec<SearchResult>, String> {
+async fn search_notes(app: AppHandle, query: String, state: State<'_, AppState>) -> Result<Vec<SearchResult>, String> {
     let trimmed_query = query.trim().to_string();
     if trimmed_query.is_empty() {
         return Ok(vec![]);
     }
+    let keyword = keyword_search(&trimmed_query, &state).await?;
+    let request = semantic::SemanticSearchRequest {
+        query: trimmed_query,
+        limit: Some(SEARCH_RESULT_LIMIT),
+        scope: Some(semantic::Scope::Notes),
+        ..Default::default()
+    };
+    // Meaning only adds to what the words find; a failed semantic search leaves those.
+    let passages = semantic::search(&app, request).await.unwrap_or_default();
+    Ok(fuse_search_results(keyword, passages))
+}
 
+/// Keyword and semantic matches fused by reciprocal rank, so a note both find
+/// ranks first. A semantic match shows the passage it matched as the preview.
+fn fuse_search_results(keyword: Vec<SearchResult>, passages: Vec<semantic::SemanticMatch>) -> Vec<SearchResult> {
+    let weight = |rank: usize| 1.0 / (FUSION_RANK_OFFSET + rank as f32 + 1.0);
+    let mut fused: Vec<SearchResult> = keyword
+        .into_iter()
+        .enumerate()
+        .map(|(rank, result)| SearchResult { score: weight(rank), ..result })
+        .collect();
+    let mut seen = HashSet::new();
+    for passage in passages {
+        if !seen.insert(passage.doc_id.clone()) {
+            continue;
+        }
+        let score = weight(seen.len() - 1);
+        match fused.iter_mut().find(|result| result.id == passage.doc_id) {
+            Some(result) => {
+                result.score += score;
+                if !passage.snippet.is_empty() {
+                    result.preview = passage.snippet;
+                }
+            }
+            None => fused.push(SearchResult {
+                id: passage.doc_id,
+                title: passage.title,
+                preview: passage.snippet,
+                modified: passage.modified,
+                score,
+            }),
+        }
+    }
+    fused.sort_by(|a, b| b.score.total_cmp(&a.score));
+    fused.truncate(SEARCH_RESULT_LIMIT);
+    fused
+}
+
+/// Tantivy's matches, or a substring scan when it has none.
+async fn keyword_search(trimmed_query: &str, state: &State<'_, AppState>) -> Result<Vec<SearchResult>, String> {
     // Check if search index is available and use it (scoped to drop lock before await)
     let indexed_result = {
         let index = state.search_index.lock().expect("search index mutex");
         (*index).as_ref().map(|search_index| {
-            search_index.search(&trimmed_query, 20).map_err(|e| e.to_string())
+            search_index.search(trimmed_query, SEARCH_RESULT_LIMIT).map_err(|e| e.to_string())
         })
     };
 
@@ -2148,15 +2216,15 @@ async fn search_notes(query: String, state: State<'_, AppState>) -> Result<Vec<S
         Some(Ok(results)) if !results.is_empty() => Ok(results),
         Some(Ok(_)) => {
             // Tantivy can miss partial/fuzzy matches; fall back to substring search.
-            fallback_search(&trimmed_query, &state).await
+            fallback_search(trimmed_query, state).await
         }
         Some(Err(e)) => {
             eprintln!("Tantivy search error, falling back to substring search: {}", e);
-            fallback_search(&trimmed_query, &state).await
+            fallback_search(trimmed_query, state).await
         }
         None => {
             // Fallback to simple search if index not available
-            fallback_search(&trimmed_query, &state).await
+            fallback_search(trimmed_query, state).await
         }
     }
 }
@@ -2303,6 +2371,7 @@ fn setup_file_watcher(
 
                     // Update search index for external file changes
                     if let Some(state) = app_handle.try_state::<AppState>() {
+                        state.semantic.invalidate();
                         let index = state.search_index.lock().expect("search index mutex");
                         if let Some(ref search_index) = *index {
                             match kind {
@@ -2538,6 +2607,7 @@ fn rebuild_search_index(state: State<AppState>) -> Result<(), String> {
         get_effective_ignored_dirs(&settings)
     };
 
+    state.semantic.invalidate();
     let index = state.search_index.lock().expect("search index mutex");
     match index.as_ref() {
         Some(search_index) => search_index
@@ -3769,9 +3839,11 @@ pub fn run() {
                 notes_cache: RwLock::new(HashMap::new()),
                 file_watcher: Mutex::new(None),
                 search_index: Mutex::new(search_index),
+                semantic: semantic::Semantic::default(),
                 debounce_map: Arc::new(Mutex::new(HashMap::new())),
             };
             app.manage(state);
+            semantic::warm(app.handle());
             app.manage(agent::AgentState::default());
             app.manage(agent::mcp::McpState::default());
             agent::mcp::start(app.handle());
@@ -3855,6 +3927,8 @@ pub fn run() {
             preview_note_name,
             write_file,
             search_notes,
+            semantic::semantic_search,
+            semantic::resolve_note_references,
             start_file_watcher,
             rebuild_search_index,
             get_default_ignored_patterns,
@@ -4066,6 +4140,52 @@ fn set_title_bar_theme(
 #[tauri::command]
 fn restart_app(app: AppHandle) {
     app.request_restart();
+}
+
+#[cfg(test)]
+mod search_fusion_tests {
+    use super::*;
+
+    fn keyword(id: &str, preview: &str) -> SearchResult {
+        SearchResult { id: id.into(), title: id.into(), preview: preview.into(), modified: 0, score: 9.0 }
+    }
+
+    fn passage(id: &str, snippet: &str) -> semantic::SemanticMatch {
+        semantic::SemanticMatch {
+            doc_id: id.into(),
+            source: semantic::Source::Note,
+            project_name: None,
+            folder_label: None,
+            title: format!("{id} title"),
+            section: None,
+            start_line: 4,
+            end_line: 9,
+            snippet: snippet.into(),
+            anchor: String::new(),
+            modified: 7,
+            score: 0.4,
+        }
+    }
+
+    #[test]
+    fn a_note_both_searches_find_ranks_first_and_shows_its_passage() {
+        let fused = fuse_search_results(
+            vec![keyword("words-only", "first line"), keyword("both", "opening")],
+            vec![passage("both", "the passage that matched"), passage("meaning-only", "a paraphrase"), passage("both", "a second passage")],
+        );
+        let ids: Vec<&str> = fused.iter().map(|result| result.id.as_str()).collect();
+        assert_eq!(ids, ["both", "words-only", "meaning-only"]);
+        assert_eq!(fused[0].preview, "the passage that matched");
+        assert_eq!(fused[1].preview, "first line", "a keyword-only match keeps its preview");
+        assert_eq!((fused[2].title.as_str(), fused[2].modified), ("meaning-only title", 7));
+    }
+
+    #[test]
+    fn fused_results_stop_at_the_limit() {
+        let keyword: Vec<SearchResult> = (0..15).map(|n| keyword(&format!("k{n}"), "")).collect();
+        let passages: Vec<semantic::SemanticMatch> = (0..15).map(|n| passage(&format!("s{n}"), "")).collect();
+        assert_eq!(fuse_search_results(keyword, passages).len(), SEARCH_RESULT_LIMIT);
+    }
 }
 
 #[cfg(test)]

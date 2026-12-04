@@ -21,7 +21,7 @@ pub mod subagents;
 pub mod tools;
 mod web;
 pub mod webdav;
-mod workspace;
+pub(crate) mod workspace;
 use events::{emit, AgentEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

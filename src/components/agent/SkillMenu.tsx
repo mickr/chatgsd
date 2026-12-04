@@ -14,6 +14,31 @@ const MIN_HEIGHT = 120;
 
 export const skillOptionId = (listId: string, index: number) => `${listId}-${index}`;
 
+/**
+ * Floats a composer menu beside the composer, above it unless there isn't
+ * room, matching its width and shrinking to the space the window has.
+ */
+export function useComposerMenuPosition(anchor: HTMLElement | null) {
+  return useFloating({
+    elements: { reference: anchor },
+    placement: "top-start",
+    strategy: "fixed",
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(ANCHOR_GAP),
+      flip({ padding: EDGE_PADDING, fallbackPlacements: ["bottom-start"] }),
+      shift({ padding: EDGE_PADDING }),
+      size({
+        padding: EDGE_PADDING,
+        apply({ availableHeight, rects, elements }) {
+          elements.floating.style.width = `${rects.reference.width}px`;
+          elements.floating.style.maxHeight = `${Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, availableHeight))}px`;
+        },
+      }),
+    ],
+  });
+}
+
 /** The skill's name with the part matching the query marked. */
 function SkillName({ name, query }: { name: string; query: string }) {
   const start = query ? name.indexOf(query.toLowerCase()) : -1;
@@ -28,9 +53,7 @@ function SkillName({ name, query }: { name: string; query: string }) {
 }
 
 /**
- * The skills the composer's leading `/command` can complete to. It floats
- * beside the composer, above it unless there isn't room, matching its width
- * and shrinking to the space the window has. Focus never leaves the composer:
+ * The skills the composer's leading `/command` can complete to. Focus never leaves the composer:
  * the composer drives the highlight with the arrow keys, and rows take the
  * pointer without taking focus.
  */
@@ -55,24 +78,7 @@ export const SkillMenu = memo(function SkillMenu({
   onPick: (name: string) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const { refs, floatingStyles, placement, isPositioned } = useFloating({
-    elements: { reference: anchor },
-    placement: "top-start",
-    strategy: "fixed",
-    whileElementsMounted: autoUpdate,
-    middleware: [
-      offset(ANCHOR_GAP),
-      flip({ padding: EDGE_PADDING, fallbackPlacements: ["bottom-start"] }),
-      shift({ padding: EDGE_PADDING }),
-      size({
-        padding: EDGE_PADDING,
-        apply({ availableHeight, rects, elements }) {
-          elements.floating.style.width = `${rects.reference.width}px`;
-          elements.floating.style.maxHeight = `${Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, availableHeight))}px`;
-        },
-      }),
-    ],
-  });
+  const { refs, floatingStyles, placement, isPositioned } = useComposerMenuPosition(anchor);
   useEffect(() => {
     list.current?.children[active]?.scrollIntoView?.({ block: "nearest" });
   }, [active, skills]);

@@ -6,7 +6,7 @@ import { TraceRecordCard } from "./TraceRecordCard";
 import { SelectionQuote } from "./SelectionCard";
 import { SkillOfferCard, sourceHost } from "./SkillOfferCard";
 import { SwarmTree } from "./SwarmTree";
-import { CONTEXT_READ, type AttachedContext } from "../../lib/agent/context";
+import { CONTEXT_READ, REFERENCE_READ, type AttachedContext } from "../../lib/agent/context";
 import "./ContextCenter.css";
 /** " (lines 120–260)" for a ranged read, otherwise nothing. */
 function lineRange(input: Record<string, unknown>) {
@@ -62,8 +62,17 @@ export function toolLabel(item: Extract<TranscriptItem, { type: "tool" }>) {
     return `Checked what ${String(input.server ?? "a service")} can do`;
   if (item.name === "mcp_call")
     return `${String(input.server ?? "Service")}: ${String(input.tool ?? "").replace(/_/g, " ")}`;
+  if (item.name === CONTEXT_READ && input.tool === REFERENCE_READ) {
+    const lines = input.arguments && typeof input.arguments === "object" ? (input.arguments as Record<string, unknown>) : {};
+    const title = item.output?.match(/^## (.+)$/m)?.[1] ?? String(lines.path ?? "a passage");
+    return `Referenced ${title}${lineRange(lines)}`;
+  }
   if (item.name === CONTEXT_READ)
     return `You quoted from ${String(input.server ?? "a service")}`;
+  if (item.name === "semantic_search")
+    return `Search ${input.scope === "notes" ? "notes" : input.scope === "projects" ? "projects" : "notes and projects"} by meaning: ${String(input.query ?? "")}`;
+  if (item.name === "resolve_reference")
+    return `Read reference ${String(input.token ?? input.id ?? "")}${lineRange(input)}`;
   if (item.name === "read_skill")
     return `Used skill: ${String(input.name ?? "")}`;
   if (item.name === "offer_skill")
@@ -109,7 +118,7 @@ export function toolPlace(item: Extract<TranscriptItem, { type: "tool" }>) {
   // `path` is a project address for ChatGSD's own tools; for an engine's tool it's a file.
   return KNOWN_TOOLS.has(item.name) || typeof input.path !== "string" ? null : input.path;
 }
-const KNOWN_TOOLS = new Set(["list_projects", "search_projects", "read_notes", "list_notes", "find_in_note", "note_links"]);
+const KNOWN_TOOLS = new Set(["list_projects", "search_projects", "read_notes", "list_notes", "find_in_note", "note_links", "semantic_search", "resolve_reference"]);
 /** User messages longer than this start collapsed. */
 const USER_CLAMP_CHARS = 1200;
 const USER_CLAMP_LINES = 14;

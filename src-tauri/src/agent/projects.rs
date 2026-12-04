@@ -108,7 +108,7 @@ async fn save(path: &Path, projects: &[Project]) -> Result<(), String> {
     tokio::fs::rename(&temporary, path).await.map_err(failed)
 }
 
-async fn read(app: &tauri::AppHandle) -> Result<Vec<Project>, String> {
+pub(crate) async fn read(app: &tauri::AppHandle) -> Result<Vec<Project>, String> {
     let path = store_path(app)?;
     let _guard = LOCK.lock().await;
     load(&path).await
@@ -128,8 +128,16 @@ async fn update(
         save(&path, &projects).await?;
         projects
     };
-    let _ = app.emit("projects:changed", views(&projects));
+    announce(app, &projects);
     Ok(())
+}
+
+/// Tells the sidebar, and has the next search look at the folders again.
+fn announce(app: &tauri::AppHandle, projects: &[Project]) {
+    let _ = app.emit("projects:changed", views(projects));
+    if let Some(state) = app.try_state::<crate::AppState>() {
+        state.semantic.invalidate();
+    }
 }
 
 /// A trimmed name that fits in a file ID and that no other project has.
@@ -366,7 +374,7 @@ async fn load_project_folder(app: &tauri::AppHandle, id: &str, label: &str) -> R
 
 pub(crate) async fn emit_changed(app: &tauri::AppHandle) {
     if let Ok(projects) = read(app).await {
-        let _ = app.emit("projects:changed", views(&projects));
+        announce(app, &projects);
     }
 }
 
@@ -518,6 +526,32 @@ fn walk(root: &Path, ignored: &[String]) -> Vec<Found> {
         .collect();
     files.sort_by(|a, b| a.id.cmp(&b.id));
     files
+}
+
+/// A markdown file in a linked folder, for the semantic index.
+pub(crate) struct LinkedFile {
+    pub path: PathBuf,
+    /// Its `project:` ID.
+    pub id: String,
+    pub project: String,
+    pub folder: String,
+}
+
+/// Every markdown file in every reachable linked folder.
+pub(crate) fn linked_files(projects: &[Project], ignored: &[String]) -> Vec<LinkedFile> {
+    projects
+        .iter()
+        .flat_map(|project| project.folders.iter().map(move |folder| (project, folder)))
+        .filter_map(|(project, folder)| root_of(folder).ok().map(|root| (project, folder, root)))
+        .flat_map(|(project, folder, root)| {
+            walk(&root, ignored).into_iter().map(move |file| LinkedFile {
+                path: file.path,
+                id: format!("{}/{}", address(project, folder), file.id),
+                project: project.name.clone(),
+                folder: folder.label.clone(),
+            })
+        })
+        .collect()
 }
 
 /// A project, one of its folders, or something inside that folder.
@@ -805,15 +839,18 @@ fn score(terms: &[String], phrase: &str, id: &str, title: &str, content: &str) -
     Some(total)
 }
 
-/// The first line that holds the whole query, or failing that one of its words.
-fn snippet(content: &str, terms: &[String], phrase: &str) -> String {
-    let holds = |line: &&str, needle: &str| line.to_lowercase().contains(needle);
-    let line = content
+/// The first line that holds the whole query, or failing that one of its words, with its 1-based number.
+fn snippet(content: &str, terms: &[String], phrase: &str) -> (Option<usize>, String) {
+    let holds = |line: &str, needle: &str| line.to_lowercase().contains(needle);
+    let found = content
         .lines()
-        .find(|line| holds(line, phrase))
-        .or_else(|| content.lines().find(|line| terms.iter().any(|term| holds(line, term))))
-        .unwrap_or("");
-    line.trim().chars().take(SNIPPET_CHARS).collect()
+        .enumerate()
+        .find(|(_, line)| holds(line, phrase))
+        .or_else(|| content.lines().enumerate().find(|(_, line)| terms.iter().any(|term| holds(line, term))));
+    match found {
+        Some((index, line)) => (Some(index + 1), line.trim().chars().take(SNIPPET_CHARS).collect()),
+        None => (None, String::new()),
+    }
 }
 
 /// A project file that matches a search, best first.
@@ -827,20 +864,70 @@ pub struct Hit {
     title: String,
     /// Seconds since the Unix epoch.
     modified: i64,
-    /// The first line that holds the query.
+    /// The first line that holds the query, or the passage that matched by meaning.
     snippet: String,
+    /// The headings above the match, for a match by meaning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    section: Option<String>,
+    /// The match's 1-based lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_line: Option<usize>,
 }
 
-fn search_text(projects: &[Project], query: &str, only: Option<&str>, ignored: &[String]) -> Result<String, String> {
+impl Hit {
+    /// Where in the file the match is, for the agent.
+    fn place(&self) -> String {
+        let lines = match (self.start_line, self.end_line) {
+            (Some(start), Some(end)) if end > start => format!("lines {start}-{end}"),
+            (Some(start), _) => format!("line {start}"),
+            _ => return String::new(),
+        };
+        match &self.section {
+            Some(section) => format!(", § {section}, {lines}"),
+            None => format!(", {lines}"),
+        }
+    }
+}
+
+/// Keyword hits first, since every word of the query is in them, then the
+/// files only a search by meaning found, one passage each.
+fn with_meaning(mut hits: Vec<Hit>, passages: &[crate::semantic::SemanticMatch]) -> Vec<Hit> {
+    for passage in passages {
+        if hits.iter().any(|hit| hit.id == passage.doc_id) {
+            continue;
+        }
+        hits.push(Hit {
+            score: 0,
+            id: passage.doc_id.clone(),
+            title: passage.title.clone(),
+            modified: passage.modified,
+            snippet: passage.snippet.clone(),
+            section: passage.section.clone(),
+            start_line: Some(passage.start_line),
+            end_line: Some(passage.end_line),
+        });
+    }
+    hits
+}
+
+fn search_text(
+    projects: &[Project],
+    query: &str,
+    only: Option<&str>,
+    ignored: &[String],
+    passages: &[crate::semantic::SemanticMatch],
+) -> Result<String, String> {
     if projects.is_empty() {
         return Ok(NO_PROJECTS.to_owned());
     }
-    let hits = search_hits(projects, query, only, ignored)?;
+    let hits = with_meaning(search_hits(projects, query, only, ignored)?, passages);
     if hits.is_empty() {
         return Ok(format!("No project files match {query:?}."));
     }
     let lines: Vec<String> = hits.iter().take(SEARCH_RESULT_LIMIT).map(|hit| format!(
-        "- {} — {} (modified {}): {}", hit.id, hit.title, workspace::modified_label(hit.modified), hit.snippet
+        "- {} — {} (modified {}{}): {}", hit.id, hit.title, workspace::modified_label(hit.modified), hit.place(), hit.snippet
     )).collect();
     Ok(format!("Showing {} of {} matches.\n{}", lines.len(), hits.len(), lines.join("\n")))
 }
@@ -868,12 +955,16 @@ fn search_hits(projects: &[Project], query: &str, only: Option<&str>, ignored: &
                 let Some(score) = score(&terms, &phrase, &file.id, &title, &content.to_lowercase()) else {
                     continue;
                 };
+                let (line, snippet) = snippet(&content, &terms, &phrase);
                 hits.push(Hit {
                     score,
                     id: format!("{}/{}", address(project, folder), file.id),
                     title,
                     modified: file.modified,
-                    snippet: snippet(&content, &terms, &phrase),
+                    snippet,
+                    section: None,
+                    start_line: line,
+                    end_line: line,
                 });
             }
         }
@@ -892,10 +983,28 @@ fn recent_files(projects: &[Project], ignored: &[String]) -> Vec<Hit> {
             title: file.id.rsplit('/').next().unwrap_or(&file.id).to_owned(),
             modified: file.modified,
             snippet: String::new(),
+            section: None,
+            start_line: None,
+            end_line: None,
         }))
         .collect();
     hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified));
     hits
+}
+
+/// Project passages that match `query` by meaning, for fusing with keyword hits.
+async fn by_meaning(app: &tauri::AppHandle, query: &str, only: Option<&str>, limit: usize) -> Vec<crate::semantic::SemanticMatch> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    let request = crate::semantic::SemanticSearchRequest {
+        query: query.to_owned(),
+        limit: Some(limit),
+        scope: Some(crate::semantic::Scope::Projects),
+        project: only.map(str::to_owned),
+        exclude_doc_id: None,
+    };
+    crate::semantic::search(app, request).await.unwrap_or_default()
 }
 
 /// Project files matching `query`, best first, or the latest changed without one, for the writer browsing their context.
@@ -903,8 +1012,13 @@ fn recent_files(projects: &[Project], ignored: &[String]) -> Vec<Hit> {
 pub async fn projects_search(app: tauri::AppHandle, query: String) -> Result<Vec<Hit>, String> {
     let ignored = ignored_dirs(&app);
     let projects = read(&app).await?;
+    let passages = by_meaning(&app, &query, None, BROWSE_RESULT_LIMIT).await;
     blocking(move || {
-        let mut hits = if query.trim().is_empty() { recent_files(&projects, &ignored) } else { search_hits(&projects, &query, None, &ignored)? };
+        let mut hits = if query.trim().is_empty() {
+            recent_files(&projects, &ignored)
+        } else {
+            with_meaning(search_hits(&projects, &query, None, &ignored)?, &passages)
+        };
         hits.truncate(BROWSE_RESULT_LIMIT);
         Ok(hits)
     }).await
@@ -921,8 +1035,9 @@ pub async fn search(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty());
     let ignored = ignored_dirs(app);
+    let passages = by_meaning(app, &query, only.as_deref(), SEARCH_RESULT_LIMIT).await;
     output(match read(app).await {
-        Ok(projects) => blocking(move || search_text(&projects, &query, only.as_deref(), &ignored)).await,
+        Ok(projects) => blocking(move || search_text(&projects, &query, only.as_deref(), &ignored, &passages)).await,
         Err(error) => Err(error),
     })
 }
@@ -1091,9 +1206,9 @@ mod tests {
     fn searches_across_projects_or_within_one() {
         let root = linked_folder();
         let projects = vec![project("Docs", vec![folder("handbook", &root)]), project("Empty", vec![])];
-        let all = search_text(&projects, "Release Checklist", None, &ignored()).unwrap();
-        let elsewhere = search_text(&projects, "release checklist", Some("empty"), &ignored()).unwrap();
-        let none = search_text(&projects, "kubernetes", None, &ignored()).unwrap();
+        let all = search_text(&projects, "Release Checklist", None, &ignored(), &[]).unwrap();
+        let elsewhere = search_text(&projects, "release checklist", Some("empty"), &ignored(), &[]).unwrap();
+        let none = search_text(&projects, "kubernetes", None, &ignored(), &[]).unwrap();
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 
         let lines: Vec<&str> = all.lines().collect();
@@ -1103,6 +1218,39 @@ mod tests {
         assert!(lines[2].starts_with("- project:Docs/handbook/guides/setup/install — Install"), "{all}");
         assert!(elsewhere.starts_with("No project files match"));
         assert!(none.starts_with("No project files match"));
+    }
+
+    #[test]
+    fn matches_by_meaning_follow_keyword_matches_with_their_section_and_lines() {
+        let root = linked_folder();
+        let projects = vec![project("Docs", vec![folder("handbook", &root)])];
+        let passage = |id: &str, title: &str, section: Option<&str>, lines: (usize, usize)| crate::semantic::SemanticMatch {
+            doc_id: id.into(),
+            source: crate::semantic::Source::Project,
+            project_name: Some("Docs".into()),
+            folder_label: Some("handbook".into()),
+            title: title.into(),
+            section: section.map(str::to_owned),
+            start_line: lines.0,
+            end_line: lines.1,
+            snippet: "Write plainly.".into(),
+            anchor: "# Style guide".into(),
+            modified: 0,
+            score: 0.5,
+        };
+        let passages = [
+            passage("project:Docs/handbook/readme", "Handbook", None, (1, 3)),
+            passage("project:Docs/handbook/guides/style", "Style guide", Some("Tone"), (1, 3)),
+        ];
+        let text = search_text(&projects, "release checklist", None, &ignored(), &passages).unwrap();
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Showing 3 of 3 matches.", "{text}");
+        assert!(lines[1].starts_with("- project:Docs/handbook/readme — Handbook (modified "), "{text}");
+        assert!(lines[1].contains(", line 3): Start here"), "a keyword match names its line: {text}");
+        assert!(lines[3].starts_with("- project:Docs/handbook/guides/style — Style guide (modified "), "{text}");
+        assert!(lines[3].ends_with(", § Tone, lines 1-3): Write plainly."), "{text}");
     }
 
     #[test]

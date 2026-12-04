@@ -50,6 +50,9 @@ import {
   FolderPlusIcon,
   KeyboardIcon,
 } from "../icons";
+import { semanticSearch, type SemanticMatch } from "../../services/semantic";
+import { openFile } from "../../services/projects";
+import { bestPassages, passageSubtitle } from "../../lib/passage";
 import { mod, shift } from "../../lib/platform";
 
 interface Command {
@@ -59,6 +62,10 @@ interface Command {
   icon?: ReactNode;
   action: () => void;
 }
+
+/** Passages of notes and project files fetched per search. */
+const SEMANTIC_RESULTS = 12;
+const MAX_PROJECT_RESULTS = 8;
 
 interface CommandPaletteProps {
   open: boolean;
@@ -100,6 +107,7 @@ export function CommandPalette({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [noteToDelete, setNoteToDelete] = useState<string | null>(null);
+  const [passages, setPassages] = useState<SemanticMatch[]>([]);
   const [localSearchResults, setLocalSearchResults] = useState<
     { id: string; title: string; preview: string; modified: number }[]
   >([]);
@@ -492,43 +500,61 @@ export function CommandPalette({
     onOpenShortcuts,
   ]);
 
-  // Debounced search using Tantivy (local state, doesn't affect sidebar)
+  // Debounced search (local state, doesn't affect sidebar): notes by their
+  // words and meaning, and passages of notes and project files by meaning.
   useEffect(() => {
     if (!open) return;
 
     const trimmed = query.trim();
     if (!trimmed) {
       setLocalSearchResults([]);
+      setPassages([]);
       return;
     }
 
-    // Debounce search calls
+    let current = true;
     const timer = setTimeout(async () => {
       try {
-        const results = await invoke<
-          {
-            id: string;
-            title: string;
-            preview: string;
-            modified: number;
-            score: number;
-          }[]
-        >("search_notes", { query: trimmed });
+        const [results, matches] = await Promise.all([
+          invoke<
+            {
+              id: string;
+              title: string;
+              preview: string;
+              modified: number;
+              score: number;
+            }[]
+          >("search_notes", { query: trimmed }),
+          semanticSearch(trimmed, { limit: SEMANTIC_RESULTS, scope: "all" }).catch(() => []),
+        ]);
+        if (!current) return;
         setLocalSearchResults(results);
+        setPassages(matches);
       } catch (err) {
         console.error("Search failed:", err);
       }
     }, 150);
 
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [query, open]);
 
   // Clear local search when palette closes
   useEffect(() => {
     if (!open) {
       setLocalSearchResults([]);
+      setPassages([]);
     }
   }, [open]);
+
+  // Each file's best passage: where a note matched, and the project files that did.
+  const notePassages = useMemo(() => bestPassages(passages, "note"), [passages]);
+  const projectPassages = useMemo(
+    () => (query.trim() ? [...bestPassages(passages, "project").values()].slice(0, MAX_PROJECT_RESULTS) : []),
+    [passages, query],
+  );
 
   // Use search results when searching, otherwise show all notes
   const filteredNotes = useMemo(() => {
@@ -566,8 +592,17 @@ export function CommandPalette({
           onClose();
         },
       })),
+      ...projectPassages.map((match) => ({
+        type: "project" as const,
+        id: match.docId,
+        label: match.title,
+        action: () => {
+          void openFile(match.docId).catch(() => toast.error("Couldn't open the project file"));
+          onClose();
+        },
+      })),
     ],
-    [filteredNotes, filteredCommands, selectNote, onClose],
+    [filteredNotes, filteredCommands, projectPassages, selectNote, onClose],
   );
 
   // Reset state when opened
@@ -702,11 +737,14 @@ export function CommandPalette({
                   {filteredNotes.slice(0, 10).map((note, i) => {
                     const title = cleanTitle(note.title);
                     const firstLetter = title.charAt(0).toUpperCase();
+                    const passage = notePassages.get(note.id);
                     // Clean subtitle: treat whitespace-only or &nbsp; as empty
-                    const cleanSubtitle = note.preview
-                      ?.replace(/&nbsp;/g, " ")
-                      .replace(/\u00A0/g, " ")
-                      .trim();
+                    const cleanSubtitle = passage
+                      ? passageSubtitle(passage)
+                      : note.preview
+                          ?.replace(/&nbsp;/g, " ")
+                          .replace(/\u00A0/g, " ")
+                          .trim();
                     const index = commandsCount + i;
                     return (
                       <div key={note.id} data-index={index}>
@@ -714,6 +752,30 @@ export function CommandPalette({
                           label={title}
                           subtitle={cleanSubtitle}
                           iconText={firstLetter}
+                          variant="note"
+                          isSelected={selectedIndex === index}
+                          onClick={allItems[index].action}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Project files that match by meaning */}
+              {projectPassages.length > 0 && (
+                <div className="space-y-0.5 mt-5">
+                  <div className="text-sm font-medium text-text-muted px-2.5 py-1.5">
+                    Projects
+                  </div>
+                  {projectPassages.map((match, i) => {
+                    const index = commandsCount + Math.min(filteredNotes.length, 10) + i;
+                    return (
+                      <div key={match.docId} data-index={index}>
+                        <CommandItem
+                          label={match.title}
+                          subtitle={passageSubtitle(match, match.projectName)}
+                          iconText={match.title.charAt(0).toUpperCase()}
                           variant="note"
                           isSelected={selectedIndex === index}
                           onClick={allItems[index].action}

@@ -12,9 +12,10 @@ const MAX_NOTES_PER_READ: usize = 5;
 const DEFAULT_LIST_LIMIT: u64 = 30;
 const MAX_LIST_LIMIT: u64 = 100;
 const SEARCH_RESULT_LIMIT: usize = 8;
+const MAX_SEMANTIC_RESULTS: u64 = 20;
 
 /// Increment when saved native threads need a new dynamic tool catalog.
-pub const CATALOG_VERSION: u32 = 11;
+pub const CATALOG_VERSION: u32 = 12;
 
 pub struct ToolSpec {
     pub name: &'static str,
@@ -50,6 +51,8 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
         ToolSpec { name: "replace_selection", description: "Replace the selection captured when the user sent their message.", parameters: json!({"type":"object","properties":{"new_text":{"type":"string"}},"required":["new_text"],"additionalProperties":false}) },
         ToolSpec { name: "ask_user", description: "Ask the user one short clarifying question and wait for the answer. Use it when the request is ambiguous in a way that changes what you would write and the answer isn't in this note or other notes. Give 2 to 4 short options when the choices are discrete, or an empty options array for a free-text answer. For a question with several parts or that needs context alongside it, also pass form: a Scratch UI spec {root, elements, state} with inputs bound to /answers/<key>; otherwise form is null.", parameters: json!({"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"form":{"type":["object","null"]}},"required":["question","options","form"],"additionalProperties":false}) },
         ToolSpec { name: "search_notes", description: "Full-text search across the user's notes. Returns up to eight matches with ID, title, last-modified time and a preview; follow up with read_notes for the full text.", parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}) },
+        ToolSpec { name: "semantic_search", description: "Find passages by meaning across the user's notes and project files, including ones that use different words than the query. Returns up to limit passages (null for 8, at most 20), best first, each with its ID, title, section, exact line range and a snippet; two sections of one long file can both come back. scope is \"all\", \"notes\" or \"projects\"; project is one project's name, or null. Read around a passage with read_notes using its ID, start_line and end_line.", parameters: json!({"type":"object","properties":{"query":{"type":"string"},"scope":{"type":"string","enum":["all","notes","projects"]},"project":{"type":["string","null"]},"limit":{"type":["integer","null"]}},"required":["query","scope","project","limit"],"additionalProperties":false}) },
+        ToolSpec { name: "resolve_reference", description: "Read the exact passage an @[...] reference in the user's message points to, as the file is saved now, with numbered lines. Pass the token as written (e.g. @[Handbook#L12-L19]) and the rest null, or token null with a note or project file id, start_line and end_line. anchor (the passage's opening lines) and section, when you have them from semantic_search, find it again if lines above it changed; otherwise null.", parameters: json!({"type":"object","properties":{"token":{"type":["string","null"]},"id":{"type":["string","null"]},"start_line":{"type":["integer","null"]},"end_line":{"type":["integer","null"]},"anchor":{"type":["string","null"]},"section":{"type":["string","null"]}},"required":["token","id","start_line","end_line","anchor","section"],"additionalProperties":false}) },
         ToolSpec { name: "list_notes", description: "List notes to find related context. folder limits to a folder path (\"\" for every note), sort is \"recent\" or \"title\", limit is 1 to 100.", parameters: json!({"type":"object","properties":{"folder":{"type":"string"},"sort":{"type":"string","enum":["recent","title"]},"limit":{"type":"integer"}},"required":["folder","sort","limit"],"additionalProperties":false}) },
         ToolSpec { name: "read_notes", description: "Read the latest saved markdown of 1 to 5 other notes or project files by ID, with each one's title and last-modified time. Long notes come back as an outline and their opening; to read further, pass one ID with start_line and end_line (1-based, inclusive, up to 400 lines), otherwise null. For the open note use read_document instead.", parameters: json!({"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}},"start_line":{"type":["integer","null"]},"end_line":{"type":["integer","null"]}},"required":["ids","start_line","end_line"],"additionalProperties":false}) },
         ToolSpec { name: "find_in_note", description: "Find the lines of one note or project file that contain some text (case-insensitive), with line numbers, to jump around long notes. id \"\" means the open note, including unsaved typing.", parameters: json!({"type":"object","properties":{"id":{"type":"string"},"query":{"type":"string"}},"required":["id","query"],"additionalProperties":false}) },
@@ -169,6 +172,8 @@ fn subagent_tool(name: &str, can_edit: bool) -> bool {
             | "note_links"
             | "list_projects"
             | "search_projects"
+            | "semantic_search"
+            | "resolve_reference"
             | "read_skill"
             | "research"
     )
@@ -255,12 +260,14 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
         "edit_note" | "note_links" if is_project_id(&args) => ToolOutput::error(
             "Project files are read-only and sit outside the notes folder. Read them with read_notes and find_in_note.",
         ),
-        "search_notes" | "list_notes" | "read_notes" | "note_links" | "find_in_note" | "edit_note" => {
+        "search_notes" | "list_notes" | "read_notes" | "note_links" | "find_in_note" | "edit_note" | "semantic_search" | "resolve_reference" => {
             if let Err(error) = ensure_run_folder(app, &ctx).await {
                 return error;
             }
             match name {
                 "search_notes" => search_notes(app, &args).await,
+                "semantic_search" => semantic_search(app, &args).await,
+                "resolve_reference" => resolve_reference(app, &args, range).await,
                 "list_notes" => list_notes(app, &ctx, &args).await,
                 "read_notes" => read_notes(app, &ctx, &args, range).await,
                 "find_in_note" => find_in_note(app, run_id, &ctx, &args).await,
@@ -434,7 +441,7 @@ async fn search_notes(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
     let Some(query) = args.get("query").and_then(Value::as_str) else {
         return ToolOutput::error("query must be a string");
     };
-    match crate::search_notes(query.into(), app.state::<crate::AppState>()).await {
+    match crate::search_notes(app.clone(), query.into(), app.state::<crate::AppState>()).await {
         Ok(results) if results.is_empty() => ToolOutput::ok(format!("No notes match {query:?}.")),
         Ok(results) => ToolOutput::ok(
             results
@@ -453,6 +460,40 @@ async fn search_notes(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
                 .join("\n"),
         ),
         Err(error) => ToolOutput::error(error),
+    }
+}
+
+async fn semantic_search(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
+    let Some(query) = args.get("query").and_then(Value::as_str) else {
+        return ToolOutput::error("query must be a string");
+    };
+    let scope = match args.get("scope").and_then(Value::as_str) {
+        Some("notes") => crate::semantic::Scope::Notes,
+        Some("projects") => crate::semantic::Scope::Projects,
+        _ => crate::semantic::Scope::All,
+    };
+    let request = crate::semantic::SemanticSearchRequest {
+        query: query.to_owned(),
+        limit: Some(args.get("limit").and_then(Value::as_u64).map_or(SEARCH_RESULT_LIMIT, |limit| limit.clamp(1, MAX_SEMANTIC_RESULTS) as usize)),
+        scope: Some(scope),
+        project: args.get("project").and_then(Value::as_str).map(str::to_owned),
+        exclude_doc_id: None,
+    };
+    match crate::semantic::search(app, request).await {
+        Ok(matches) => ToolOutput::ok(crate::semantic::describe_matches(query, &matches)),
+        Err(error) => ToolOutput::error(error),
+    }
+}
+
+async fn resolve_reference(app: &tauri::AppHandle, args: &Value, lines: (Option<usize>, Option<usize>)) -> ToolOutput {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    let token = match crate::semantic::token_from(text("token"), text("id"), lines, text("anchor"), text("section")) {
+        Ok(token) => token,
+        Err(error) => return ToolOutput::error(error),
+    };
+    match crate::semantic::resolve(app, vec![token]).await.pop() {
+        Some(found) => ToolOutput::ok(found.text()),
+        None => ToolOutput::error("No note or project file matches this reference. Find it with semantic_search, search_notes or search_projects."),
     }
 }
 
@@ -651,7 +692,7 @@ mod tests {
         for tool in regular {
             assert_eq!(companion_tool(tool.name), matches!(tool.name, "read_document" | "set_expression" | "offer_writing_help" | "research"));
         }
-        for name in ["edit_document", "replace_selection", "fast_edit", "edit_note", "ask_user", "read_notes", "list_projects", "search_projects", "mcp_tools", "mcp_call", "cua_click", "unknown"] {
+        for name in ["edit_document", "replace_selection", "fast_edit", "edit_note", "ask_user", "read_notes", "list_projects", "search_projects", "semantic_search", "resolve_reference", "mcp_tools", "mcp_call", "cua_click", "unknown"] {
             assert!(!companion_tool(name), "{name} must not run during an unsolicited check-in");
         }
     }

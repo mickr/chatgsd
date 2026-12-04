@@ -1728,6 +1728,31 @@ table.not-prose th {
 .agent-skill-menu-description { font-size: 11px; line-height: 1.45; color: var(--color-text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent-skill-menu-empty { padding: 6px 8px 8px; font-size: 12px; color: var(--color-text-muted); }
 @media (prefers-reduced-motion: reduce) { .agent-skill-menu[data-positioned] { animation: none; } }
+/* The @ reference menu: one passage per row, its file, home and exact lines first. */
+.agent-mention-item { gap: 2px; padding: 7px 8px; }
+.agent-mention-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.agent-mention-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; color: var(--color-text); }
+.agent-mention-source { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; font-size: 10px; line-height: 16px; border-radius: 999px; color: var(--color-text-muted); background: var(--color-bg-muted); }
+.agent-mention-source[data-source="project"] { color: color-mix(in srgb, var(--color-accent) 80%, var(--color-text)); background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
+.agent-mention-lines { flex-shrink: 0; margin-left: auto; font-family: var(--font-mono); font-size: 10.5px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.agent-mention-section { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--color-text); opacity: .75; }
+.agent-mention-snippet { font-size: 11px; line-height: 1.45; color: var(--color-text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Referenced passages in the draft, as pills above the message. */
+.agent-mention-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 8px 0; }
+.agent-mention-pill { display: inline-flex; align-items: stretch; max-width: 100%; border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border)); border-radius: 999px; background: color-mix(in srgb, var(--color-accent) 6%, transparent); animation: agent-mention-pill-in 140ms ease-out; }
+@keyframes agent-mention-pill-in { from { opacity: 0; transform: scale(.96); } }
+.agent-mention-pill-open { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; padding: 2px 4px 2px 9px; font-size: 11px; line-height: 18px; color: var(--color-text); border-radius: 999px 0 0 999px; cursor: pointer; }
+.agent-mention-pill-open:disabled { cursor: default; }
+.agent-mention-pill-open:not(:disabled):hover .agent-mention-pill-title { text-decoration: underline; text-underline-offset: 2px; }
+.agent-mention-pill-at { color: var(--color-accent); font-weight: 600; }
+.agent-mention-pill-title { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.agent-mention-pill-section { min-width: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
+.agent-mention-pill-section::before, .agent-mention-pill-lines::before { content: "·"; margin-right: 5px; color: var(--color-text-muted); }
+.agent-mention-pill-lines { flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.agent-mention-pill-remove { flex-shrink: 0; width: 20px; font-size: 13px; line-height: 1; color: var(--color-text-muted); border-radius: 0 999px 999px 0; cursor: pointer; transition: color 150ms; }
+.agent-mention-pill-remove:hover { color: var(--color-text); }
+.agent-mention-pill-open:focus-visible, .agent-mention-pill-remove:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .agent-mention-pill { animation: none; } }
 .agent-panel-link { font-size: inherit; color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; transition: opacity 150ms; }
 .agent-panel-link:hover { opacity: .65; }
 .agent-panel-link-quiet { font-size: 11px; color: var(--color-text-muted); }

@@ -35,7 +35,7 @@ const MAX_PINNED_ENTRIES = 12;
 const MAX_PINNED_LEDGER = 7000;
 /** Separates what the writer said from the passage they had selected, in a "you" entry. */
 const SELECTED_PASSAGE = "\nSelected passage: ";
-const NOTE_TOOLS = new Set(["read_notes", "search_notes", "find_in_note", "list_notes", "note_links", "search_projects", "list_projects"]);
+const NOTE_TOOLS = new Set(["read_notes", "search_notes", "find_in_note", "list_notes", "note_links", "search_projects", "list_projects", "semantic_search", "resolve_reference"]);
 const EDIT_TOOLS = new Set(["edit_document", "replace_selection", "fast_edit", "edit_note"]);
 
 export function displayInstruction(text: string): string {
