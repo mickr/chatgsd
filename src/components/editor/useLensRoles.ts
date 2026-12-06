@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
 import { blocksInDoc, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
@@ -10,7 +10,7 @@ import {
   type RoleEligibility,
 } from "../../lib/agent/lens/roles";
 import type { LensMark } from "../../lib/agent/lens/types";
-import { readingLensRoleMarks, type PositionedMark } from "./ReadingLens";
+import type { PositionedMark } from "./ReadingLens";
 
 const ROLES_IDLE_MS = 5000;
 
@@ -18,53 +18,46 @@ export interface UseLensRolesOptions {
   editor: Editor;
   noteId: string;
   canLabel: boolean;
-  rolesRef: MutableRefObject<PositionedMark[]>;
   noteMatches: (editor: Editor, noteId: string) => boolean;
   positionMarks: (blocks: readonly DocLensBlock[], marks: readonly LensMark[]) => PositionedMark[];
-  onRolesUpdated: () => void;
-  onSurvivingRolesDropped: () => void;
+  /**
+   * Takes the lens's role marks, before the writer's verdicts, positioned in
+   * the current doc: a new pass's, or none when the note has no role results.
+   */
+  onLensRoles: (roles: PositionedMark[]) => void;
 }
 
 export interface UseLensRolesResult {
   eligibility: RoleEligibility;
   error: string | null;
+  /** Which roles result is drawn, a new number for each; null when the note has none. */
+  pass: number | null;
 }
 
 /**
  * Schedules whole-note role detection: once when the lens turns on for a note,
  * and again 5000 ms after the last document change. Never runs on scroll.
- * Preserves plugin-mapped role marks while the writer edits other sentences,
- * dropping marks whose sentence was edited until the next pass arrives.
+ * Between passes the reading-lens plugin carries the lens's roles through edits.
  */
 export function useLensRoles({
   editor,
   noteId,
   canLabel,
-  rolesRef,
   noteMatches,
   positionMarks,
-  onRolesUpdated,
-  onSurvivingRolesDropped,
+  onLensRoles,
 }: UseLensRolesOptions): UseLensRolesResult {
   const [eligibility, setEligibility] = useState<RoleEligibility>("ok");
   const [error, setError] = useState<string | null>(null);
+  const [pass, setPass] = useState<number | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const loadedForNoteRef = useRef<string | null>(null);
+  const passesRef = useRef(0);
 
-  const callbacksRef = useRef({
-    noteMatches,
-    positionMarks,
-    onRolesUpdated,
-    onSurvivingRolesDropped,
-  });
-  callbacksRef.current = {
-    noteMatches,
-    positionMarks,
-    onRolesUpdated,
-    onSurvivingRolesDropped,
-  };
+  const callbacksRef = useRef({ noteMatches, positionMarks, onLensRoles });
+  callbacksRef.current = { noteMatches, positionMarks, onLensRoles };
 
   useEffect(() => {
     const cancelPending = () => {
@@ -72,6 +65,12 @@ export function useLensRoles({
       timerRef.current = null;
       abortRef.current?.abort();
       abortRef.current = null;
+    };
+
+    const draw = (marks: PositionedMark[]) => {
+      passesRef.current += 1;
+      setPass(passesRef.current);
+      callbacksRef.current.onLensRoles(marks);
     };
 
     const runRoles = () => {
@@ -88,17 +87,14 @@ export function useLensRoles({
 
       if (nextEligibility !== "ok") {
         setError(null);
-        if (rolesRef.current.length > 0) {
-          rolesRef.current = [];
-          callbacksRef.current.onRolesUpdated();
-        }
+        setPass(null);
+        callbacksRef.current.onLensRoles([]);
         return;
       }
 
       if (hasCachedRoles(blocks)) {
         setError(null);
-        rolesRef.current = callbacksRef.current.positionMarks(blocks, cachedRoleMarks(blocks));
-        callbacksRef.current.onRolesUpdated();
+        draw(callbacksRef.current.positionMarks(blocks, cachedRoleMarks(blocks)));
         return;
       }
 
@@ -119,23 +115,21 @@ export function useLensRoles({
           return;
         }
         setError(null);
-        rolesRef.current = callbacksRef.current.positionMarks(blocks, marks);
-        callbacksRef.current.onRolesUpdated();
+        draw(callbacksRef.current.positionMarks(blocks, marks));
       });
     };
 
     cancelPending();
     loadedForNoteRef.current = null;
     setError(null);
+    setPass(null);
 
     if (!canLabel) {
       setEligibility("ok");
-      rolesRef.current = [];
-      callbacksRef.current.onRolesUpdated();
+      callbacksRef.current.onLensRoles([]);
       return;
     }
 
-    rolesRef.current = [];
     if (!editor.isDestroyed && callbacksRef.current.noteMatches(editor, noteId)) {
       runRoles();
     }
@@ -145,19 +139,11 @@ export function useLensRoles({
       cancelPending();
 
       if (loadedForNoteRef.current !== noteId && callbacksRef.current.noteMatches(editor, noteId)) {
-        rolesRef.current = [];
         runRoles();
         return;
       }
 
       if (loadedForNoteRef.current !== noteId) return;
-
-      const prevCount = rolesRef.current.length;
-      const surviving = readingLensRoleMarks(editor.state);
-      rolesRef.current = surviving;
-      if (surviving.length !== prevCount) {
-        callbacksRef.current.onSurvivingRolesDropped();
-      }
 
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
@@ -170,7 +156,7 @@ export function useLensRoles({
       editor.off("transaction", onTransaction);
       cancelPending();
     };
-  }, [editor, noteId, canLabel, rolesRef]);
+  }, [editor, noteId, canLabel]);
 
-  return { eligibility, error };
+  return { eligibility, error, pass };
 }

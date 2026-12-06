@@ -57,6 +57,11 @@ pub async fn context(app: &tauri::AppHandle) -> String {
     load(app).await.unwrap_or_default().context()
 }
 
+/// The writer's name, empty when they gave none or the profile can't be read.
+pub async fn name(app: &tauri::AppHandle) -> String {
+    load(app).await.unwrap_or_default().name
+}
+
 #[tauri::command]
 pub async fn agent_profile(app: tauri::AppHandle) -> Result<Profile, String> {
     load(&app).await

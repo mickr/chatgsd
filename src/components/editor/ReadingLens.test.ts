@@ -1,29 +1,49 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
+import { blocksInDoc, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
+import { loadLineVerdicts, resetLineVerdicts } from "../../lib/agent/lens/feedback";
+import type { LensModelRole } from "../../lib/agent/lens/types";
 import {
   createReadingLensPlugin,
+  drawnRoles,
   lensMarkAt,
+  lensMarksAt,
   readingLensKey,
+  readingLensRoleMarks,
   setReadingLensMarks,
+  standingLensRoles,
   type MarkClickHandler,
   type PositionedMark,
+  type ReadingLensPluginOptions,
 } from "./ReadingLens";
+
+// The writer's saved verdicts, read by `loadLineVerdicts`.
+const savedVerdicts = vi.hoisted(() => ({ current: {} as Record<string, boolean> }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string) => (command === "lens_feedback_verdicts" ? savedVerdicts.current : undefined),
+}));
 
 const editors: Editor[] = [];
 
-function createEditor(content: string, onMarkClick?: MarkClickHandler) {
+function createEditor(content: string, handlers?: MarkClickHandler | ReadingLensPluginOptions) {
   const element = document.body.appendChild(document.createElement("div"));
   const editor = new Editor({
     element,
     extensions: [StarterKit],
     content,
   });
-  editor.registerPlugin(createReadingLensPlugin({ onMarkClick }));
+  const options = typeof handlers === "function" ? { onMarkClick: handlers } : (handlers ?? {});
+  editor.registerPlugin(createReadingLensPlugin(options));
   editors.push(editor);
   return { editor, element };
 }
+
+beforeEach(() => {
+  savedVerdicts.current = {};
+  resetLineVerdicts();
+});
 
 afterEach(() => {
   for (const editor of editors.splice(0)) {
@@ -32,6 +52,29 @@ afterEach(() => {
     parent?.remove();
   }
 });
+
+/** The lens's role mark over sentence `sentence` of block `block`, positioned in `blocks`' doc. */
+function lensRole(
+  blocks: readonly DocLensBlock[],
+  block: number,
+  sentence: number,
+  role: LensModelRole,
+  certainty: "solid" | "dotted" = "solid",
+): PositionedMark {
+  const { start, end } = blocks[block].sentences[sentence];
+  return {
+    from: posFor(blocks[block], start),
+    to: posFor(blocks[block], end),
+    mark: { kind: "role", block, start, end, role, certainty },
+  };
+}
+
+const textOf = (editor: Editor, entries: readonly PositionedMark[]) =>
+  entries.map((entry) => [
+    editor.state.doc.textBetween(entry.from, entry.to),
+    entry.mark.kind === "role" ? entry.mark.role : entry.mark.kind,
+    entry.mark.kind === "role" ? entry.mark.certainty : null,
+  ]);
 
 describe("ReadingLens ProseMirror plugin", () => {
   it("draws inline decorations with expected backing and meaning classes", () => {
@@ -177,6 +220,45 @@ describe("ReadingLens ProseMirror plugin", () => {
     );
   });
 
+  it("hands ⌥-clicks anywhere to onAltClick instead of the mark under them, and leaves plain clicks alone", () => {
+    const onMarkClick = vi.fn();
+    const onAltClick = vi.fn();
+    const { editor } = createEditor("<p>Monthly churn fell to 4.4% in May.</p><p>Nothing marked here.</p>", {
+      onMarkClick,
+      onAltClick,
+    });
+    const pctFrom = 1 + "Monthly churn fell to ".length;
+    setReadingLensMarks(editor, [
+      {
+        from: pctFrom,
+        to: pctFrom + 4,
+        mark: { kind: "backing", block: 0, start: pctFrom - 1, end: pctFrom + 3, specific: "4.4%", verdict: "missing", readId: null },
+      },
+    ]);
+    const click = (pos: number, altKey: boolean) => {
+      let handled = false;
+      editor.view.someProp("handleClick", (fn) => {
+        handled = Boolean(fn(editor.view, pos, new MouseEvent("mouseup", { button: 0, altKey, clientX: 30, clientY: 40 })));
+        return handled;
+      });
+      return handled;
+    };
+    const unmarkedPos = editor.state.doc.content.size - 4;
+
+    expect(click(pctFrom + 1, true)).toBe(false);
+    expect(click(unmarkedPos, true)).toBe(false);
+    expect(onAltClick.mock.calls).toEqual([
+      [pctFrom + 1, { x: 30, y: 40 }],
+      [unmarkedPos, { x: 30, y: 40 }],
+    ]);
+    expect(onMarkClick).not.toHaveBeenCalled();
+
+    click(pctFrom + 1, false);
+    click(unmarkedPos, false);
+    expect(onMarkClick).toHaveBeenCalledOnce();
+    expect(onAltClick).toHaveBeenCalledTimes(2);
+  });
+
   it("draws role tints alongside meaning underlines, ranks missing > unknown > found > role > meaning, and drops edited role marks", () => {
     const first = "First paragraph sets context for readers.";
     const second = "Main thesis carries the whole note forward.";
@@ -222,5 +304,156 @@ describe("ReadingLens ProseMirror plugin", () => {
       readingLensKey.getState(editor.state)!.marks.some((entry) => entry.mark.kind === "role"),
     ).toBe(false);
     expect(element.querySelector(".lens-role-main-solid")).toBeNull();
+  });
+});
+
+describe("role marks the writer turned off", () => {
+  const first = "First paragraph sets context for readers.";
+  const second = "Main thesis carries the whole note forward.";
+  const third = "Closing paragraph wraps things up today.";
+
+  it("are carried through edits like drawn role marks but never drawn, hit, or listed as drawn", () => {
+    const { editor, element } = createEditor(`<p>${first}</p><p>${second}</p><p>${third}</p>`);
+    const blocks = blocksInDoc(editor.state.doc);
+    const main = lensRole(blocks, 1, 0, "main");
+    const keyFact = lensRole(blocks, 2, 0, "key_fact", "dotted");
+
+    setReadingLensMarks(editor, [keyFact], [main]);
+
+    expect(element.querySelector(".lens-role-main-solid")).toBeNull();
+    expect(element.querySelector(".lens-role-key_fact-dotted")?.textContent).toBe(third);
+    expect(lensMarksAt(editor.state, main.from + 3)).toEqual([]);
+    expect(lensMarkAt(editor.state, main.from + 3)).toBeNull();
+    expect(textOf(editor, readingLensRoleMarks(editor.state))).toEqual([[third, "key_fact", "dotted"]]);
+    expect(textOf(editor, standingLensRoles(editor.state))).toEqual([
+      [third, "key_fact", "dotted"],
+      [second, "main", "solid"],
+    ]);
+
+    // An edit elsewhere maps it along.
+    editor.view.dispatch(editor.state.tr.insertText("Added ", 1));
+    expect(textOf(editor, standingLensRoles(editor.state))).toContainEqual([second, "main", "solid"]);
+    expect(element.querySelector(".lens-role-main-solid")).toBeNull();
+
+    // An edit inside its sentence drops it.
+    const shifted = readingLensKey.getState(editor.state)!.turnedOff[0];
+    editor.view.dispatch(editor.state.tr.insertText("really ", shifted.from + 12));
+    expect(readingLensKey.getState(editor.state)!.turnedOff).toEqual([]);
+    expect(textOf(editor, standingLensRoles(editor.state))).toEqual([[third, "key_fact", "dotted"]]);
+  });
+
+  it("are replaced with the drawn marks, and cleared when none are given", () => {
+    const { editor } = createEditor(`<p>${first}</p><p>${second}</p>`);
+    const blocks = blocksInDoc(editor.state.doc);
+
+    setReadingLensMarks(editor, [], [lensRole(blocks, 1, 0, "main")]);
+    setReadingLensMarks(editor, [lensRole(blocks, 0, 0, "cornerstone")]);
+
+    expect(readingLensKey.getState(editor.state)!.turnedOff).toEqual([]);
+    expect(textOf(editor, standingLensRoles(editor.state))).toEqual([[first, "cornerstone", "solid"]]);
+  });
+
+  it("leave the writer's picks out of what the lens gave", () => {
+    const { editor } = createEditor(`<p>${first}</p><p>${second}</p>`);
+    const blocks = blocksInDoc(editor.state.doc);
+    const { start, end } = blocks[0].sentences[0];
+    const pick: PositionedMark = {
+      from: posFor(blocks[0], start),
+      to: posFor(blocks[0], end),
+      mark: { kind: "role", block: 0, start, end, role: "picked", certainty: "solid" },
+    };
+
+    setReadingLensMarks(editor, [pick, lensRole(blocks, 1, 0, "main")]);
+
+    expect(textOf(editor, readingLensRoleMarks(editor.state))).toEqual([
+      [first, "picked", "solid"],
+      [second, "main", "solid"],
+    ]);
+    expect(textOf(editor, standingLensRoles(editor.state))).toEqual([[second, "main", "solid"]]);
+  });
+});
+
+describe("drawnRoles", () => {
+  const sentences = [
+    "Alpha line comes first.",
+    "Beta line comes second.",
+    "Gamma line stands alone.",
+    "Delta line closes the note.",
+  ];
+
+  async function noteWith(verdicts: Record<string, boolean>) {
+    savedVerdicts.current = verdicts;
+    await loadLineVerdicts();
+    const { editor } = createEditor(`<p>${sentences[0]} ${sentences[1]}</p><p>${sentences[2]}</p><p>${sentences[3]}</p>`);
+    return { editor, blocks: blocksInDoc(editor.state.doc) };
+  }
+
+  it("draws the lens's roles as given, certainty kept, when the writer has no verdict or wants the line", async () => {
+    const { editor, blocks } = await noteWith({ [sentences[1]]: true });
+    const lens = [lensRole(blocks, 0, 0, "main"), lensRole(blocks, 0, 1, "cornerstone", "dotted")];
+
+    const { drawn, turnedOff } = drawnRoles(blocks, lens);
+
+    expect(drawn).toEqual(lens);
+    expect(turnedOff).toEqual([]);
+    expect(textOf(editor, drawn)).toEqual([
+      [sentences[0], "main", "solid"],
+      [sentences[1], "cornerstone", "dotted"],
+    ]);
+  });
+
+  it("turns off the lens's mark on a line the writer turned down, keeping it whole to draw again", async () => {
+    const { blocks } = await noteWith({ [sentences[2]]: false });
+    const keyFact = lensRole(blocks, 1, 0, "key_fact", "dotted");
+    const main = lensRole(blocks, 0, 0, "main");
+
+    const { drawn, turnedOff } = drawnRoles(blocks, [main, keyFact]);
+
+    expect(drawn).toEqual([main]);
+    expect(turnedOff).toEqual([keyFact]);
+  });
+
+  it("draws a solid pick over exactly a line the writer wants that the lens left unmarked", async () => {
+    const { editor, blocks } = await noteWith({ [sentences[3]]: true, [sentences[1]]: true });
+
+    const { drawn, turnedOff } = drawnRoles(blocks, []);
+
+    expect(textOf(editor, drawn)).toEqual([
+      [sentences[1], "picked", "solid"],
+      [sentences[3], "picked", "solid"],
+    ]);
+    expect(drawn[1].mark).toEqual({
+      kind: "role",
+      block: 2,
+      start: blocks[2].sentences[0].start,
+      end: blocks[2].sentences[0].end,
+      role: "picked",
+      certainty: "solid",
+    });
+    expect(turnedOff).toEqual([]);
+  });
+
+  it("draws nothing on an unmarked line with no verdict or a turned-down one", async () => {
+    const { blocks } = await noteWith({ [sentences[0]]: false });
+
+    expect(drawnRoles(blocks, [])).toEqual({ drawn: [], turnedOff: [] });
+  });
+
+  it("keeps drawing a lens mark that covers no whole sentence, whatever the verdicts", async () => {
+    const { blocks } = await noteWith({ [sentences[0]]: false });
+    const whole = lensRole(blocks, 0, 0, "main");
+    const partial: PositionedMark = { ...whole, to: whole.to - 1 };
+
+    const { drawn, turnedOff } = drawnRoles(blocks, [partial]);
+
+    expect(drawn).toEqual([partial]);
+    expect(turnedOff).toEqual([]);
+  });
+
+  it("matches verdicts by exact sentence text", async () => {
+    const { blocks } = await noteWith({ [sentences[0].toLowerCase()]: true, [`${sentences[2]} `]: false });
+    const gamma = lensRole(blocks, 1, 0, "key_fact");
+
+    expect(drawnRoles(blocks, [gamma])).toEqual({ drawn: [gamma], turnedOff: [] });
   });
 });

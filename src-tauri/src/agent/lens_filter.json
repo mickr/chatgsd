@@ -1,0 +1,469 @@
+{
+  "version": "2026-12-05.279",
+  "trained_on": {
+    "notes": 18,
+    "lines": 279
+  },
+  "keep_at": 0.6,
+  "intercept": 0.5020824584063105,
+  "features": [
+    {
+      "name": "place",
+      "mean": 0.49000811573268044,
+      "scale": 0.3109068913004994,
+      "weight": 0.3255968559403488
+    },
+    {
+      "name": "words",
+      "mean": 2.432950366395171,
+      "scale": 0.376623607362804,
+      "weight": -0.009606266226760706
+    },
+    {
+      "name": "names_reader",
+      "mean": 0.14695340501792115,
+      "scale": 0.3540594607852754,
+      "weight": 0.5220884304335013
+    },
+    {
+      "name": "others_task",
+      "mean": 0.05734767025089606,
+      "scale": 0.23250573104267994,
+      "weight": -0.11705763095367971
+    },
+    {
+      "name": "ends_on_name",
+      "mean": 0.15053763440860216,
+      "scale": 0.3575976160928147,
+      "weight": -0.013331652905876299
+    },
+    {
+      "name": "label",
+      "mean": 0.26523297491039427,
+      "scale": 0.4414571824430734,
+      "weight": 0.5347599921407713
+    },
+    {
+      "name": "figure",
+      "mean": 0.22939068100358423,
+      "scale": 0.42044095479900256,
+      "weight": 0.37313020854815854
+    },
+    {
+      "name": "question",
+      "mean": 0.0035842293906810036,
+      "scale": 0.05976104659689247,
+      "weight": -0.17296194890178862
+    }
+  ],
+  "parity": [
+    {
+      "sentence": "Decision: we ship the importer behind a flag on 3 March.",
+      "place": 0,
+      "size": 24,
+      "reader": "",
+      "features": [
+        0.0,
+        2.3978952727983707,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        0.0
+      ],
+      "probability": 0.800901257807444
+    },
+    {
+      "sentence": "Sam to send the revised quote by Friday.",
+      "place": 1,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.043478260869565216,
+        2.0794415416798357,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.6945217487503141
+    },
+    {
+      "sentence": "Ana will draft the migration plan.",
+      "place": 2,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.08695652173913043,
+        1.791759469228055,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.2490239809958997
+    },
+    {
+      "sentence": "Samantha to book the room for the offsite.",
+      "place": 3,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.13043478260869565,
+        2.0794415416798357,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.25623508964977953
+    },
+    {
+      "sentence": "The old importer reads one file at a time and holds the whole batch in memory.",
+      "place": 4,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.17391304347826086,
+        2.772588722239781,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.369510943738919
+    },
+    {
+      "sentence": "Next step: Sam's draft goes to legal before the 14th (Priya)",
+      "place": 5,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.21739130434782608,
+        2.3978952727983707,
+        1.0,
+        0.0,
+        1.0,
+        1.0,
+        1.0,
+        0.0
+      ],
+      "probability": 0.9550793480627905
+    },
+    {
+      "sentence": "Budget: 40k for the quarter, agreed.",
+      "place": 6,
+      "size": 24,
+      "reader": "",
+      "features": [
+        0.2608695652173913,
+        1.791759469228055,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        0.0
+      ],
+      "probability": 0.8429829545406355
+    },
+    {
+      "sentence": "Who owns the rollout checklist?",
+      "place": 7,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.30434782608695654,
+        1.6094379124341003,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "probability": 0.022626723796832796
+    },
+    {
+      "sentence": "Blocker: no staging database until the vendor signs.  ",
+      "place": 8,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.34782608695652173,
+        2.0794415416798357,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.7061682652520094
+    },
+    {
+      "sentence": "Goal: every customer on the new plan by the end of June",
+      "place": 9,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.391304347826087,
+        2.4849066497880004,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.7134167990099833
+    },
+    {
+      "sentence": "Follow up with the design team about the empty states (Ana, Tuesday)",
+      "place": 10,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.43478260869565216,
+        2.4849066497880004,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.42774350738720435
+    },
+    {
+      "sentence": "Ravi owns the on-call rota from next sprint.",
+      "place": 11,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.4782608695652174,
+        2.0794415416798357,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.33150872309569634
+    },
+    {
+      "sentence": "We talked about pricing for a while.",
+      "place": 12,
+      "size": 24,
+      "reader": "",
+      "features": [
+        0.5217391304347826,
+        1.9459101490553132,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.4628263434160827
+    },
+    {
+      "sentence": "Décision: on garde le fournisseur actuel.",
+      "place": 13,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.5652173913043478,
+        1.791759469228055,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.7524732414242544
+    },
+    {
+      "sentence": "Deadline is ٣ weeks after sign-off.",
+      "place": 14,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.6086956521739131,
+        1.791759469228055,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "probability": 0.6970946709745216
+    },
+    {
+      "sentence": "sam should not match a lower-case name.",
+      "place": 15,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.6521739130434783,
+        1.9459101490553132,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.49690707810183743
+    },
+    {
+      "sentence": "Open question: does Sam need to approve the copy?",
+      "place": 16,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.6956521739130435,
+        2.1972245773362196,
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        1.0
+      ],
+      "probability": 0.4547380778468295
+    },
+    {
+      "sentence": "Action items",
+      "place": 17,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.7391304347826086,
+        0.6931471805599453,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.5276334594586248
+    },
+    {
+      "sentence": "Priya is going to rerun the numbers, then Sam will review them.",
+      "place": 18,
+      "size": 24,
+      "reader": "",
+      "features": [
+        0.782608695652174,
+        2.4849066497880004,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.4029993514951873
+    },
+    {
+      "sentence": "Ship it.",
+      "place": 19,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.8260869565217391,
+        0.6931471805599453,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.5502576335434838
+    },
+    {
+      "sentence": "A very long label that runs well past the limit of characters: so it is not a label",
+      "place": 20,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.8695652173913043,
+        2.8903717578961645,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.5476552142199457
+    },
+    {
+      "sentence": "Risk: 2 of 5 pilots have not renewed (see the March report).",
+      "place": 21,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.9130434782608695,
+        2.4849066497880004,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        0.0
+      ],
+      "probability": 0.9126078720496583
+    },
+    {
+      "sentence": "Notes from the kickoff (draft)",
+      "place": 22,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        0.9565217391304348,
+        1.6094379124341003,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.5780901578342492
+    },
+    {
+      "sentence": "Lee to confirm the venue?",
+      "place": 23,
+      "size": 24,
+      "reader": "Sam Okafor",
+      "features": [
+        1.0,
+        1.6094379124341003,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "probability": 0.04577261128520684
+    }
+  ]
+}

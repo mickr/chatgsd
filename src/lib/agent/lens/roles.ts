@@ -1,19 +1,27 @@
 import { invoke } from "@tauri-apps/api/core";
-import { certaintyFor } from "./meaning";
+import type { LineLens, RatedLine } from "./feedback";
+import { certaintyFor, RUNS_PER_VOTE } from "./meaning";
 import { formatLensError, inTurn, resetGatewayQueue } from "./queue";
-import type { LensBlock, LensMark, LensRole, LensSentence } from "./types";
+import type { LensBlock, LensMark, LensModelRole, LensSentence } from "./types";
 
 export const MIN_ROLE_SENTENCES = 5;
 export const MAX_ROLE_SENTENCES = 150;
 const MAX_CACHE_ENTRIES = 64;
+/** A note with at least this share of its blocks in list items is notes from a meeting, which the backend asks about with its own prompt. */
+const NOTES_LIST_SHARE = 0.5;
 
-const VALID_ROLES = new Set<LensRole>(["main", "cornerstone", "key_fact"]);
+/** A role stands when two of the three runs give one, so a dotted role had two agreeing. */
+const DOTTED_ROLE_AGREEING = 2;
+
+const MODEL_ROLES = new Set<LensModelRole>(["main", "cornerstone", "key_fact"]);
 
 export type RoleEligibility = "too_short" | "too_long" | "ok";
 
 export interface LensRoled {
   role: string | null;
   agreeing: number;
+  /** The filter turned the line down: `role` is what the vote settled, but the lens doesn't draw it. */
+  dropped: boolean;
 }
 
 export interface LabelRolesOptions {
@@ -21,9 +29,19 @@ export interface LabelRolesOptions {
   onError?: (message: string) => void;
 }
 
-interface IndexedSentence {
+export interface IndexedSentence {
   block: number;
   sentence: LensSentence;
+}
+
+/** A note as the roles call sees it. */
+export interface NoteLines {
+  /** Every sentence in the order the call sends them: a line's place is its index here. */
+  sentences: readonly IndexedSentence[];
+  /** The note is mostly list lines. */
+  listed: boolean;
+  /** The lens's result per sentence, or null when the session cache doesn't hold this exact note. */
+  results: readonly LensRoled[] | null;
 }
 
 const cache = new Map<string, LensRoled[]>();
@@ -34,8 +52,18 @@ export function clearRolesCache(): void {
   resetGatewayQueue();
 }
 
-function isLensRole(value: string | null | undefined): value is LensRole {
-  return typeof value === "string" && VALID_ROLES.has(value as LensRole);
+function modelRole(value: string | null | undefined): LensModelRole | null {
+  return typeof value === "string" && MODEL_ROLES.has(value as LensModelRole)
+    ? (value as LensModelRole)
+    : null;
+}
+
+/** What the lens draws on a line: a role with its certainty, or nothing. */
+function lensDraws(item: LensRoled | undefined): { role: LensModelRole; certainty: "solid" | "dotted" } | null {
+  if (!item || item.dropped) return null;
+  const role = modelRole(item.role);
+  const certainty = certaintyFor(item.agreeing);
+  return role && certainty ? { role, certainty } : null;
 }
 
 function collectSentences(blocks: readonly LensBlock[]): IndexedSentence[] {
@@ -48,8 +76,12 @@ function collectSentences(blocks: readonly LensBlock[]): IndexedSentence[] {
   return entries;
 }
 
-function cacheKey(sentences: readonly string[]): string {
-  return JSON.stringify(sentences);
+function isListNote(blocks: readonly LensBlock[]): boolean {
+  return blocks.filter((block) => block.listed).length >= blocks.length * NOTES_LIST_SHARE;
+}
+
+function cacheKey(sentences: readonly string[], notes: boolean): string {
+  return JSON.stringify([notes, sentences]);
 }
 
 function remember(key: string, results: LensRoled[]): void {
@@ -68,19 +100,10 @@ function marksFromRoles(
 ): LensMark[] {
   const marks: LensMark[] = [];
   for (let i = 0; i < entries.length; i++) {
-    const item = results[i];
-    if (!item) continue;
-    const certainty = certaintyFor(item.agreeing);
-    if (!certainty || !isLensRole(item.role)) continue;
     const { block, sentence } = entries[i];
-    marks.push({
-      kind: "role",
-      block,
-      start: sentence.start,
-      end: sentence.end,
-      role: item.role,
-      certainty,
-    });
+    const drawn = lensDraws(results[i]);
+    if (!drawn) continue;
+    marks.push({ kind: "role", block, start: sentence.start, end: sentence.end, ...drawn });
   }
   return marks;
 }
@@ -100,22 +123,84 @@ export function roleEligibility(blocks: readonly LensBlock[]): RoleEligibility {
 export function hasCachedRoles(blocks: readonly LensBlock[]): boolean {
   if (roleEligibility(blocks) !== "ok") return false;
   const texts = collectSentences(blocks).map((entry) => entry.sentence.text);
-  return cache.has(cacheKey(texts));
+  return cache.has(cacheKey(texts, isListNote(blocks)));
 }
 
-/** Builds role marks synchronously from a cached whole-note result without calling the backend. */
+/** Builds the lens's role marks synchronously from a cached whole-note result without calling the backend. */
 export function cachedRoleMarks(blocks: readonly LensBlock[]): LensMark[] {
   const entries = collectSentences(blocks);
   if (entries.length < MIN_ROLE_SENTENCES || entries.length > MAX_ROLE_SENTENCES) return [];
-  const cached = cache.get(cacheKey(entries.map((entry) => entry.sentence.text)));
+  const cached = cache.get(cacheKey(entries.map((entry) => entry.sentence.text), isListNote(blocks)));
   if (!cached) return [];
   return marksFromRoles(entries, cached);
+}
+
+/** The note's sentences, shape and cached role results, as the roles call sees them. */
+export function noteLines(blocks: readonly LensBlock[]): NoteLines {
+  const sentences = collectSentences(blocks);
+  const listed = isListNote(blocks);
+  const results =
+    roleEligibility(blocks) === "ok"
+      ? cache.get(cacheKey(sentences.map((entry) => entry.sentence.text), listed)) ?? null
+      : null;
+  return { sentences, listed, results };
+}
+
+/** The place of `block`'s sentence at `offset`, the next one when `offset` falls between two, or -1 when the block has none. */
+export function placeAt(lines: NoteLines, block: number, offset: number): number {
+  let last = -1;
+  for (let place = 0; place < lines.sentences.length; place++) {
+    const entry = lines.sentences[place];
+    if (entry.block !== block) continue;
+    if (offset <= entry.sentence.end) return place;
+    last = place;
+  }
+  return last;
+}
+
+/** What the lens made of a line, as the feedback file keeps it. */
+export function lineLens(item: LensRoled | undefined): LineLens {
+  return {
+    role: lensDraws(item)?.role ?? null,
+    voted: modelRole(item?.role),
+    agreeing: item?.agreeing ?? 0,
+  };
+}
+
+/** What a lens role mark still standing on a line says of it once the cache no longer holds the note. */
+function standingLens(mark: LensMark | null): LineLens | null {
+  if (mark?.kind !== "role" || mark.role === "picked") return null;
+  const agreeing = mark.certainty === "solid" ? RUNS_PER_VOTE : DOTTED_ROLE_AGREEING;
+  return { role: mark.role, voted: mark.role, agreeing };
+}
+
+/**
+ * The line at `place` of the note `lines` describes, ready to rate. The lens's
+ * view comes from the cached result while it holds the note, otherwise from
+ * `standing`, a role mark the lens gave the line that still stands after edits.
+ */
+export function ratedLine(
+  note: string,
+  lines: NoteLines,
+  place: number,
+  standing: LensMark | null = null,
+): RatedLine {
+  return {
+    note,
+    sentence: lines.sentences[place].sentence.text,
+    place,
+    size: lines.sentences.length,
+    listed: lines.listed,
+    lens: lines.results ? lineLens(lines.results[place]) : standingLens(standing),
+  };
 }
 
 /**
  * Labels whole-note structural roles (main point, cornerstone, key fact) in one
  * gateway call through the shared one-at-a-time queue, cached for the session
- * by the exact list of sentences. Notes outside 5..150 sentences are not sent.
+ * by the exact list of sentences and whether the note is mostly list lines.
+ * Notes outside 5..150 sentences are not sent. The marks are the lens's own,
+ * before the writer's verdicts.
  */
 export async function labelRoles(
   blocks: readonly LensBlock[],
@@ -124,7 +209,8 @@ export async function labelRoles(
   if (roleEligibility(blocks) !== "ok") return [];
   const entries = collectSentences(blocks);
   const texts = entries.map((entry) => entry.sentence.text);
-  const key = cacheKey(texts);
+  const notes = isListNote(blocks);
+  const key = cacheKey(texts, notes);
 
   const existing = cache.get(key);
   if (existing) return marksFromRoles(entries, existing);
@@ -134,7 +220,7 @@ export async function labelRoles(
   try {
     await inTurn(async () => {
       if (options?.signal?.aborted || cache.has(key)) return;
-      const results = await invoke<LensRoled[]>("lens_roles", { sentences: texts });
+      const results = await invoke<LensRoled[]>("lens_roles", { sentences: texts, notes });
       remember(key, results);
     });
   } catch (error) {

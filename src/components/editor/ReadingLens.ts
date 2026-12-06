@@ -2,7 +2,8 @@ import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { blockFromTextblock, offsetFor } from "../../lib/agent/lens/docBlocks";
+import { blockFromTextblock, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
+import { shownRole, verdictFor } from "../../lib/agent/lens/feedback";
 import type { LensMark } from "../../lib/agent/lens/types";
 
 export interface PositionedMark {
@@ -20,6 +21,13 @@ export interface ReadingLensState {
   marks: PositionedMark[];
   decorations: DecorationSet;
   roleSnapshots: (RoleSnapshot | null)[];
+  /**
+   * Role marks the lens gave that the writer turned off. They follow edits
+   * exactly as drawn role marks do, so withdrawing the verdict can draw them
+   * again, but are never drawn, counted or clicked.
+   */
+  turnedOff: PositionedMark[];
+  turnedOffSnapshots: (RoleSnapshot | null)[];
 }
 
 export type MarkClickHandler = (
@@ -27,12 +35,17 @@ export type MarkClickHandler = (
   coords: { x: number; y: number },
 ) => void;
 
+export type LineClickHandler = (pos: number, coords: { x: number; y: number }) => void;
+
 export interface ReadingLensPluginOptions {
   onMarkClick?: MarkClickHandler;
+  /** Called on ⌥-click anywhere in the note, marked or not, in place of `onMarkClick`. */
+  onAltClick?: LineClickHandler;
 }
 
 interface ReadingLensMeta {
   marks?: PositionedMark[];
+  turnedOff?: PositionedMark[];
   onMarkClick?: MarkClickHandler | null;
 }
 
@@ -115,7 +128,7 @@ function mapMarks(
   marks: readonly PositionedMark[],
   snapshots: readonly (RoleSnapshot | null)[],
   tr: Transaction,
-): { marks: PositionedMark[]; roleSnapshots: (RoleSnapshot | null)[]; dropped: boolean } {
+): { marks: PositionedMark[]; snapshots: (RoleSnapshot | null)[]; dropped: boolean } {
   const mapped: PositionedMark[] = [];
   const nextSnapshots: (RoleSnapshot | null)[] = [];
   let dropped = false;
@@ -136,7 +149,7 @@ function mapMarks(
     mapped.push({ ...entry, from, to });
     nextSnapshots.push(snapshot);
   }
-  return { marks: mapped, roleSnapshots: nextSnapshots, dropped };
+  return { marks: mapped, snapshots: nextSnapshots, dropped };
 }
 
 /** Returns all reading-lens marks covering `pos`, ranked highest first. */
@@ -154,11 +167,58 @@ export function lensMarkAt(state: EditorState, pos: number): PositionedMark | nu
   return lensMarksAt(state, pos)[0] ?? null;
 }
 
-/** Returns all surviving whole-note role marks currently mapped in plugin state. */
+/** Returns all surviving whole-note role marks currently drawn, the writer's picks included. */
 export function readingLensRoleMarks(state: EditorState): PositionedMark[] {
   const pluginState = readingLensKey.getState(state);
   if (!pluginState?.marks.length) return [];
   return pluginState.marks.filter((entry) => entry.mark.kind === "role");
+}
+
+/** The role marks the lens gave this note that still stand after edits, drawn or turned off, without the writer's picks. */
+export function standingLensRoles(state: EditorState): PositionedMark[] {
+  const pluginState = readingLensKey.getState(state);
+  if (!pluginState) return [];
+  const drawn = pluginState.marks.filter(
+    (entry) => entry.mark.kind === "role" && entry.mark.role !== "picked",
+  );
+  return [...drawn, ...pluginState.turnedOff];
+}
+
+/**
+ * Splits the lens's role marks into what draws and what the writer turned off,
+ * by the writer's verdict on each sentence of `blocks`, the prose of the doc
+ * the marks are positioned in. A line the writer wants that the lens left
+ * unmarked draws as a solid pick. A lens mark that covers no whole sentence
+ * keeps drawing.
+ */
+export function drawnRoles(
+  blocks: readonly DocLensBlock[],
+  lens: readonly PositionedMark[],
+): { drawn: PositionedMark[]; turnedOff: PositionedMark[] } {
+  const unmatched = new Map(lens.map((entry) => [`${entry.from}:${entry.to}`, entry]));
+  const drawn: PositionedMark[] = [];
+  const turnedOff: PositionedMark[] = [];
+  blocks.forEach((block, index) => {
+    for (const sentence of block.sentences) {
+      const from = posFor(block, sentence.start);
+      const to = posFor(block, sentence.end);
+      const key = `${from}:${to}`;
+      const lensMark = unmatched.get(key) ?? null;
+      unmatched.delete(key);
+      const lensRole =
+        lensMark?.mark.kind === "role" && lensMark.mark.role !== "picked" ? lensMark.mark.role : null;
+      const role = shownRole(lensRole, verdictFor(sentence.text));
+      if (role === "picked") {
+        const { start, end } = sentence;
+        drawn.push({ from, to, mark: { kind: "role", block: index, start, end, role, certainty: "solid" } });
+      } else if (role && lensMark) {
+        drawn.push(lensMark);
+      } else if (lensMark) {
+        turnedOff.push(lensMark);
+      }
+    }
+  });
+  return { drawn: [...drawn, ...unmatched.values()], turnedOff };
 }
 
 /** Creates the ProseMirror plugin that draws reading-lens inline decorations on the note. */
@@ -166,11 +226,18 @@ export function createReadingLensPlugin(
   options: ReadingLensPluginOptions = {},
 ): Plugin<ReadingLensState> {
   let onMarkClick: MarkClickHandler | undefined = options.onMarkClick;
+  const { onAltClick } = options;
 
   return new Plugin<ReadingLensState>({
     key: readingLensKey,
     state: {
-      init: () => ({ marks: [], decorations: DecorationSet.empty, roleSnapshots: [] }),
+      init: () => ({
+        marks: [],
+        decorations: DecorationSet.empty,
+        roleSnapshots: [],
+        turnedOff: [],
+        turnedOffSnapshots: [],
+      }),
       apply(tr, previous) {
         const meta = tr.getMeta(readingLensKey) as ReadingLensMeta | undefined;
         if (meta && "onMarkClick" in meta) {
@@ -178,21 +245,28 @@ export function createReadingLensPlugin(
         }
         if (meta?.marks !== undefined) {
           const marks = validMarksForDoc(tr.doc, meta.marks);
-          const roleSnapshots = marks.map((entry) => snapshotRole(tr.doc, entry));
-          return { marks, decorations: buildDecorations(tr.doc, marks), roleSnapshots };
+          const turnedOff = validMarksForDoc(tr.doc, meta.turnedOff ?? []);
+          return {
+            marks,
+            decorations: buildDecorations(tr.doc, marks),
+            roleSnapshots: marks.map((entry) => snapshotRole(tr.doc, entry)),
+            turnedOff,
+            turnedOffSnapshots: turnedOff.map((entry) => snapshotRole(tr.doc, entry)),
+          };
         }
-        if (!tr.docChanged || !previous.marks.length) return previous;
-        const { marks, roleSnapshots, dropped } = mapMarks(
-          previous.marks,
-          previous.roleSnapshots,
-          tr,
-        );
+        if (!tr.docChanged || (!previous.marks.length && !previous.turnedOff.length)) {
+          return previous;
+        }
+        const drawn = mapMarks(previous.marks, previous.roleSnapshots, tr);
+        const off = mapMarks(previous.turnedOff, previous.turnedOffSnapshots, tr);
         return {
-          marks,
-          roleSnapshots,
-          decorations: dropped
-            ? buildDecorations(tr.doc, marks)
+          marks: drawn.marks,
+          roleSnapshots: drawn.snapshots,
+          decorations: drawn.dropped
+            ? buildDecorations(tr.doc, drawn.marks)
             : previous.decorations.map(tr.mapping, tr.doc),
+          turnedOff: off.marks,
+          turnedOffSnapshots: off.snapshots,
         };
       },
     },
@@ -205,9 +279,14 @@ export function createReadingLensPlugin(
         if (event.target instanceof Element && event.target.closest("a, button")) {
           return false;
         }
+        const coords = { x: event.clientX, y: event.clientY };
+        if (event.altKey && onAltClick) {
+          onAltClick(pos, coords);
+          return false;
+        }
         const hit = lensMarkAt(view.state, pos);
         if (hit) {
-          onMarkClick?.(hit, { x: event.clientX, y: event.clientY });
+          onMarkClick?.(hit, coords);
         }
         return false;
       },
@@ -215,10 +294,16 @@ export function createReadingLensPlugin(
   });
 }
 
-/** Replaces the marks currently drawn by the reading-lens plugin without touching undo history. */
-export function setReadingLensMarks(editor: Editor, marks: PositionedMark[]): void {
+/**
+ * Replaces the marks drawn by the reading-lens plugin, and the lens's role
+ * marks the writer turned off, without touching undo history.
+ */
+export function setReadingLensMarks(
+  editor: Editor,
+  marks: PositionedMark[],
+  turnedOff: PositionedMark[] = [],
+): void {
   if (editor.isDestroyed || !readingLensKey.getState(editor.state)) return;
-  editor.view.dispatch(
-    editor.state.tr.setMeta(readingLensKey, { marks }).setMeta("addToHistory", false),
-  );
+  const meta: ReadingLensMeta = { marks, turnedOff };
+  editor.view.dispatch(editor.state.tr.setMeta(readingLensKey, meta).setMeta("addToHistory", false));
 }

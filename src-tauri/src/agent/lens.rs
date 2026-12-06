@@ -3,10 +3,13 @@
 //! model and returns the per-sentence consensus vote.
 
 use super::engineroom::{self, auth, client::{self, Turn}};
+use super::lens_filter;
 use super::lens_model::{self, NUM_CLASSES};
+use super::profile;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 const MAX_SENTENCES: usize = 12;
@@ -44,6 +47,9 @@ const RESEARCH_LABELS: [&str; 8] = [
 ];
 
 const ROLES_SYSTEM: &str = include_str!("lens_prompts/roles.txt");
+/// Asked of a note that is mostly list lines: notes from a meeting, carried by what came out of it for their writer.
+const ROLES_NOTES_SYSTEM: &str = include_str!("lens_prompts/roles_notes.txt");
+const READER_SLOT: &str = "{reader}";
 
 const PROMPT_ROLES: [&str; 4] = ["main", "cornerstone", "key_fact", "supporting"];
 
@@ -113,6 +119,8 @@ pub struct LensRoled {
     pub role: Option<String>,
     /// How many of the three runs gave `role` (2 or 3 when assigned, 0 otherwise).
     pub agreeing: u8,
+    /// The filter turned the line down: `role` is what the vote settled, but it isn't drawn.
+    pub dropped: bool,
 }
 
 fn system_prompt(vocabulary: Vocabulary) -> &'static str {
@@ -150,6 +158,19 @@ fn user_message(sentences: &[String], context: &[String]) -> String {
     } else {
         format!("Text just before, for context only:\n{context_joined}\n\nLabel these sentences:\n{numbered}")
     }
+}
+
+/// The roles prompt for a note. `reader` is the writer's name from their profile, empty when they gave none.
+fn roles_system(notes: bool, reader: &str) -> Cow<'static, str> {
+    if !notes {
+        return Cow::Borrowed(ROLES_SYSTEM);
+    }
+    let reader = if reader.is_empty() {
+        "The reader wrote the document.".to_owned()
+    } else {
+        format!("The reader is {reader}, who wrote the document. A sentence that names them means the reader.")
+    };
+    Cow::Owned(ROLES_NOTES_SYSTEM.replace(READER_SLOT, &reader))
 }
 
 fn roles_user_message(sentences: &[String]) -> String {
@@ -474,10 +495,12 @@ fn vote_roles(runs: &[Vec<Option<String>>], count: usize) -> Vec<LensRoled> {
                 Some((role, agreeing)) => LensRoled {
                     role: Some(role.to_owned()),
                     agreeing,
+                    dropped: false,
                 },
                 None => LensRoled {
                     role: None,
                     agreeing: 0,
+                    dropped: false,
                 },
             }
         })
@@ -496,11 +519,25 @@ fn vote_roles(runs: &[Vec<Option<String>>], count: usize) -> Vec<LensRoled> {
             results[index] = LensRoled {
                 role: None,
                 agreeing: 0,
+                dropped: false,
             };
         }
     }
 
     results
+}
+
+/// On notes from a meeting, marks each line the vote gave a role that the
+/// filter turns down. Prose notes are never filtered.
+fn filter_roles(mut roled: Vec<LensRoled>, sentences: &[String], notes: bool, reader: &str) -> Vec<LensRoled> {
+    if !notes {
+        return roled;
+    }
+    let size = sentences.len();
+    for (place, (line, sentence)) in roled.iter_mut().zip(sentences).enumerate() {
+        line.dropped = line.role.is_some() && !lens_filter::keeps(sentence, place, size, reader);
+    }
+    roled
 }
 
 enum PassOutcome {
@@ -750,6 +787,7 @@ pub async fn lens_label(
 pub async fn lens_roles(
     app: tauri::AppHandle,
     sentences: Vec<String>,
+    notes: bool,
 ) -> Result<Vec<LensRoled>, String> {
     validate_roles_request(&sentences)?;
     if sentences.is_empty() {
@@ -758,17 +796,19 @@ pub async fn lens_roles(
 
     let user = roles_user_message(&sentences);
     let count = sentences.len();
+    let reader = if notes { profile::name(&app).await } else { String::new() };
 
-    run_three_passes(
+    let roled = run_three_passes(
         &app,
-        ROLES_SYSTEM,
+        &roles_system(notes, &reader),
         user,
         count,
         "The labelling model didn't return readable roles.",
         |reply| parse_roles_reply(reply, count),
         vote_roles,
     )
-    .await
+    .await?;
+    Ok(filter_roles(roled, &sentences, notes, &reader))
 }
 
 #[cfg(test)]
@@ -1218,8 +1258,8 @@ mod tests {
             run([Some("main"), Some("cornerstone"), Some("key_fact"), Some("cornerstone"), Some("supporting"), Some("key_fact"), None]),
             run([None, Some("supporting"), Some("key_fact"), None, Some("supporting"), None, Some("supporting")]),
         ];
-        let kept = |role: &str, agreeing| LensRoled { role: Some(role.into()), agreeing };
-        let none = LensRoled { role: None, agreeing: 0 };
+        let kept = |role: &str, agreeing| LensRoled { role: Some(role.into()), agreeing, dropped: false };
+        let none = LensRoled { role: None, agreeing: 0, dropped: false };
         assert_eq!(
             vote_roles(&runs, 7),
             vec![
@@ -1258,10 +1298,10 @@ mod tests {
         assert_eq!(
             vote_roles(&runs, 4),
             vec![
-                LensRoled { role: Some("main".into()), agreeing: 2 },
-                LensRoled { role: None, agreeing: 0 },
-                LensRoled { role: Some("main".into()), agreeing: 3 },
-                LensRoled { role: None, agreeing: 0 },
+                LensRoled { role: Some("main".into()), agreeing: 2, dropped: false },
+                LensRoled { role: None, agreeing: 0, dropped: false },
+                LensRoled { role: Some("main".into()), agreeing: 3, dropped: false },
+                LensRoled { role: None, agreeing: 0, dropped: false },
             ]
         );
     }
@@ -1288,9 +1328,9 @@ mod tests {
         assert_eq!(
             partial,
             vec![
-                LensRoled { role: Some("main".into()), agreeing: 2 },
-                LensRoled { role: Some("cornerstone".into()), agreeing: 2 },
-                LensRoled { role: Some("key_fact".into()), agreeing: 2 },
+                LensRoled { role: Some("main".into()), agreeing: 2, dropped: false },
+                LensRoled { role: Some("cornerstone".into()), agreeing: 2, dropped: false },
+                LensRoled { role: Some("key_fact".into()), agreeing: 2, dropped: false },
             ]
         );
 
@@ -1305,6 +1345,61 @@ mod tests {
             vote_roles,
         );
         assert_eq!(failed.unwrap_err(), "Engine Room is busy (429).");
+    }
+
+    #[test]
+    fn roles_prompt_follows_the_note_shape_and_names_the_reader_only_in_notes() {
+        assert_eq!(roles_system(false, "Ana Ruiz"), ROLES_SYSTEM);
+
+        let named = roles_system(true, "Ana Ruiz");
+        assert!(named.contains("The reader is Ana Ruiz, who wrote the document."));
+        assert!(!named.contains(READER_SLOT));
+
+        let unnamed = roles_system(true, "");
+        assert!(unnamed.contains("The reader wrote the document."));
+        assert!(!unnamed.contains(READER_SLOT));
+        assert!(!unnamed.contains("The reader is"));
+    }
+
+    #[test]
+    fn the_filter_drops_unwanted_lines_of_notes_only_where_the_vote_gave_a_role() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            sentence: String,
+            reader: String,
+            probability: f64,
+        }
+        #[derive(serde::Deserialize)]
+        struct Weights {
+            keep_at: f64,
+            parity: Vec<Case>,
+        }
+        // The script's own lines and numbers, as one note read by the writer they name.
+        let weights: Weights = serde_json::from_str(include_str!("lens_filter.json")).unwrap();
+        let reader = "Sam Okafor";
+        let named: Vec<usize> = (0..weights.parity.len()).filter(|&place| weights.parity[place].reader == reader).collect();
+        let kept = *named.iter().find(|&&place| weights.parity[place].probability >= weights.keep_at).unwrap();
+        let turned_down = *named.iter().find(|&&place| weights.parity[place].probability < weights.keep_at).unwrap();
+        let unmarked = *named.iter().rfind(|&&place| weights.parity[place].probability < weights.keep_at).unwrap();
+        assert_ne!(turned_down, unmarked);
+
+        let sentences: Vec<String> = weights.parity.iter().map(|case| case.sentence.clone()).collect();
+        let voted: Vec<LensRoled> = (0..sentences.len())
+            .map(|place| LensRoled {
+                role: (place != unmarked).then(|| "key_fact".to_owned()),
+                agreeing: if place == unmarked { 0 } else { 2 },
+                dropped: false,
+            })
+            .collect();
+
+        let notes = filter_roles(voted.clone(), &sentences, true, reader);
+        assert!(!notes[kept].dropped, "{:?} is kept", sentences[kept]);
+        assert!(notes[turned_down].dropped, "{:?} is dropped", sentences[turned_down]);
+        assert_eq!(notes[turned_down].role.as_deref(), Some("key_fact"), "the vote's role stays beside the drop");
+        assert_eq!(notes[turned_down].agreeing, 2);
+        assert!(!notes[unmarked].dropped, "a line with no role is never dropped");
+
+        assert_eq!(filter_roles(voted.clone(), &sentences, false, reader), voted, "prose is never filtered");
     }
 
     #[test]

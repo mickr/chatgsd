@@ -12,7 +12,11 @@ export type LensLabel =
   | "question"
   | "padding";
 
-export type LensRole = "main" | "cornerstone" | "key_fact";
+/** A role the lens itself gives a line. */
+export type LensModelRole = "main" | "cornerstone" | "key_fact";
+
+/** A role mark's role: the lens's, or `picked`, a line the writer marked that the lens did not. */
+export type LensRole = LensModelRole | "picked";
 
 export type LensSettledBy = "vote" | "model";
 
@@ -20,6 +24,8 @@ export type LensSettledBy = "vote" | "model";
 export interface LensBlock {
   text: string;
   sentences: LensSentence[];
+  /** The block sits in a list item. */
+  listed?: boolean;
 }
 
 /** Offsets are UTF-16 offsets into the block's text. */

@@ -1,17 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sentencesIn } from "./blocks";
+import { resetLineVerdicts } from "./feedback";
 import { clearMeaningCache, labelBlocks } from "./meaning";
 import {
   cachedRoleMarks,
+  hasCachedRoles,
   clearRolesCache,
   labelRoles,
+  noteLines,
+  placeAt,
+  ratedLine,
   roleEligibility,
   type LensRoled,
 } from "./roles";
-import type { LensBlock } from "./types";
+import type { LensBlock, LensMark, LensRole } from "./types";
 
-const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+const { invoke, feedback } = vi.hoisted(() => ({ invoke: vi.fn(), feedback: vi.fn() }));
+// The writer's ratings are a local file, apart from the labelling calls these tests count.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (command: string, ...rest: unknown[]) =>
+    command.startsWith("lens_feedback_") ? feedback(command, ...rest) : invoke(command, ...rest),
+}));
 
 function blockWithSentences(count: number, prefix: string): LensBlock {
   const text = Array.from(
@@ -21,10 +30,19 @@ function blockWithSentences(count: number, prefix: string): LensBlock {
   return { text, sentences: sentencesIn(text) };
 }
 
+function verdictsOnFile(verdicts: Record<string, boolean>) {
+  feedback.mockImplementation(async (command: string) =>
+    command === "lens_feedback_verdicts" ? verdicts : undefined,
+  );
+}
+
 beforeEach(() => {
   invoke.mockReset();
+  feedback.mockReset();
+  verdictsOnFile({});
   clearRolesCache();
   clearMeaningCache();
+  resetLineVerdicts();
 });
 
 describe("roleEligibility", () => {
@@ -43,12 +61,12 @@ describe("labelRoles", () => {
       blockWithSentences(3, "Body"),
     ];
     const results: LensRoled[] = [
-      { role: null, agreeing: 0 },
-      { role: "main", agreeing: 3 },
-      { role: "supporting", agreeing: 3 },
-      { role: "cornerstone", agreeing: 2 },
-      { role: "key_fact", agreeing: 3 },
-      { role: "unknown_role", agreeing: 3 },
+      { role: null, agreeing: 0, dropped: false },
+      { role: "main", agreeing: 3, dropped: false },
+      { role: "supporting", agreeing: 3, dropped: false },
+      { role: "cornerstone", agreeing: 2, dropped: false },
+      { role: "key_fact", agreeing: 3, dropped: false },
+      { role: "unknown_role", agreeing: 3, dropped: false },
     ];
     invoke.mockResolvedValueOnce(results);
 
@@ -63,6 +81,7 @@ describe("labelRoles", () => {
         "Body sentence number 2 has words.",
         "Body sentence number 3 has words.",
       ],
+      notes: false,
     });
 
     expect(marks).toEqual([
@@ -136,6 +155,28 @@ describe("labelRoles", () => {
     expect(meaningMarks).toHaveLength(5);
   });
 
+  it("asks about a note that is mostly list lines as notes, and about prose as prose", async () => {
+    const listed = (prefix: string): LensBlock => ({ ...blockWithSentences(2, prefix), listed: true });
+    invoke.mockResolvedValue([]);
+
+    await labelRoles([listed("One"), listed("Two"), blockWithSentences(2, "Aside")]);
+    await labelRoles([listed("One"), blockWithSentences(2, "Two"), blockWithSentences(2, "Aside")]);
+
+    expect(invoke.mock.calls.map(([, args]) => (args as { notes: boolean }).notes)).toEqual([true, false]);
+  });
+
+  it("keeps a note's answer as notes apart from the same sentences as prose", async () => {
+    const prose = [blockWithSentences(5, "Same")];
+    const notes = prose.map((block) => ({ ...block, listed: true }));
+    invoke.mockResolvedValueOnce([{ role: "main", agreeing: 3 }]);
+
+    await labelRoles(prose);
+
+    expect(hasCachedRoles(prose)).toBe(true);
+    expect(hasCachedRoles(notes)).toBe(false);
+    expect(cachedRoleMarks(notes)).toEqual([]);
+  });
+
   it("reports gateway errors via onError unless aborted", async () => {
     invoke.mockRejectedValueOnce("Engine Room is busy (429).");
     const onError = vi.fn();
@@ -151,5 +192,113 @@ describe("labelRoles", () => {
     await labelRoles(blocks, { signal: controller.signal, onError: onAbortedError });
     expect(onAbortedError).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("role marks and the writer's verdicts", () => {
+  const line = (n: number) => `Line sentence number ${n} has words.`;
+  const drawn = (block: LensBlock, marks: LensMark[]) =>
+    marks.map((mark) => mark.kind === "role" && [block.text.slice(mark.start, mark.end), mark.role, mark.certainty]);
+
+  it("are the lens's own, nothing on a line the filter dropped, whatever the writer rated and without reading their verdicts", async () => {
+    const block = blockWithSentences(5, "Line");
+    verdictsOnFile({ [line(2)]: false, [line(4)]: true, [line(5)]: true });
+    invoke.mockResolvedValueOnce([
+      { role: "main", agreeing: 3, dropped: false },
+      { role: "key_fact", agreeing: 3, dropped: false },
+      { role: "key_fact", agreeing: 2, dropped: true },
+      { role: null, agreeing: 0, dropped: false },
+      { role: "cornerstone", agreeing: 2, dropped: true },
+    ]);
+
+    const marks = await labelRoles([block]);
+
+    const lensOwn = [
+      [line(1), "main", "solid"],
+      [line(2), "key_fact", "solid"],
+    ];
+    expect(drawn(block, marks)).toEqual(lensOwn);
+    expect(drawn(block, cachedRoleMarks([block]))).toEqual(lensOwn);
+    expect(feedback).not.toHaveBeenCalled();
+  });
+
+  it("describes a line as the roles call sees it, with the lens's view only while the cache holds the exact note", async () => {
+    const blocks = [
+      { ...blockWithSentences(3, "One"), listed: true },
+      { ...blockWithSentences(3, "Two"), listed: true },
+    ];
+    expect(noteLines(blocks).results).toBeNull();
+    expect(ratedLine("notes/a.md", noteLines(blocks), 0).lens).toBeNull();
+
+    invoke.mockResolvedValueOnce([
+      { role: null, agreeing: 0, dropped: false },
+      { role: "main", agreeing: 3, dropped: false },
+      { role: null, agreeing: 0, dropped: false },
+      { role: null, agreeing: 0, dropped: false },
+      { role: "key_fact", agreeing: 2, dropped: true },
+      { role: null, agreeing: 0, dropped: false },
+    ]);
+    await labelRoles(blocks);
+    const lines = noteLines(blocks);
+    const place = placeAt(lines, 1, blocks[1].sentences[1].start);
+
+    expect(place).toBe(4);
+    expect(ratedLine("notes/a.md", lines, place)).toEqual({
+      note: "notes/a.md",
+      sentence: "Two sentence number 2 has words.",
+      place: 4,
+      size: 6,
+      listed: true,
+      lens: { role: null, voted: "key_fact", agreeing: 2 },
+    });
+    expect(ratedLine("notes/a.md", lines, 1).lens).toEqual({ role: "main", voted: "main", agreeing: 3 });
+    expect(ratedLine("notes/a.md", lines, 0).lens).toEqual({ role: null, voted: null, agreeing: 0 });
+
+    // Between two sentences is the next one, past the last is the last, and a block with none has no line.
+    expect(placeAt(lines, 0, blocks[0].sentences[0].end + 1)).toBe(1);
+    expect(placeAt(lines, 0, blocks[0].text.length + 5)).toBe(2);
+    expect(placeAt(lines, 7, 0)).toBe(-1);
+
+    const edited = [blocks[0], { ...blockWithSentences(3, "Changed"), listed: true }];
+    expect(noteLines(edited).results).toBeNull();
+  });
+
+  it("takes the lens's view from a role mark still standing on the line once the cache no longer holds the note", async () => {
+    const blocks = [blockWithSentences(5, "Kept")];
+    invoke.mockResolvedValueOnce([
+      { role: "key_fact", agreeing: 2, dropped: false },
+      { role: null, agreeing: 0, dropped: false },
+      { role: null, agreeing: 0, dropped: false },
+      { role: null, agreeing: 0, dropped: false },
+      { role: null, agreeing: 0, dropped: false },
+    ]);
+    await labelRoles(blocks);
+    const roleMark = (role: LensRole, certainty: "solid" | "dotted"): LensMark => ({
+      kind: "role",
+      block: 0,
+      start: 0,
+      end: 10,
+      role,
+      certainty,
+    });
+    const meaningMark: LensMark = { kind: "meaning", block: 0, start: 0, end: 10, label: "claim", certainty: "solid" };
+
+    // While the cache holds the note, its result wins over whatever stands.
+    expect(ratedLine("n.md", noteLines(blocks), 0, roleMark("main", "solid")).lens).toEqual({
+      role: "key_fact",
+      voted: "key_fact",
+      agreeing: 2,
+    });
+
+    const stale = noteLines([blockWithSentences(5, "Edited")]);
+    expect(ratedLine("n.md", stale, 0, roleMark("main", "solid")).lens).toEqual({ role: "main", voted: "main", agreeing: 3 });
+    expect(ratedLine("n.md", stale, 0, roleMark("cornerstone", "dotted")).lens).toEqual({
+      role: "cornerstone",
+      voted: "cornerstone",
+      agreeing: 2,
+    });
+    expect(ratedLine("n.md", stale, 0, roleMark("picked", "solid")).lens).toBeNull();
+    expect(ratedLine("n.md", stale, 0, meaningMark).lens).toBeNull();
+    expect(ratedLine("n.md", stale, 0).lens).toBeNull();
   });
 });

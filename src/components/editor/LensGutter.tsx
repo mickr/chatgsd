@@ -60,7 +60,7 @@ interface MeasuredMark {
   localBottom: number;
 }
 
-const ROLE_ORDER: readonly LensRole[] = ["main", "cornerstone", "key_fact"];
+const ROLE_ORDER: readonly LensRole[] = ["main", "cornerstone", "key_fact", "picked"];
 
 interface LineBucket {
   top: number;

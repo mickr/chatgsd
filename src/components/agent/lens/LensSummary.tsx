@@ -1,11 +1,13 @@
+import type { LineVerdict } from "../../../lib/agent/lens/feedback";
 import type { RoleEligibility } from "../../../lib/agent/lens/roles";
 import type { LensLabel, LensRole } from "../../../lib/agent/lens/types";
+import { LensThumbs } from "./LensThumbs";
 
 export interface LensCounts {
   missing: number;
   unknown: number;
   found: number;
-  /** Whole-note role marks (both solid and dotted counted), keyed by role. */
+  /** Whole-note role marks (both solid and dotted counted), keyed by role, the writer's picks included. */
   roles?: Partial<Record<LensRole, number>>;
   /** Solid meaning marks only, keyed by label. */
   meaning: Partial<Record<LensLabel, number>>;
@@ -14,6 +16,12 @@ export interface LensCounts {
 }
 
 export type MeaningStatus = "off" | "loading" | "ready" | { error: string };
+
+/** The writer's thumb on the note's role marks. */
+export interface MarksRatingControl {
+  verdict: LineVerdict | null;
+  onRate: (verdict: LineVerdict | null) => void;
+}
 
 const MEANING_ORDER: readonly LensLabel[] = [
   "concluded",
@@ -41,6 +49,8 @@ const MEANING_NOUNS: Record<LensLabel, [singular: string, plural: string]> = {
   padding: ["padding sentence", "padding sentences"],
 };
 
+const NONE_MARKED = "no lines marked";
+
 function plural(count: number, singular: string, pluralForm: string): string {
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
@@ -60,6 +70,10 @@ export function summaryParts(counts: LensCounts): string[] {
   const keyFacts = counts.roles?.key_fact ?? 0;
   if (keyFacts > 0) {
     parts.push(plural(keyFacts, "key fact", "key facts"));
+  }
+  const picked = counts.roles?.picked ?? 0;
+  if (picked > 0) {
+    parts.push(plural(picked, "line you marked", "lines you marked"));
   }
   if (counts.missing > 0) {
     parts.push(
@@ -90,6 +104,7 @@ export function LensSummary({
   labelsAllowed,
   engineRoomReady,
   localReady = false,
+  rating,
   onEnableLabels,
 }: {
   counts: LensCounts;
@@ -99,9 +114,13 @@ export function LensSummary({
   labelsAllowed: boolean;
   engineRoomReady: boolean;
   localReady?: boolean;
+  /** Present when the note has role results to rate. */
+  rating?: MarksRatingControl;
   onEnableLabels: () => void;
 }) {
-  const parts = summaryParts(counts);
+  const roleMarks = Object.values(counts.roles ?? {}).reduce((total, count) => total + count, 0);
+  // Thumbs with nothing beside them rate nothing the writer can see, so say what the lens found.
+  const parts = rating && roleMarks === 0 ? [NONE_MARKED, ...summaryParts(counts)] : summaryParts(counts);
   const canLabel = counts.sentences >= 3;
   const labellerReady = engineRoomReady || localReady;
   const showSignedOut = canLabel && !labellerReady;
@@ -111,7 +130,7 @@ export function LensSummary({
   const meaningError = typeof meaning === "object" ? meaning.error : null;
   const error = meaningError ?? rolesError ?? null;
 
-  if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !showTooLong && !error) {
+  if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !showTooLong && !error && !rating) {
     return null;
   }
 
@@ -140,6 +159,20 @@ export function LensSummary({
       {error && (
         <span className="agent-lens-summary-error" role="status">
           {error}
+        </span>
+      )}
+      {rating && (
+        <span className="agent-lens-summary-rating">
+          {/* A thumbs-down on the whole note doesn't say which line was wrong, so ask for the line. */}
+          {rating.verdict === "unwanted" && (
+            <span>⌥-click a line to say which.</span>
+          )}
+          <LensThumbs
+            verdict={rating.verdict}
+            wantedLabel="These are the right lines"
+            unwantedLabel="These are not the right lines"
+            onRate={rating.onRate}
+          />
         </span>
       )}
     </div>

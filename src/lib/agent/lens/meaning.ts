@@ -72,7 +72,7 @@ function isLensLabel(value: string | null | undefined): value is LensLabel {
   return typeof value === "string" && VALID_LABELS.has(value as LensLabel);
 }
 
-const RUNS_PER_VOTE = 3;
+export const RUNS_PER_VOTE = 3;
 
 /**
  * The single rule mapping vote agreement to mark certainty: solid when every

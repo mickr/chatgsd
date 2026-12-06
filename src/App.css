@@ -1720,12 +1720,15 @@ table.not-prose th {
   --lens-color-role-main: #b45309;
   --lens-color-role-cornerstone: #0f766e;
   --lens-color-role-key-fact: #3b6ea5;
+  /* A line the writer marked themselves takes their accent. */
+  --lens-color-role-picked: var(--color-accent);
   --lens-role-tint-main: 15%;
   --lens-role-tint-main-dotted: 8%;
   --lens-role-tint-cornerstone: 12%;
   --lens-role-tint-cornerstone-dotted: 6.5%;
   --lens-role-tint-key-fact: 8%;
   --lens-role-tint-key-fact-dotted: 4.5%;
+  --lens-role-tint-picked: 9%;
 }
 .dark .ProseMirror,
 .dark .lens-gutter {
@@ -1738,6 +1741,7 @@ table.not-prose th {
   --lens-role-tint-cornerstone-dotted: 9%;
   --lens-role-tint-key-fact: 11%;
   --lens-role-tint-key-fact-dotted: 6%;
+  --lens-role-tint-picked: 13%;
 }
 .ProseMirror .lens-support-dotted,
 .ProseMirror .lens-reported-dotted {
@@ -1808,7 +1812,8 @@ table.not-prose th {
 .ProseMirror .lens-role-cornerstone-dotted,
 .ProseMirror .lens-role-cornerstone-solid,
 .ProseMirror .lens-role-key_fact-dotted,
-.ProseMirror .lens-role-key_fact-solid {
+.ProseMirror .lens-role-key_fact-solid,
+.ProseMirror .lens-role-picked-solid {
   border-radius: 2px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -1830,6 +1835,9 @@ table.not-prose th {
 }
 .ProseMirror .lens-role-main-solid {
   background-color: color-mix(in srgb, var(--lens-color-role-main) var(--lens-role-tint-main), transparent);
+}
+.ProseMirror .lens-role-picked-solid {
+  background-color: color-mix(in srgb, var(--lens-color-role-picked) var(--lens-role-tint-picked), transparent);
 }
 .ProseMirror .lens-found {
   text-decoration: underline solid;
@@ -1928,6 +1936,9 @@ table.not-prose th {
 .lens-gutter-word-role-key_fact {
   color: var(--lens-color-role-key-fact);
 }
+.lens-gutter-word-role-picked {
+  color: var(--lens-color-role-picked);
+}
 .lens-gutter-word-support,
 .lens-gutter-word-reported {
   color: var(--lens-color-fact);
@@ -1961,7 +1972,8 @@ table.not-prose th {
   padding-left: var(--lens-gutter-width, 96px);
 }
 @media (prefers-reduced-motion: reduce) {
-  .lens-gutter-label {
+  .lens-gutter-label,
+  .agent-lens-thumb {
     transition: none;
   }
 }
@@ -1981,6 +1993,41 @@ table.not-prose th {
 }
 .agent-lens-summary-error {
   color: var(--color-syntax-keyword);
+}
+/* Sits at the end of the bar without making it taller. */
+.agent-lens-summary-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -3px 0 -3px auto;
+}
+.agent-lens-thumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.agent-lens-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.agent-lens-thumb:hover {
+  color: var(--color-text);
+  background: var(--color-bg-muted);
+}
+.agent-lens-thumb[aria-pressed="true"] {
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+.agent-lens-thumb:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 .agent-lens-popover {
   position: fixed;
@@ -2005,10 +2052,25 @@ table.not-prose th {
   gap: 8px;
   margin-top: 6px;
 }
+.agent-lens-popover-rating {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0 -4px;
+}
+.agent-lens-popover-error {
+  color: var(--color-syntax-keyword);
+}
+.agent-lens-popover-hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
 @media print {
   .lens-gutter,
   .agent-lens-summary,
-  .agent-lens-popover {
+  .agent-lens-popover,
+  .agent-lens-thumbs {
     display: none !important;
   }
 }

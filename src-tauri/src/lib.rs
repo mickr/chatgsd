@@ -4035,6 +4035,8 @@ pub fn run() {
             agent::engineroom::auth::engineroom_sign_out,
             agent::lens::lens_label,
             agent::lens::lens_roles,
+            agent::lens_feedback::lens_feedback_record,
+            agent::lens_feedback::lens_feedback_verdicts,
             agent::lens_model::lens_model_status,
             agent::lens_model::lens_model_install,
             agent::lens_model::lens_model_remove,

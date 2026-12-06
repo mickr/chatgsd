@@ -16,6 +16,15 @@ export interface DocLensBlock extends LensBlock {
 }
 
 const SKIP_NODES = new Set(["heading", "codeBlock", "frontmatter", "blockMath"]);
+const LIST_ITEMS = new Set(["listItem", "taskItem"]);
+
+function inListItem(doc: PMNode, pos: number): boolean {
+  const resolved = doc.resolve(pos);
+  for (let depth = resolved.depth; depth > 0; depth--) {
+    if (LIST_ITEMS.has(resolved.node(depth).type.name)) return true;
+  }
+  return false;
+}
 
 /** Extracts one prose textblock at document position `pos`, or null if it has no prose text. */
 export function blockFromTextblock(node: PMNode, pos: number): DocLensBlock | null {
@@ -58,7 +67,7 @@ export function blocksInDoc(doc: PMNode): DocLensBlock[] {
     if (SKIP_NODES.has(node.type.name) || node.type.spec.code) return false;
     if (node.isTextblock) {
       const block = blockFromTextblock(node, pos);
-      if (block) blocks.push(block);
+      if (block) blocks.push({ ...block, listed: inListItem(doc, pos) });
       return false;
     }
     return true;

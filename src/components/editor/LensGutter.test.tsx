@@ -701,4 +701,28 @@ describe("LensGutter", () => {
     expect(buttons[2].textContent).toBe("key fact");
     expect(buttons[2].querySelector(".lens-gutter-word-role-key_fact")?.textContent).toBe("key fact");
   });
+
+  it("labels a line the writer marked as theirs", () => {
+    const text = "Book the room for the offsite. Ana will draft the plan.";
+    const s2 = 1 + text.indexOf("Ana");
+    const { editor, scrollEl } = createEditorInScroll(text, {
+      withPlugin: true,
+      coordsForPos: (pos) => (pos < s2 ? { top: 100, bottom: 120 } : { top: 140, bottom: 160 }),
+    });
+    setReadingLensMarks(editor, [
+      {
+        from: 1,
+        to: s2 - 1,
+        mark: { kind: "role", block: 0, start: 0, end: s2 - 2, role: "picked", certainty: "solid" },
+      },
+    ]);
+
+    act(() => {
+      root.render(<LensGutter editor={editor} onMarkClick={vi.fn()} />);
+    });
+
+    const buttons = [...scrollEl.querySelectorAll<HTMLButtonElement>(".lens-gutter-label")];
+    expect(buttons.map((button) => button.textContent)).toEqual(["yours"]);
+    expect(buttons[0].querySelector(".lens-gutter-word-role-picked")).not.toBeNull();
+  });
 });

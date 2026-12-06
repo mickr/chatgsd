@@ -6,13 +6,17 @@ import { useAgent, type AgentContextValue, type TranscriptItem } from "../../con
 import { DEFAULT_LENS_LABELLER, type LensLabeller } from "../../services/agent";
 import { SOURCE_READS } from "../../lib/agent/citations";
 import { backingMarks } from "../../lib/agent/lens/backing";
+import { blocksInDoc, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
 import {
-  blockFromTextblock,
-  blocksInDoc,
-  offsetFor,
-  posFor,
-  type DocLensBlock,
-} from "../../lib/agent/lens/docBlocks";
+  loadLineVerdicts,
+  onLineVerdictsChange,
+  recordGeneration,
+  recordLine,
+  verdictFor,
+  type LineVerdict,
+  type MarkedLine,
+  type RatedLine,
+} from "../../lib/agent/lens/feedback";
 import {
   cachedMeaningMarks,
   hasUncachedSentences,
@@ -20,6 +24,7 @@ import {
   MIN_REPLY_SENTENCES,
   pickVocabulary,
 } from "../../lib/agent/lens/meaning";
+import { noteLines, placeAt, ratedLine, type NoteLines } from "../../lib/agent/lens/roles";
 import type { LensLabel, LensMark, LensRole } from "../../lib/agent/lens/types";
 import {
   LensSummary,
@@ -32,9 +37,13 @@ import { LensGutter } from "./LensGutter";
 import { NoteLensPopover } from "./NoteLensPopover";
 import {
   createReadingLensPlugin,
+  drawnRoles,
+  lensMarkAt,
   markRank,
   readingLensKey,
+  readingLensRoleMarks,
   setReadingLensMarks,
+  standingLensRoles,
   type PositionedMark,
 } from "./ReadingLens";
 import { useLensRoles } from "./useLensRoles";
@@ -53,11 +62,24 @@ const EMPTY_COUNTS: LensCounts = {
 };
 
 interface PopoverState {
-  mark: LensMark;
+  /** The mark clicked, or null for a line with nothing drawn. */
+  mark: LensMark | null;
   secondaryMark: LensMark | null;
-  sentenceText: string;
+  line: RatedLine;
+  /** The line's range in the doc the popover opened on. Any edit closes the popover. */
+  from: number;
+  to: number;
+  verdict: LineVerdict | null;
+  error: string | null;
   x: number;
   y: number;
+}
+
+/** The writer's thumb on the role marks of one roles pass. */
+interface MarksRating {
+  pass: number;
+  verdict: LineVerdict | null;
+  error: string | null;
 }
 
 function noteMatches(editor: Editor, noteId: string): boolean {
@@ -107,6 +129,10 @@ function countMarks(
   return { missing, unknown, found, roles: byRole, meaning: byLabel, sentences };
 }
 
+function sameCounts(a: LensCounts, b: LensCounts): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function positionMarks(
   blocks: readonly DocLensBlock[],
   marks: readonly LensMark[],
@@ -122,15 +148,57 @@ function positionMarks(
   return positioned;
 }
 
-function sentenceAtPos(doc: PMNode, pos: number): string {
-  const clamped = Math.max(0, Math.min(pos, doc.content.size));
-  const $pos = doc.resolve(clamped);
-  if (!$pos.parent.isTextblock) return "";
-  const block = blockFromTextblock($pos.parent, $pos.before());
-  if (!block) return "";
-  const offset = offsetFor(block, clamped);
-  const sentence = block.sentences.find((entry) => offset >= entry.start && offset <= entry.end);
-  return sentence?.text ?? block.text.trim();
+/** The index in `blocks` of the prose block holding `pos`, or -1. */
+function blockIndexAt(doc: PMNode, blocks: readonly DocLensBlock[], pos: number): number {
+  const $pos = doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
+  if (!$pos.parent.isTextblock) return -1;
+  const start = $pos.start();
+  const end = $pos.end();
+  return blocks.findIndex((block) => block.runs[0].from >= start && block.runs[0].from <= end);
+}
+
+/** The place in `lines` of the line at `pos`, or -1 outside prose. */
+function placeAtPos(
+  doc: PMNode,
+  blocks: readonly DocLensBlock[],
+  lines: NoteLines,
+  pos: number,
+): number {
+  const block = blockIndexAt(doc, blocks, pos);
+  return block < 0 ? -1 : placeAt(lines, block, offsetFor(blocks[block], pos));
+}
+
+/** The highest-ranked meaning mark overlapping `hit`, shown under a role mark's description. */
+function overlappingMeaning(marks: readonly PositionedMark[], hit: PositionedMark): LensMark | null {
+  let best: PositionedMark | null = null;
+  for (const entry of marks) {
+    if (entry.mark.kind !== "meaning" || entry.from >= hit.to || entry.to <= hit.from) continue;
+    if (!best || markRank(entry.mark) > markRank(best.mark)) best = entry;
+  }
+  return best?.mark ?? null;
+}
+
+function roleMarkWithin(roles: readonly PositionedMark[], from: number, to: number): LensMark | null {
+  return roles.find((entry) => entry.from >= from && entry.to <= to)?.mark ?? null;
+}
+
+/**
+ * The popover as the note stands now: the role mark drawn on its line, if any,
+ * the writer's verdict, and `line`, which carries what the lens makes of it.
+ */
+function describedNow(
+  popover: PopoverState,
+  roles: readonly PositionedMark[],
+  line: RatedLine,
+): PopoverState {
+  const mark =
+    popover.mark === null || popover.mark.kind === "role"
+      ? roleMarkWithin(roles, popover.from, popover.to)
+      : popover.mark;
+  const verdict = verdictFor(popover.line.sentence);
+  const sameLens = JSON.stringify(line.lens) === JSON.stringify(popover.line.lens);
+  if (mark === popover.mark && verdict === popover.verdict && sameLens) return popover;
+  return { ...popover, mark, verdict, line: sameLens ? popover.line : line };
 }
 
 function visibleBlockIndices(
@@ -248,6 +316,7 @@ function ActiveNoteReadingLens({
   const [counts, setCounts] = useState<LensCounts>(EMPTY_COUNTS);
   const [meaningStatus, setMeaningStatus] = useState<MeaningStatus>("off");
   const [popover, setPopover] = useState<PopoverState | null>(null);
+  const [marksRating, setMarksRating] = useState<MarksRating | null>(null);
 
   const itemsRef = useRef(conversationItems);
   itemsRef.current = conversationItems;
@@ -258,7 +327,6 @@ function ActiveNoteReadingLens({
   const blocksRef = useRef<DocLensBlock[]>([]);
   const backingRef = useRef<LensMark[]>([]);
   const meaningRef = useRef<LensMark[]>([]);
-  const rolesRef = useRef<PositionedMark[]>([]);
   const docRef = useRef<PMNode | null>(null);
   const loadedForNoteRef = useRef<string | null>(null);
   const lastItemsKeyRef = useRef(itemsKey);
@@ -268,47 +336,86 @@ function ActiveNoteReadingLens({
   const abortRef = useRef<AbortController | null>(null);
 
   const syncCounts = useCallback(() => {
-    setCounts(
-      countMarks(blocksRef.current, backingRef.current, meaningRef.current, rolesRef.current),
-    );
-  }, []);
+    if (editor.isDestroyed) return;
+    const roles = readingLensRoleMarks(editor.state);
+    const next = countMarks(blocksRef.current, backingRef.current, meaningRef.current, roles);
+    setCounts((previous) => (sameCounts(previous, next) ? previous : next));
+  }, [editor]);
 
-  const applyPluginMarks = useCallback(() => {
-    const positioned = [
-      ...positionMarks(blocksRef.current, [
-        ...backingRef.current,
-        ...meaningRef.current,
-      ]),
-      ...rolesRef.current,
-    ];
-    setReadingLensMarks(editor, positioned);
-    syncCounts();
-  }, [editor, syncCounts]);
+  /**
+   * Draws every mark: backing and meaning as computed, and the role marks the
+   * lens gave, from `lensRoles` when a pass just arrived and otherwise from
+   * those still standing in the plugin, after the writer's verdicts.
+   */
+  const applyPluginMarks = useCallback(
+    (lensRoles?: readonly PositionedMark[]) => {
+      if (editor.isDestroyed) return;
+      const doc = editor.state.doc;
+      // Role marks are positioned in the doc as it is now, which `blocksRef` can trail by a debounce.
+      const blocks = docRef.current === doc ? blocksRef.current : blocksInDoc(doc);
+      const roles = drawnRoles(blocks, lensRoles ?? standingLensRoles(editor.state));
+      const positioned = [
+        ...positionMarks(blocksRef.current, [...backingRef.current, ...meaningRef.current]),
+        ...roles.drawn,
+      ];
+      setReadingLensMarks(editor, positioned, roles.turnedOff);
+      syncCounts();
+      const drawn = readingLensRoleMarks(editor.state);
+      const standing = standingLensRoles(editor.state);
+      setPopover((current) => {
+        if (!current) return current;
+        // A roles pass can land while the popover is open, and a rating should record the lens's view as it is then.
+        const lines = noteLines(blocks);
+        const { place, sentence } = current.line;
+        const line =
+          lines.sentences[place]?.sentence.text === sentence
+            ? ratedLine(noteId, lines, place, roleMarkWithin(standing, current.from, current.to))
+            : current.line;
+        return describedNow(current, drawn, line);
+      });
+    },
+    [editor, noteId, syncCounts],
+  );
 
-  const recomputeBacking = useCallback(() => {
-    if (editor.isDestroyed || !noteMatches(editor, noteId)) {
-      blocksRef.current = [];
-      backingRef.current = [];
-      meaningRef.current = [];
-      rolesRef.current = [];
-      docRef.current = null;
-      setReadingLensMarks(editor, []);
-      setCounts(EMPTY_COUNTS);
-      return;
-    }
-    const doc = editor.state.doc;
-    const blocks = blocksInDoc(doc);
-    const backing = backingMarks(blocks, itemsRef.current as TranscriptItem[]);
-    const meaning = canLabelRef.current
-      ? cachedMeaningMarks(blocks, pickVocabulary(doc), labelModeRef.current)
-      : [];
-    blocksRef.current = blocks;
-    backingRef.current = backing;
-    meaningRef.current = meaning;
-    docRef.current = doc;
-    loadedForNoteRef.current = noteId;
-    applyPluginMarks();
-  }, [editor, noteId, applyPluginMarks]);
+  const recomputeBacking = useCallback(
+    (lensRoles?: readonly PositionedMark[]) => {
+      if (editor.isDestroyed || !noteMatches(editor, noteId)) {
+        blocksRef.current = [];
+        backingRef.current = [];
+        meaningRef.current = [];
+        docRef.current = null;
+        setReadingLensMarks(editor, []);
+        setCounts(EMPTY_COUNTS);
+        return;
+      }
+      const doc = editor.state.doc;
+      const blocks = blocksInDoc(doc);
+      const backing = backingMarks(blocks, itemsRef.current as TranscriptItem[]);
+      const meaning = canLabelRef.current
+        ? cachedMeaningMarks(blocks, pickVocabulary(doc), labelModeRef.current)
+        : [];
+      blocksRef.current = blocks;
+      backingRef.current = backing;
+      meaningRef.current = meaning;
+      docRef.current = doc;
+      loadedForNoteRef.current = noteId;
+      applyPluginMarks(lensRoles);
+    },
+    [editor, noteId, applyPluginMarks],
+  );
+
+  /** Redraws on the doc as it is now, loading the note into the lens first when it isn't. */
+  const redraw = useCallback(
+    (lensRoles?: readonly PositionedMark[]) => {
+      if (editor.isDestroyed) return;
+      if (loadedForNoteRef.current === noteId && docRef.current === editor.state.doc) {
+        applyPluginMarks(lensRoles);
+      } else {
+        recomputeBacking(lensRoles);
+      }
+    },
+    [editor, noteId, applyPluginMarks, recomputeBacking],
+  );
 
   const runMeaning = useCallback(() => {
     abortRef.current?.abort();
@@ -379,33 +486,58 @@ function ActiveNoteReadingLens({
     [runMeaning],
   );
 
-  const handleMarkClick = useCallback(
-    (hit: PositionedMark, coords: { x: number; y: number }) => {
-      if (editor.isDestroyed) return;
-      const sentenceText = sentenceAtPos(editor.state.doc, hit.from);
-      let secondaryMark: LensMark | null = null;
-      if (hit.mark.kind === "role") {
-        const marks = readingLensKey.getState(editor.state)?.marks ?? [];
-        let best: PositionedMark | null = null;
-        let bestRank = -1;
-        for (const entry of marks) {
-          if (entry.mark.kind !== "meaning") continue;
-          if (entry.from < hit.to && entry.to > hit.from) {
-            const rank = markRank(entry.mark);
-            if (rank > bestRank) {
-              best = entry;
-              bestRank = rank;
-            }
-          }
-        }
-        secondaryMark = best?.mark ?? null;
-      }
-      setPopover({ mark: hit.mark, secondaryMark, sentenceText, x: coords.x, y: coords.y });
+  const openPopover = useCallback(
+    (pos: number, hit: PositionedMark | null, coords: { x: number; y: number }) => {
+      if (editor.isDestroyed || !noteMatches(editor, noteId)) return;
+      const doc = editor.state.doc;
+      const blocks = docRef.current === doc ? blocksRef.current : blocksInDoc(doc);
+      const lines = noteLines(blocks);
+      const place = placeAtPos(doc, blocks, lines, pos);
+      if (place < 0) return;
+      const { block, sentence } = lines.sentences[place];
+      const from = posFor(blocks[block], sentence.start);
+      const to = posFor(blocks[block], sentence.end);
+      const standing = roleMarkWithin(standingLensRoles(editor.state), from, to);
+      const line = ratedLine(noteId, lines, place, standing);
+      const marks = readingLensKey.getState(editor.state)?.marks ?? [];
+      setPopover({
+        mark: hit?.mark ?? null,
+        secondaryMark: hit?.mark.kind === "role" ? overlappingMeaning(marks, hit) : null,
+        line,
+        from,
+        to,
+        verdict: verdictFor(line.sentence),
+        error: null,
+        x: coords.x,
+        y: coords.y,
+      });
     },
-    [editor],
+    [editor, noteId],
+  );
+
+  const handleMarkClick = useCallback(
+    (hit: PositionedMark, coords: { x: number; y: number }) => openPopover(hit.from, hit, coords),
+    [openPopover],
+  );
+  const handleAltClick = useCallback(
+    (pos: number, coords: { x: number; y: number }) => {
+      if (editor.isDestroyed) return;
+      openPopover(pos, lensMarkAt(editor.state, pos), coords);
+    },
+    [editor, openPopover],
   );
   const clickRef = useRef(handleMarkClick);
   clickRef.current = handleMarkClick;
+  const altClickRef = useRef(handleAltClick);
+  altClickRef.current = handleAltClick;
+
+  // The writer's verdicts decide what role marks draw, so read them as the lens opens.
+  useEffect(() => {
+    void loadLineVerdicts();
+  }, []);
+
+  // Redraw whenever a verdict changes or the saved ones finish loading.
+  useEffect(() => onLineVerdictsChange(() => redraw()), [redraw]);
 
   // Register the ProseMirror plugin while the lens is active; clear and unregister on unmount.
   useEffect(() => {
@@ -413,6 +545,7 @@ function ActiveNoteReadingLens({
     editor.registerPlugin(
       createReadingLensPlugin({
         onMarkClick: (hit, coords) => clickRef.current(hit, coords),
+        onAltClick: (pos, coords) => altClickRef.current(pos, coords),
       }),
     );
     return () => {
@@ -447,6 +580,8 @@ function ActiveNoteReadingLens({
         backingTimerRef.current = null;
         recomputeBacking();
       } else {
+        // The plugin drops a role mark whose sentence was edited, so count what it still draws.
+        syncCounts();
         if (backingTimerRef.current) clearTimeout(backingTimerRef.current);
         backingTimerRef.current = setTimeout(() => {
           backingTimerRef.current = null;
@@ -469,7 +604,7 @@ function ActiveNoteReadingLens({
     };
     // `itemsKey` is handled by the conversation effect below so new reads don't reset doc timers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, noteId, recomputeBacking, scheduleMeaning]);
+  }, [editor, noteId, recomputeBacking, scheduleMeaning, syncCounts]);
 
   // Recompute backing marks immediately when conversation reads or writer messages change.
   useEffect(() => {
@@ -524,22 +659,57 @@ function ActiveNoteReadingLens({
     };
   }, [editor, noteId, canLabel, labeller, modelInstalled, scrollContainerRef, applyPluginMarks, scheduleMeaning]);
 
-  const handleRolesUpdated = useCallback(() => {
-    if (loadedForNoteRef.current === noteId && !editor.isDestroyed) {
-      applyPluginMarks();
-    }
-  }, [editor, noteId, applyPluginMarks]);
-
-  const { eligibility: roleEligibility, error: rolesError } = useLensRoles({
+  const {
+    eligibility: roleEligibility,
+    error: rolesError,
+    pass: rolesPass,
+  } = useLensRoles({
     editor,
     noteId,
     canLabel: canLabelRoles,
-    rolesRef,
     noteMatches,
     positionMarks,
-    onRolesUpdated: handleRolesUpdated,
-    onSurvivingRolesDropped: syncCounts,
+    onLensRoles: redraw,
   });
+
+  /** Records the writer's verdict on the popover's line. What draws follows through `onLineVerdictsChange`. */
+  const rateLine = useCallback((open: PopoverState, verdict: LineVerdict | null) => {
+    // The popover's line is rebuilt when a roles pass lands, so its place in the doc says whether it is still this one.
+    const showError = (error: string | null) =>
+      setPopover((current) => (current?.from === open.from ? { ...current, error } : current));
+    showError(null);
+    void recordLine(open.line, verdict).then((error) => {
+      if (error !== null) showError(error);
+    });
+  }, []);
+
+  const rateMarks = useCallback(
+    (verdict: LineVerdict | null) => {
+      if (rolesPass === null || editor.isDestroyed) return;
+      const doc = editor.state.doc;
+      const blocks = blocksInDoc(doc);
+      const lines = noteLines(blocks);
+      const marked: MarkedLine[] = readingLensRoleMarks(editor.state).flatMap((entry) => {
+        if (entry.mark.kind !== "role") return [];
+        const place = placeAtPos(doc, blocks, lines, entry.from);
+        if (place < 0) return [];
+        return [{ sentence: lines.sentences[place].sentence.text, place, role: entry.mark.role }];
+      });
+      const previous = marksRating?.pass === rolesPass ? marksRating.verdict : null;
+      setMarksRating({ pass: rolesPass, verdict, error: null });
+      const rated = { note: noteId, size: lines.sentences.length, listed: lines.listed, marked };
+      void recordGeneration(rated, verdict).then((error) => {
+        if (error === null) return;
+        setMarksRating((current) =>
+          current?.pass === rolesPass && current.verdict === verdict
+            ? { pass: rolesPass, verdict: previous, error }
+            : current,
+        );
+      });
+    },
+    [editor, noteId, rolesPass, marksRating],
+  );
+  const currentRating = marksRating?.pass === rolesPass ? marksRating : null;
 
   const handleEnableLabels = useCallback(() => {
     agent.setLensLabels(true);
@@ -564,7 +734,12 @@ function ActiveNoteReadingLens({
         counts={counts}
         meaning={meaningStatus}
         roleEligibility={roleEligibility}
-        rolesError={rolesError}
+        rolesError={rolesError ?? currentRating?.error ?? null}
+        rating={
+          rolesPass === null
+            ? undefined
+            : { verdict: currentRating?.verdict ?? null, onRate: rateMarks }
+        }
         labelsAllowed={labelsAllowed}
         engineRoomReady={engineRoomReady}
         localReady={localReady}
@@ -581,11 +756,15 @@ function ActiveNoteReadingLens({
         <NoteLensPopover
           mark={popover.mark}
           secondaryMark={popover.secondaryMark}
-          sentenceText={popover.sentenceText}
+          sentenceText={popover.line.sentence}
+          lensMarked={Boolean(popover.line.lens?.role)}
+          verdict={popover.verdict}
+          error={popover.error}
           x={popover.x}
           y={popover.y}
           canCheck={canCheck}
           onCheck={handleCheck}
+          onRate={(verdict) => rateLine(popover, verdict)}
           onClose={handleClosePopover}
         />
       )}

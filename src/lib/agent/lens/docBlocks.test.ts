@@ -124,6 +124,18 @@ describe("blocksInDoc and posFor", () => {
     expect(doc.textBetween(posFor(cellBlock, start), posFor(cellBlock, start + 4))).toBe("3.2%");
   });
 
+  it("says which blocks sit in a list item, at any depth", () => {
+    const editor = openDoc("Opening line of prose.\n\n- A bullet.\n  - A bullet inside it.\n\n- [ ] A task.\n\n> A quote.");
+
+    expect(blocksInDoc(editor.state.doc).map((block) => [block.text, block.listed])).toEqual([
+      ["Opening line of prose.", false],
+      ["A bullet.", true],
+      ["A bullet inside it.", true],
+      ["A task.", true],
+      ["A quote.", false],
+    ]);
+  });
+
   it("skips headings, code blocks, frontmatter, and block math", () => {
     const editor = openDoc(
       [

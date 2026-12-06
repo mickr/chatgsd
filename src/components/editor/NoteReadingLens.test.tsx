@@ -13,6 +13,7 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import type * as AgentContextModule from "../../context/AgentContext";
 import { AgentDocumentProvider } from "../../context/AgentDocumentContext";
+import { resetLineVerdicts } from "../../lib/agent/lens/feedback";
 import { clearMeaningCache } from "../../lib/agent/lens/meaning";
 import { clearRolesCache } from "../../lib/agent/lens/roles";
 import { TooltipProvider } from "../ui";
@@ -26,13 +27,20 @@ import { Wikilink } from "./Wikilink";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  feedback: vi.fn(),
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
   agent: {} as Record<string, unknown>,
   useRealAgent: false,
 }));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+// The writer's ratings are a local file, apart from the labelling calls these tests count.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (command: string, ...rest: unknown[]) =>
+    command.startsWith("lens_feedback_")
+      ? mocks.feedback(command, ...rest)
+      : mocks.invoke(command, ...rest),
+}));
 vi.mock("../../services/notes", () => ({
   getSettings: mocks.getSettings,
   updateSettings: mocks.updateSettings,
@@ -123,8 +131,12 @@ function makeAgent(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   clearMeaningCache();
   clearRolesCache();
+  resetLineVerdicts();
   mocks.useRealAgent = false;
   mocks.invoke.mockReset();
+  mocks.feedback.mockReset().mockImplementation(async (command: string) =>
+    command === "lens_feedback_verdicts" ? {} : undefined,
+  );
   mocks.getSettings.mockReset().mockResolvedValue({ theme: { mode: "system" } });
   mocks.updateSettings.mockReset().mockResolvedValue(undefined);
   container = document.body.appendChild(document.createElement("div"));
@@ -521,6 +533,7 @@ describe("NoteReadingLens", () => {
     expect(popoverLines).toEqual([
       "The note's main point · all three passes picked it",
       "Recommendation · all three passes agreed",
+      "⌥-click any line to rate it.",
     ]);
 
     scrollEl.remove();
@@ -788,5 +801,423 @@ describe("NoteReadingLens", () => {
     expect(labelCalls[0][1]).toMatchObject({ labeller: "local" });
     expect(host.querySelector(".lens-mark.lens-claim-dotted")).not.toBeNull();
     expect(host.querySelector(".lens-mark.lens-support-solid")).not.toBeNull();
+  });
+});
+
+describe("rating the reading lens", () => {
+  const lines = [
+    "Decision: we ship the importer behind a flag in March.",
+    "Ana will draft the migration plan for the team.",
+    "Sam to book the room for the offsite next week.",
+    "We talked about pricing for a while after lunch.",
+    "Ravi owns the on-call rota from the next sprint.",
+  ];
+  const [decision, draft, room] = lines;
+  const markdown = lines.map((line) => `- ${line}`).join("\n");
+  const BACKING_RECOMPUTE_MS = 500;
+
+  function lensAnswers() {
+    mocks.invoke.mockImplementation(async (command: string, args: { sentences: string[] }) => {
+      if (command === "lens_roles") {
+        return args.sentences.map((_, i) => {
+          if (i === 0) return { role: "main", agreeing: 3, dropped: false };
+          if (i === 1) return { role: "key_fact", agreeing: 2, dropped: true };
+          return { role: null, agreeing: 0, dropped: false };
+        });
+      }
+      return args.sentences.map(() => ({ label: "support", agreeing: 3 }));
+    });
+  }
+
+  async function settle() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  async function openLens(lensLabels = true) {
+    vi.useFakeTimers();
+    const { editor, host } = openNote(markdown);
+    lensAnswers();
+    mocks.agent = makeAgent({ readingLens: true, lensLabels });
+    await act(async () => {
+      root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+    });
+    await settle();
+    return { editor, host };
+  }
+
+  function posOf(editor: Editor, text: string): number {
+    let found = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (found < 0 && node.isText && node.text?.includes(text)) found = pos + node.text.indexOf(text);
+    });
+    return found + 3;
+  }
+
+  function altClick(editor: Editor, text: string, altKey = true) {
+    act(() => {
+      editor.view.someProp("handleClick", (fn) =>
+        Boolean(
+          fn(editor.view, posOf(editor, text), new MouseEvent("mouseup", { button: 0, altKey, clientX: 40, clientY: 40 })),
+        ),
+      );
+    });
+  }
+
+  /** Types into the last line, so the roles cache no longer holds the note and the next pass is 5000 ms away. */
+  async function editElsewhere(editor: Editor) {
+    await act(async () => {
+      editor.commands.insertContentAt(posOf(editor, "Ravi") - 3, "Then ");
+    });
+  }
+
+  const roleCalls = () => mocks.invoke.mock.calls.filter(([command]) => command === "lens_roles");
+  const roleMarks = (host: HTMLElement) =>
+    [...host.querySelectorAll(".lens-mark[class*='lens-role-']")].map((el) => [el.textContent, el.className]);
+
+  const popoverFirstLine = () => container.querySelector('[role="dialog"] p')?.textContent;
+  const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const saved = () =>
+    mocks.feedback.mock.calls
+      .filter(([command]) => command === "lens_feedback_record")
+      .map(([, args]) => (args as { entry: unknown }).entry);
+
+  it("rates any line with ⌥-click: a pick draws at once, a turned-off mark goes, and each verdict is saved with what the lens made of the line", async () => {
+    const { editor, host } = await openLens();
+    expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe(decision);
+    expect(host.querySelectorAll(".lens-mark[class*='lens-role-']")).toHaveLength(1);
+
+    altClick(editor, draft);
+    expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
+    act(() => button("This line matters").click());
+
+    expect(host.querySelector(".lens-role-picked-solid")?.textContent).toBe(draft);
+    expect(popoverFirstLine()).toBe("You marked this line.");
+    expect(button("This line matters").getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector(".agent-lens-summary")?.textContent).toBe("main point found · 1 line you marked");
+
+    altClick(editor, decision);
+    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    act(() => button("Don't mark this line").click());
+    expect(host.querySelector(".lens-role-main-solid")).toBeNull();
+    expect(popoverFirstLine()).toBe("You turned off the lens's mark here.");
+
+    act(() => button("Don't mark this line").click());
+    expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe(decision);
+    expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("false");
+
+    await settle();
+    const line = { note: "note-1", size: 5, listed: true };
+    const decisionLens = { role: "main", voted: "main", agreeing: 3 };
+    expect(saved()).toEqual([
+      { kind: "line", ...line, sentence: draft, place: 1, lens: { role: null, voted: "key_fact", agreeing: 2 }, wanted: true },
+      { kind: "line", ...line, sentence: decision, place: 0, lens: decisionLens, wanted: false },
+      { kind: "line", ...line, sentence: decision, place: 0, lens: decisionLens, wanted: null },
+    ]);
+  });
+
+  it("rates everything drawn with the summary thumbs and holds the thumb until the next roles pass", async () => {
+    const { editor } = await openLens();
+    altClick(editor, draft);
+    act(() => button("This line matters").click());
+
+    act(() => button("These are the right lines").click());
+    expect(button("These are the right lines").getAttribute("aria-pressed")).toBe("true");
+    await settle();
+    const entries = saved();
+    expect(entries[entries.length - 1]).toEqual({
+      kind: "generation",
+      note: "note-1",
+      size: 5,
+      listed: true,
+      marked: [
+        { sentence: decision, place: 0, role: "main" },
+        { sentence: draft, place: 1, role: "picked" },
+      ],
+      wanted: true,
+    });
+
+    act(() => {
+      editor.commands.insertContentAt(posOf(editor, "Ravi") - 3, "Then ");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    expect(mocks.invoke.mock.calls.filter(([command]) => command === "lens_roles")).toHaveLength(2);
+    expect(button("These are the right lines").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("puts the mark back and says why when a rating can't be saved", async () => {
+    const { editor, host } = await openLens();
+    mocks.feedback.mockImplementation(async (command: string) => {
+      if (command === "lens_feedback_record") throw "Couldn't save your rating: disk full";
+      return {};
+    });
+
+    altClick(editor, decision);
+    act(() => button("Don't mark this line").click());
+    expect(host.querySelector(".lens-role-main-solid")).toBeNull();
+    await settle();
+
+    expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe(decision);
+    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
+      "Couldn't save your rating: disk full",
+    );
+  });
+
+  it("draws a line the writer wants on a note without role results at once, until they withdraw it or edit that line", async () => {
+    const { editor, host } = await openLens(false);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(button("These are the right lines")).toBeNull();
+
+    altClick(editor, draft);
+    expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
+    act(() => button("This line matters").click());
+    expect(roleMarks(host)).toEqual([[draft, "lens-mark lens-role-picked-solid"]]);
+    expect(popoverFirstLine()).toBe("You marked this line.");
+    expect(container.querySelector(".agent-lens-summary")?.textContent).toContain("1 line you marked");
+    expect(button("These are the right lines")).toBeNull();
+
+    act(() => button("This line matters").click());
+    expect(roleMarks(host)).toEqual([]);
+    expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
+
+    act(() => button("This line matters").click());
+    await editElsewhere(editor);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKING_RECOMPUTE_MS);
+    });
+    expect(roleMarks(host)).toEqual([[draft, "lens-mark lens-role-picked-solid"]]);
+
+    await act(async () => {
+      editor.commands.insertContentAt(posOf(editor, "migration") - 3, "whole ");
+    });
+    expect(roleMarks(host)).toEqual([]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKING_RECOMPUTE_MS);
+    });
+    expect(roleMarks(host)).toEqual([]);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+
+    const line = { kind: "line", note: "note-1", sentence: draft, place: 1, size: 5, listed: true, lens: null };
+    expect(saved()).toEqual([
+      { ...line, wanted: true },
+      { ...line, wanted: null },
+      { ...line, wanted: true },
+    ]);
+  });
+
+  it("draws a roles pass that arrives before the note is loaded into the lens", async () => {
+    vi.useFakeTimers();
+    const { editor, host } = openNote(markdown, "another-note");
+    lensAnswers();
+    mocks.agent = makeAgent({ readingLens: true, lensLabels: false });
+    await act(async () => {
+      root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+    });
+    // The editor now holds this note, with no edit to tell the lens.
+    editor.storage.scratchDocument.noteId = "note-1";
+
+    mocks.agent = makeAgent({ readingLens: true, lensLabels: true });
+    await act(async () => {
+      root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+    });
+    await settle();
+
+    expect(roleCalls()).toHaveLength(1);
+    expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
+  });
+
+  it("draws the writer's picks on a note too short for roles", async () => {
+    vi.useFakeTimers();
+    const { editor, host } = openNote(lines.slice(0, 3).map((line) => `- ${line}`).join("\n"));
+    lensAnswers();
+    mocks.agent = makeAgent({ readingLens: true, lensLabels: true });
+    await act(async () => {
+      root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+    });
+
+    altClick(editor, room);
+    act(() => button("This line matters").click());
+
+    expect(roleCalls()).toHaveLength(0);
+    expect(roleMarks(host)).toEqual([[room, "lens-mark lens-role-picked-solid"]]);
+  });
+
+  it("rates lines between an edit and the next roles pass, drawing at once and keeping what the lens made of each line", async () => {
+    const { editor, host } = await openLens();
+    await editElsewhere(editor);
+
+    altClick(editor, decision);
+    act(() => button("Don't mark this line").click());
+    expect(roleMarks(host)).toEqual([]);
+    expect(popoverFirstLine()).toBe("You turned off the lens's mark here.");
+
+    // Opened again while it is off, the line still says the lens marked it.
+    altClick(editor, decision);
+    expect(popoverFirstLine()).toBe("You turned off the lens's mark here.");
+    act(() => button("Don't mark this line").click());
+    expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
+    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+
+    altClick(editor, room);
+    expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
+    act(() => button("This line matters").click());
+    expect(roleMarks(host)).toEqual([
+      [decision, "lens-mark lens-role-main-solid"],
+      [room, "lens-mark lens-role-picked-solid"],
+    ]);
+
+    await settle();
+    expect(roleCalls()).toHaveLength(1);
+    const line = { kind: "line", note: "note-1", size: 5, listed: true };
+    const mainLens = { role: "main", voted: "main", agreeing: 3 };
+    expect(saved()).toEqual([
+      { ...line, sentence: decision, place: 0, lens: mainLens, wanted: false },
+      { ...line, sentence: decision, place: 0, lens: mainLens, wanted: null },
+      { ...line, sentence: room, place: 2, lens: null, wanted: true },
+    ]);
+  });
+
+  it("records what the lens makes of a line as of the rating when a roles pass lands while its popover is open", async () => {
+    const { editor } = await openLens();
+    await editElsewhere(editor);
+    altClick(editor, draft);
+    expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    await settle();
+    expect(roleCalls()).toHaveLength(2);
+    act(() => button("This line matters").click());
+
+    await settle();
+    expect(saved()).toEqual([
+      {
+        kind: "line",
+        note: "note-1",
+        size: 5,
+        listed: true,
+        sentence: draft,
+        place: 1,
+        lens: { role: null, voted: "key_fact", agreeing: 2 },
+        wanted: true,
+      },
+    ]);
+  });
+
+  it("puts the lens's mark back when a rating made between an edit and the next roles pass can't be saved", async () => {
+    const { editor, host } = await openLens();
+    await editElsewhere(editor);
+    mocks.feedback.mockImplementation(async (command: string) => {
+      if (command === "lens_feedback_record") throw "Couldn't save your rating: disk full";
+      return {};
+    });
+
+    altClick(editor, decision);
+    act(() => button("Don't mark this line").click());
+    expect(roleMarks(host)).toEqual([]);
+    await settle();
+
+    expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
+    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
+      "Couldn't save your rating: disk full",
+    );
+    expect(roleCalls()).toHaveLength(1);
+  });
+
+  it("redraws the marks and an open popover when the writer's saved verdicts finish loading", async () => {
+    let release!: (verdicts: Record<string, boolean>) => void;
+    mocks.feedback.mockImplementation((command: string) =>
+      command === "lens_feedback_verdicts"
+        ? new Promise((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve(),
+    );
+    const { editor, host } = await openLens();
+    expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
+
+    altClick(editor, decision);
+    expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      release({ [decision]: false, [room]: true });
+    });
+
+    expect(roleMarks(host)).toEqual([[room, "lens-mark lens-role-picked-solid"]]);
+    expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("true");
+    expect(popoverFirstLine()).toBe("You turned off the lens's mark here.");
+    expect(container.querySelector(".agent-lens-summary")?.textContent).toBe("1 line you marked");
+  });
+
+  it("leaves a mark the writer turned off out of the margin, the counts, clicks and the note's rating, and carries it through edits", async () => {
+    vi.useFakeTimers();
+    const scrollEl = document.body.appendChild(document.createElement("div"));
+    scrollEl.setAttribute("data-editor-scroll", "");
+    scrollEl.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600);
+    const { editor, host } = openNote(markdown);
+    scrollEl.appendChild(host);
+    editor.view.dom.getBoundingClientRect = () => new DOMRect(180, 0, 600, 800);
+    vi.spyOn(editor.view, "coordsAtPos").mockImplementation((pos: number) => {
+      const idx = editor.state.doc.textBetween(0, pos, "\n").split("\n").length - 1;
+      return { top: 40 + idx * 32, bottom: 60 + idx * 32, left: 180, right: 180 };
+    });
+    lensAnswers();
+    mocks.agent = makeAgent({ readingLens: true, lensLabels: true });
+    await act(async () => {
+      root.render(<NoteReadingLens editor={editor} noteId="note-1" scrollContainerRef={{ current: scrollEl }} />);
+    });
+    const gutter = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(32);
+      });
+      return [...scrollEl.querySelectorAll(".lens-gutter-label")].map((el) => el.textContent);
+    };
+    expect(await gutter()).toEqual(["main point"]);
+
+    altClick(editor, decision);
+    act(() => button("Don't mark this line").click());
+
+    expect(await gutter()).toEqual([]);
+    expect(container.querySelector(".agent-lens-summary")?.textContent).toBe("no lines marked");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    altClick(editor, decision, false);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+    act(() => button("These are not the right lines").click());
+    await settle();
+    const entries = saved();
+    expect(entries[entries.length - 1]).toEqual({
+      kind: "generation",
+      note: "note-1",
+      size: 5,
+      listed: true,
+      marked: [],
+      wanted: false,
+    });
+
+    // A line added above moves it; withdrawing the verdict draws it where its line now is.
+    await act(async () => {
+      editor.commands.insertContentAt(0, {
+        type: "paragraph",
+        content: [{ type: "text", text: "Notes from the planning call on Monday." }],
+      });
+    });
+    altClick(editor, decision);
+    act(() => button("Don't mark this line").click());
+    expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
+    expect(await gutter()).toEqual(["main point"]);
+    expect(roleCalls()).toHaveLength(1);
+
+    scrollEl.remove();
   });
 });
