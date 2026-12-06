@@ -53,6 +53,10 @@ function frozen(path, sha256) {
 
 function main() {
   const manifest = JSON.parse(readFileSync(new URL("inputs.json", import.meta.url)));
+  const readerPrompt = readFileSync(resolve(DATA, manifest.reader_source.path), "utf8");
+  assert.equal(digest(readerPrompt), manifest.reader_source.sha256, "Historical reader source changed");
+  const reader = readerPrompt.match(/^The reader is (.+), who wrote the document\./m)?.[1];
+  assert(reader, "Historical experiment reader is missing");
   for (const [path, hash] of Object.entries(manifest.prompts)) {
     assert.equal(digest(readFileSync(new URL(path, ROOT))), hash, "Prompt changed: offline replay cannot evaluate new prompts");
   }
@@ -66,6 +70,7 @@ function main() {
     const value = frozen(resolve(DATA, entry.case), entry.case_sha256);
     assert.equal(value.id, entry.id);
     assert.equal(value.kind, "wanted");
+    assert.equal(value.reader, reader, "Case reader differs from the historical experiment");
     const saved = frozen(resolve(DATA, entry.runs), entry.runs_sha256);
     assert.deepEqual(saved.sentences, value.sentences, "Saved runs do not match the rated sentences");
     const results = replay(value, saved.roleRuns);

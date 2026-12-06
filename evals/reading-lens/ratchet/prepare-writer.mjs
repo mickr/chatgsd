@@ -1,16 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
 import { digest, validateCase } from "./grade.mjs";
 import { isListNote, sentencesOf } from "../provider.mjs";
 
-const [source, inventoryPath, outputDirectory, manifestPath] = process.argv.slice(2);
-if (!source || !inventoryPath || !outputDirectory || !manifestPath) throw new Error("Usage: prepare-writer.mjs <private root> <note inventory> <private output folder> <manifest>");
+const [source, inventoryPath, outputDirectory, manifestPath, reader] = process.argv.slice(2);
+if (!source || !inventoryPath || !outputDirectory || !manifestPath || !reader?.trim()) throw new Error("Usage: prepare-writer.mjs <private root> <note inventory> <private output folder> <manifest> <experiment reader>");
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 const sourceNames = ["weight-review.ticked.md", "weight-review.ids.md", "lens-accept.ticked.md", "lens-accept.key.json"];
-const profilePath = join(homedir(), "Library/Application Support/ai.chatgsd.desktop/agent/profile.json");
-const reader = existsSync(profilePath) ? JSON.parse(readFileSync(profilePath, "utf8")).name ?? "" : "";
-if (typeof reader !== "string") throw new Error("Invalid writer profile name");
 const sources = Object.fromEntries(sourceNames.map((name) => [name, readFileSync(join(source, name), "utf8")]));
 const boxes = (text) => text.split(/\r?\n/).flatMap((line) => {
   const box = line.match(/^\s*[-*+] \[(.)\]/);
@@ -42,7 +38,7 @@ for (const document of inventory.documents) {
     const prefix = `${document.source}#`;
     if (id.startsWith(prefix) && Number(id.slice(prefix.length)) >= sentences.length) throw new Error(`Judgment outside document: ${document.id}`);
   }
-  const value = { id: document.id, kind: "wanted", notes: isListNote(markdown), reader, sentences, gold, provenance: { source_file: document.source, markdown_sha256: digest(markdown), annotation_sha256: Object.fromEntries(sourceNames.map((name) => [name, digest(sources[name])])), historical_set: document.historical_set, fresh_holdout: false, unit: "writer-judged sentence", limitations: ["The shipped filter trained on all 18 notes; these are historical transfer checks, not unseen-document accuracy.", "Unjudged lines are unknown, not rejected. Initial ticks identify especially important lines separately from later acceptances.", reader ? "The request uses the current desktop profile's writer name." : "The desktop profile supplies no writer name.", "This judges whether a line should be highlighted, not whether its main/cornerstone/key_fact role is correct."] } };
+  const value = { id: document.id, kind: "wanted", notes: isListNote(markdown), reader, sentences, gold, provenance: { source_file: document.source, markdown_sha256: digest(markdown), annotation_sha256: Object.fromEntries(sourceNames.map((name) => [name, digest(sources[name])])), historical_set: document.historical_set, fresh_holdout: false, unit: "writer-judged sentence", limitations: ["The shipped filter trained on all 18 notes; these are historical transfer checks, not unseen-document accuracy.", "Unjudged lines are unknown, not rejected. Initial ticks identify especially important lines separately from later acceptances.", "The reader is an explicit experiment input, not inferred from the current desktop profile.", "This judges whether a line should be highlighted, not whether its main/cornerstone/key_fact role is correct."] } };
   validateCase(value);
   const bytes = JSON.stringify(value) + "\n", path = join(output, `${value.id}.json`);
   writeFileSync(path, bytes, { mode: 0o600 });
