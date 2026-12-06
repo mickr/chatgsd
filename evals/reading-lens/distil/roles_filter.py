@@ -35,7 +35,7 @@ from feedback_file import line_verdicts, marks_thumbs, read
 warnings.filterwarnings("ignore")
 UNDRAWN = {None, "supporting"}
 VOTE_RUNS, RESAMPLES, SEED = 3, 2000, 0
-STRENGTH, KEEP_AT = 0.3, 0.6
+STRENGTH, KEEP_AT = 0.3, 0.5
 BOX, ID = re.compile(r"^\s*[-*+] \[(.)\]"), re.compile(r"<!-- (.+)#(\d+) -->")
 OTHERS_TASK = re.compile(r"\b[A-Z][a-z]+ (to|will|is going to|owns)\b")
 ENDS_ON_NAME = re.compile(r"\([^)]*[A-Z][a-z]+[^)]*\)\s*$")
