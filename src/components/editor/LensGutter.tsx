@@ -30,6 +30,8 @@ const MAX_GUTTER_RATIO = 0.35;
 const MIN_LINE_HEIGHT_PX = 16;
 const BINARY_SEARCH_THRESHOLD = 64;
 const BINARY_SEARCH_SLACK = 8;
+/** How far right of the labels' edge a run's bracket sits, inside the gap before the text. */
+const RUN_BRACKET_OFFSET_PX = 5;
 
 interface GutterToken {
   key: string;
@@ -37,10 +39,18 @@ interface GutterToken {
   className: string;
 }
 
+/** The bracket beside a run of lines sharing one meaning label, from the line's top. */
+interface GutterRun {
+  label: LensLabel;
+  size: number;
+  height: number;
+}
+
 interface GutterLine {
   top: number;
   height: number;
   tokens: GutterToken[];
+  run: GutterRun | null;
   ariaLabel: string;
   firstMark: PositionedMark;
   estimatedWidth: number;
@@ -58,6 +68,8 @@ interface MeasuredMark {
   entry: PositionedMark;
   localTop: number;
   localBottom: number;
+  /** For a run, the bottom of its last line. */
+  runBottom?: number;
 }
 
 const ROLE_ORDER: readonly LensRole[] = ["main", "cornerstone", "key_fact", "picked"];
@@ -69,6 +81,7 @@ interface LineBucket {
   roleCertainty: Map<LensRole, "solid" | "dotted">;
   meaningOrder: LensLabel[];
   meaningCertainty: Map<LensLabel, "solid" | "dotted">;
+  run: GutterRun | null;
   hasMissing: boolean;
   hasUnknown: boolean;
 }
@@ -116,11 +129,17 @@ function measureRange(
     const entry = marks[index];
     const coords = safeCoordsAtPos(editor, entry.from, docSize);
     if (!coords) return null;
-    return {
+    const measured: MeasuredMark = {
       entry,
       localTop: toLocal(coords.top),
       localBottom: toLocal(coords.bottom),
     };
+    if (entry.mark.kind === "meaning" && entry.mark.run) {
+      // The end of a run sits at the end of its last line, so step back inside it.
+      const end = safeCoordsAtPos(editor, Math.max(entry.from, entry.to - 1), docSize);
+      if (end) measured.runBottom = toLocal(end.bottom);
+    }
+    return measured;
   };
 
   if (viewHeight <= 0) {
@@ -201,6 +220,7 @@ function buildGutterLines(measured: readonly MeasuredMark[]): GutterLine[] {
         roleCertainty: new Map(),
         meaningOrder: [],
         meaningCertainty: new Map(),
+        run: null,
         hasMissing: false,
         hasUnknown: false,
       };
@@ -219,6 +239,13 @@ function buildGutterLines(measured: readonly MeasuredMark[]): GutterLine[] {
         bucket.roleCertainty.set(mark.role, mark.certainty);
       }
     } else if (mark.kind === "meaning") {
+      if (mark.run && item.runBottom !== undefined && !bucket.run) {
+        bucket.run = {
+          label: mark.label,
+          size: mark.run,
+          height: Math.round(item.runBottom - item.localTop),
+        };
+      }
       const prior = bucket.meaningCertainty.get(mark.label);
       if (!prior) {
         bucket.meaningOrder.push(mark.label);
@@ -275,12 +302,14 @@ function buildGutterLines(measured: readonly MeasuredMark[]): GutterLine[] {
 
     const displayText = tokens.map((token) => token.text).join(" · ");
     const estimatedWidth = Math.ceil(displayText.length * CHAR_WIDTH_PX + LABEL_HORIZONTAL_PAD_PX);
-    const ariaLabel = `Line holds: ${tokens.map((token) => token.text).join(", ")}`;
+    const held = tokens.map((token) => token.text).join(", ");
+    const ariaLabel = bucket.run ? `${bucket.run.size} lines hold: ${held}` : `Line holds: ${held}`;
 
     return {
       top: bucket.top,
       height: bucket.height,
       tokens,
+      run: bucket.run,
       ariaLabel,
       firstMark: bucket.firstMark,
       estimatedWidth,
@@ -328,6 +357,7 @@ function sameLayout(a: GutterLayout | null, b: GutterLayout | null): boolean {
       lineA.height !== lineB.height ||
       lineA.ariaLabel !== lineB.ariaLabel ||
       lineA.firstMark !== lineB.firstMark ||
+      lineA.run?.height !== lineB.run?.height ||
       lineA.tokens.length !== lineB.tokens.length
     ) {
       return false;
@@ -457,7 +487,11 @@ export function LensGutter({
       const anchorX = Math.max(0, Math.round(textLeft - LABEL_GAP_PX));
       const maxLabelWidth = Math.max(0, anchorX - EDGE_PADDING_PX);
       const height = lines.length
-        ? Math.max(...lines.map((line) => line.top + Math.max(line.height, MIN_LINE_HEIGHT_PX)))
+        ? Math.max(
+            ...lines.map(
+              (line) => line.top + Math.max(line.height, line.run?.height ?? 0, MIN_LINE_HEIGHT_PX),
+            ),
+          )
         : 0;
 
       const nextLayout: GutterLayout | null = lines.length
@@ -532,6 +566,20 @@ export function LensGutter({
       role="presentation"
       style={{ width: `${layout.anchorX}px`, height: `${layout.height}px` }}
     >
+      {layout.lines.map((line) =>
+        line.run ? (
+          <span
+            key={`run:${line.top}:${line.firstMark.from}`}
+            className={`lens-gutter-run lens-gutter-word-${line.run.label}`}
+            aria-hidden="true"
+            style={{
+              top: `${line.top}px`,
+              height: `${line.run.height}px`,
+              left: `${layout.anchorX + RUN_BRACKET_OFFSET_PX}px`,
+            }}
+          />
+        ) : null,
+      )}
       {layout.lines.map((line) => (
         <button
           key={`${line.top}:${line.firstMark.from}`}

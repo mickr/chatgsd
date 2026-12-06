@@ -59,6 +59,9 @@ export function describeMark(mark: LensMark): string {
     const picked = mark.certainty === "solid" ? "all three passes picked it" : "two of three passes picked it";
     return `${ROLE_DESCRIPTIONS[mark.role]} · ${picked}`;
   }
+  if (mark.run) {
+    return `${MEANING_DESCRIPTIONS[mark.label]} · ${mark.run} lines in a row`;
+  }
   if (mark.settledBy === "model") {
     const qualifier =
       mark.certainty === "solid" ? "local model" : "settled by the local model";

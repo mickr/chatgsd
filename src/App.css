@@ -1968,6 +1968,14 @@ table.not-prose th {
   font-weight: 500;
   opacity: 0.92;
 }
+.lens-gutter-run {
+  position: absolute;
+  width: 2px;
+  border-radius: 1px;
+  background-color: currentColor;
+  opacity: 0.4;
+  pointer-events: none;
+}
 [data-editor-scroll][data-lens-gutter="left"] .ProseMirror {
   padding-left: var(--lens-gutter-width, 96px);
 }

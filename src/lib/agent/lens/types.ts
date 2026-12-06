@@ -26,6 +26,8 @@ export interface LensBlock {
   sentences: LensSentence[];
   /** The block sits in a list item. */
   listed?: boolean;
+  /** Which stretch of the note between headings or rules the block sits in, counted from 0. */
+  section?: number;
 }
 
 /** Offsets are UTF-16 offsets into the block's text. */
@@ -55,6 +57,11 @@ export type LensMark =
       label: LensLabel;
       certainty: "solid" | "dotted";
       settledBy?: LensSettledBy;
+      /**
+       * Set when the mark stands for a run of adjacent sentences sharing the
+       * label: how many, the mark then spanning from the first to the last.
+       */
+      run?: number;
     }
   | {
       kind: "role";
@@ -64,3 +71,10 @@ export type LensMark =
       role: LensRole;
       certainty: "solid" | "dotted";
     };
+
+/** A mark placed in the document as it is drawn. */
+export interface PositionedMark {
+  from: number;
+  to: number;
+  mark: LensMark;
+}

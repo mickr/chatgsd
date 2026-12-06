@@ -363,7 +363,7 @@ describe("LensGutter", () => {
     });
 
     mocks.invoke.mockResolvedValue([
-      { label: "claim", agreeing: 3 },
+      { label: "hedge", agreeing: 3 },
       { label: "support", agreeing: 3 },
       { label: "recommendation", agreeing: 3 },
     ]);
@@ -386,8 +386,9 @@ describe("LensGutter", () => {
       await vi.advanceTimersByTimeAsync(1600);
     });
 
+    // Three sentences earn one label: the hedge asks more of the writer than the recommendation.
     const buttons = [...scrollEl.querySelectorAll<HTMLButtonElement>(".lens-gutter-label")];
-    expect(buttons[0].textContent).toBe("claim · fact");
+    expect(buttons.map((button) => button.textContent)).toEqual(["hedge"]);
 
     act(() => {
       buttons[0].click();
@@ -395,7 +396,44 @@ describe("LensGutter", () => {
 
     const dialog = uiHost.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain("Claim or judgement · all three passes agreed");
+    expect(dialog?.textContent).toContain("Hedged or qualified statement · all three passes agreed");
+  });
+
+  it("labels a run of lines once and brackets it from its first line to its last", async () => {
+    vi.useFakeTimers();
+    const lines = Array.from({ length: 12 }, (_, i) => `Line number ${i} of the meeting notes.`);
+    // Paragraph i's text starts at 1 + the lengths before it, each paragraph adding its two boundaries.
+    const starts = lines.map((_, i) => 1 + lines.slice(0, i).reduce((sum, line) => sum + line.length + 2, 0));
+    const lineAt = (pos: number) => starts.filter((start) => start <= pos).length - 1;
+    const { editor, scrollEl } = createEditorInScroll(lines.join("\n\n"), {
+      coordsForPos: (pos) => {
+        const top = 100 + 30 * Math.max(0, lineAt(pos));
+        return { top, bottom: top + 20 };
+      },
+    });
+    mocks.invoke.mockResolvedValue(
+      lines.map((_, i) => ({ label: i >= 1 && i <= 3 ? "commitment" : "support", agreeing: 3 })),
+    );
+    mocks.agent = makeAgent({ readingLens: true, lensLabels: true, argumentMap: null });
+
+    await act(async () => {
+      root.render(
+        <NoteReadingLens editor={editor} noteId="note-1" scrollContainerRef={{ current: scrollEl }} />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+
+    const labels = [...scrollEl.querySelectorAll<HTMLButtonElement>(".lens-gutter-label")];
+    expect(labels.map((label) => label.textContent)).toEqual(["commitment"]);
+    expect(labels[0].getAttribute("aria-label")).toBe("3 lines hold: commitment");
+    const bracket = scrollEl.querySelector<HTMLElement>(".lens-gutter-run");
+    expect(bracket?.style.top).toBe("130px");
+    expect(bracket?.style.height).toBe("80px");
+    // The bracket stands in for underlines on the run's lines.
+    expect(scrollEl.querySelector(".lens-commitment-solid")).toBeNull();
+    expect(scrollEl.querySelector(".lens-run")).not.toBeNull();
   });
 
   it("shows only backing tags on backing-only notes and opens Check it from the gutter", async () => {

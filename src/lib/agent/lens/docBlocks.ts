@@ -17,6 +17,7 @@ export interface DocLensBlock extends LensBlock {
 
 const SKIP_NODES = new Set(["heading", "codeBlock", "frontmatter", "blockMath"]);
 const LIST_ITEMS = new Set(["listItem", "taskItem"]);
+const SECTION_BREAKS = new Set(["heading", "horizontalRule"]);
 
 function inListItem(doc: PMNode, pos: number): boolean {
   const resolved = doc.resolve(pos);
@@ -59,15 +60,18 @@ export function blockFromTextblock(node: PMNode, pos: number): DocLensBlock | nu
  * Walks a ProseMirror document and returns one block per prose textblock
  * (paragraphs anywhere, including inside list items, blockquotes, and table cells),
  * skipping headings, code blocks, frontmatter, block math, and anything inside them.
+ * Each block carries its section: how many headings and rules come before it.
  */
 export function blocksInDoc(doc: PMNode): DocLensBlock[] {
   const blocks: DocLensBlock[] = [];
+  let section = 0;
 
   doc.descendants((node, pos) => {
+    if (SECTION_BREAKS.has(node.type.name)) section++;
     if (SKIP_NODES.has(node.type.name) || node.type.spec.code) return false;
     if (node.isTextblock) {
       const block = blockFromTextblock(node, pos);
-      if (block) blocks.push({ ...block, listed: inListItem(doc, pos) });
+      if (block) blocks.push({ ...block, listed: inListItem(doc, pos), section });
       return false;
     }
     return true;

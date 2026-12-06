@@ -4,13 +4,9 @@ import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/p
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { blockFromTextblock, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
 import { shownRole, verdictFor } from "../../lib/agent/lens/feedback";
-import type { LensMark } from "../../lib/agent/lens/types";
+import type { LensMark, PositionedMark } from "../../lib/agent/lens/types";
 
-export interface PositionedMark {
-  from: number;
-  to: number;
-  mark: LensMark;
-}
+export type { PositionedMark };
 
 interface RoleSnapshot {
   expected: string;
@@ -66,6 +62,8 @@ export function markRank(mark: LensMark): number {
 function markClass(mark: LensMark): string {
   if (mark.kind === "backing") return `lens-mark lens-${mark.verdict}`;
   if (mark.kind === "role") return `lens-mark lens-role-${mark.role}-${mark.certainty}`;
+  // A run is drawn by its bracket in the gutter, not by underlining every line.
+  if (mark.run) return `lens-mark lens-run lens-run-${mark.label}`;
   return `lens-mark lens-${mark.label}-${mark.certainty}`;
 }
 

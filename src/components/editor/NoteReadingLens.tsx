@@ -6,6 +6,7 @@ import { useAgent, type AgentContextValue, type TranscriptItem } from "../../con
 import { DEFAULT_LENS_LABELLER, type LensLabeller } from "../../services/agent";
 import { SOURCE_READS } from "../../lib/agent/citations";
 import { backingMarks } from "../../lib/agent/lens/backing";
+import { curatedMarks } from "../../lib/agent/lens/curate";
 import { blocksInDoc, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
 import {
   loadLineVerdicts,
@@ -343,7 +344,7 @@ function ActiveNoteReadingLens({
   }, [editor]);
 
   /**
-   * Draws every mark: backing and meaning as computed, and the role marks the
+   * Draws the marks `curatedMarks` keeps of backing and meaning, and the role marks the
    * lens gave, from `lensRoles` when a pass just arrived and otherwise from
    * those still standing in the plugin, after the writer's verdicts.
    */
@@ -354,10 +355,10 @@ function ActiveNoteReadingLens({
       // Role marks are positioned in the doc as it is now, which `blocksRef` can trail by a debounce.
       const blocks = docRef.current === doc ? blocksRef.current : blocksInDoc(doc);
       const roles = drawnRoles(blocks, lensRoles ?? standingLensRoles(editor.state));
-      const positioned = [
+      const positioned = curatedMarks(blocksRef.current, [
         ...positionMarks(blocksRef.current, [...backingRef.current, ...meaningRef.current]),
         ...roles.drawn,
-      ];
+      ]);
       setReadingLensMarks(editor, positioned, roles.turnedOff);
       syncCounts();
       const drawn = readingLensRoleMarks(editor.state);

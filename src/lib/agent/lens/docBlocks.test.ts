@@ -136,6 +136,18 @@ describe("blocksInDoc and posFor", () => {
     ]);
   });
 
+  it("counts the headings and rules before each block as its section", () => {
+    const editor = openDoc("Before any heading.\n\n# One\n\n- A bullet.\n- Another.\n\n---\n\nAfter the rule.\n\n## Two\n\nLast line.");
+
+    expect(blocksInDoc(editor.state.doc).map((block) => [block.text, block.section])).toEqual([
+      ["Before any heading.", 0],
+      ["A bullet.", 1],
+      ["Another.", 1],
+      ["After the rule.", 2],
+      ["Last line.", 3],
+    ]);
+  });
+
   it("skips headings, code blocks, frontmatter, and block math", () => {
     const editor = openDoc(
       [

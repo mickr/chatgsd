@@ -262,7 +262,7 @@ describe("NoteReadingLens", () => {
     );
     mocks.invoke.mockResolvedValue([
       { label: "support", agreeing: 3 },
-      { label: "claim", agreeing: 3 },
+      { label: "hedge", agreeing: 3 },
       { label: "recommendation", agreeing: 2 },
     ]);
     mocks.agent = makeAgent({
@@ -285,12 +285,13 @@ describe("NoteReadingLens", () => {
       await vi.advanceTimersByTimeAsync(600);
     });
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(host.querySelector(".lens-mark.lens-support-solid")).not.toBeNull();
-    expect(host.querySelector(".lens-mark.lens-claim-solid")).not.toBeNull();
-    expect(host.querySelector(".lens-mark.lens-recommendation-dotted")).not.toBeNull();
-    // Solid meaning counts only (dotted recommendation is omitted from counts).
+    // Only the hedge asks something of the writer; a fact says what a line is and a split vote draws nothing.
+    expect(host.querySelector(".lens-mark.lens-hedge-solid")).not.toBeNull();
+    expect(host.querySelector(".lens-mark.lens-support-solid")).toBeNull();
+    expect(host.querySelector(".lens-mark.lens-recommendation-dotted")).toBeNull();
+    // The summary still counts every solid label (dotted recommendation is omitted from counts).
     expect(container.querySelector(".agent-lens-summary")?.textContent).toBe(
-      "1 claim · 1 supporting fact",
+      "1 hedge · 1 supporting fact",
     );
 
     // Turning the lens off unregisters the plugin and clears all editor decorations.
@@ -517,12 +518,12 @@ describe("NoteReadingLens", () => {
       "main point found · 1 cornerstone · 1 key fact",
     );
 
-    // Let meaning labelling run too, then click sentence 1 -> popover shows role first, meaning second.
+    // Let meaning labelling run too, then click sentence 1 -> the role outranks its meaning label.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1600);
     });
     const firstGutter = scrollEl.querySelector(".lens-gutter-label")!;
-    expect(firstGutter.textContent).toBe("main point · recommend");
+    expect(firstGutter.textContent).toBe("main point");
 
     act(() => {
       editor.view.someProp("handleClick", (fn) =>
@@ -532,7 +533,6 @@ describe("NoteReadingLens", () => {
     const popoverLines = [...container.querySelectorAll('[role="dialog"] p')].map((p) => p.textContent);
     expect(popoverLines).toEqual([
       "The note's main point · all three passes picked it",
-      "Recommendation · all three passes agreed",
       "⌥-click any line to rate it.",
     ]);
 
@@ -634,7 +634,7 @@ describe("NoteReadingLens", () => {
           i === 0 ? { role: "main", agreeing: 3 } : { role: null, agreeing: 0 },
         );
       }
-      return args.sentences.map(() => ({ label: "claim", agreeing: 3 }));
+      return args.sentences.map((_, i) => ({ label: i === 2 ? "hedge" : "claim", agreeing: 3 }));
     });
     mocks.agent = makeAgent({ readingLens: true, lensLabels: true });
 
@@ -644,7 +644,7 @@ describe("NoteReadingLens", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1600);
     });
-    expect(host.querySelectorAll(".lens-mark.lens-claim-solid")).toHaveLength(5);
+    expect(host.querySelectorAll(".lens-mark.lens-hedge-solid")).toHaveLength(1);
 
     // Edit a sentence so meaning re-labels at 1500 ms and roles re-runs at 5000 ms and fails.
     failRoles = true;
@@ -654,15 +654,15 @@ describe("NoteReadingLens", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1600);
     });
-    expect(host.querySelectorAll(".lens-mark.lens-claim-solid")).toHaveLength(5);
+    expect(host.querySelectorAll(".lens-mark.lens-hedge-solid")).toHaveLength(1);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3600);
     });
 
-    expect(host.querySelectorAll(".lens-mark.lens-claim-solid")).toHaveLength(5);
+    expect(host.querySelectorAll(".lens-mark.lens-hedge-solid")).toHaveLength(1);
     const summary = container.querySelector(".agent-lens-summary")!;
-    expect(summary.textContent).toContain("5 claims");
+    expect(summary.textContent).toContain("4 claims · 1 hedge");
     expect(summary.querySelector(".agent-lens-summary-error")?.textContent).toBe(
       "Engine Room is busy (429).",
     );
@@ -775,7 +775,7 @@ describe("NoteReadingLens", () => {
     );
     mocks.invoke.mockImplementation(async (_cmd: string, args: { sentences: string[] }) =>
       args.sentences.map((_, i) => ({
-        label: i === 0 ? "claim" : "support",
+        label: i === 0 ? "hedge" : i === 2 ? "question" : "support",
         agreeing: i === 0 ? 1 : 3,
         settledBy: "model",
       })),
@@ -799,8 +799,8 @@ describe("NoteReadingLens", () => {
     const labelCalls = mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_label");
     expect(labelCalls).toHaveLength(1);
     expect(labelCalls[0][1]).toMatchObject({ labeller: "local" });
-    expect(host.querySelector(".lens-mark.lens-claim-dotted")).not.toBeNull();
-    expect(host.querySelector(".lens-mark.lens-support-solid")).not.toBeNull();
+    expect(host.querySelector(".lens-mark.lens-question-solid")).not.toBeNull();
+    expect(host.querySelector(".lens-mark.lens-hedge-dotted")).toBeNull();
   });
 });
 
