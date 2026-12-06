@@ -17,7 +17,9 @@ const BATCH_SENTENCES = 12;
 const CONTEXT_SENTENCES = 4;
 const MAX_SENTENCE_CHARS = 600;
 const MAX_WAIT_SECONDS = 120;
-const PROMPT_FILES = { general: "labels.txt", research: "research.txt", roles: "roles.txt" };
+const PROMPT_FILES = { general: "labels.txt", research: "research.txt", roles: "roles.txt", notes: "roles_notes.txt" };
+const LIST_LINE = /^\s*([-*+]|\d+[.)])\s+/;
+const NOTES_LIST_SHARE = 0.5;
 
 function session() {
   const stored = JSON.parse(readFileSync(SESSION, "utf8"));
@@ -124,7 +126,36 @@ export async function roles(sentences, system, model) {
   return found;
 }
 
+// Minutes of a document: short items, each citing the numbers of the lines that say it.
+export async function minutes(sentences, system, model) {
+  const object = (await complete(system, `Transcript:\n${numbered(sentences)}`, model)).match(/\{[\s\S]*\}/);
+  const items = object ? JSON.parse(object[0]).items : null;
+  if (!Array.isArray(items)) throw new Error("The model's answer held no items.");
+  return items.map((item) => ({ kind: String(item.kind), text: String(item.text ?? ""), lines: (item.lines ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= sentences.length) }));
+}
+
 export const promptFor = (name) => readFileSync(join(PROMPTS, PROMPT_FILES[name]), "utf8").trim();
+
+/** The corpus note `doc` names. */
+export const noteFor = (doc) => readFileSync(join(CORPUS, doc), "utf8");
+
+/** The writer's name, which the app takes from their profile: LENS_READER, empty when unset. */
+export const readerName = () => process.env.LENS_READER ?? "";
+
+/** Whether a note is mostly list lines, which the app asks about as notes from a meeting and then filters. */
+export function isListNote(markdown) {
+  const lines = markdown.split(/\r?\n/).filter((line) => line.trim() && !/^\s*(#|---)/.test(line));
+  return lines.filter((line) => LIST_LINE.test(line)).length >= lines.length * NOTES_LIST_SHARE;
+}
+
+// The roles prompt the app would ask a note with: its own for a note that is mostly list lines, told who the
+// reader is, and the general one otherwise.
+export function rolesPromptFor(markdown) {
+  if (!isListNote(markdown)) return promptFor("roles");
+  const name = readerName();
+  const reader = name ? `The reader is ${name}, who wrote the document. A sentence that names them means the reader.` : "The reader wrote the document.";
+  return promptFor("notes").replace("{reader}", reader);
+}
 
 export default class ReadingLensProvider {
   constructor(options) {
@@ -139,8 +170,9 @@ export default class ReadingLensProvider {
   async callApi(_prompt, context) {
     const { task, doc, vocabulary = "general" } = context.vars;
     try {
-      const sentences = sentencesOf(readFileSync(join(CORPUS, doc), "utf8"));
-      const system = promptFor(task === "roles" ? "roles" : vocabulary);
+      const markdown = noteFor(doc);
+      const sentences = sentencesOf(markdown);
+      const system = task === "roles" ? rolesPromptFor(markdown) : promptFor(vocabulary);
       const marks = task === "roles"
         ? await roles(sentences, system, this.config.model)
         : await labels(sentences, system, this.config.model);

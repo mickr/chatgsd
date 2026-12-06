@@ -55,3 +55,6 @@ src-tauri/resources/.codex-*/
 
 # Release artifacts
 latest.json
+
+# Python bytecode from the training scripts in evals/
+__pycache__/

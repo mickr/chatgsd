@@ -75,7 +75,9 @@ Runs of the same prompt differ by up to four points on about 330 sentences, so c
 
 `review.mjs` is a second reader's pass over the key: `make` writes a checklist of the sentences where the lens and the key disagree plus a sample of two-label rows, and `apply` folds the ticks back in, keeping the old key beside the new one.
 
-`distil/` trains a small local model to copy the vote from teacher-labelled notes; its README walks through the method and what it scored.
+A roles run asks with the prompt the app would pick (`rolesPromptFor` in `provider.mjs`): `roles_notes.txt` for a note whose lines are at least half list items, `roles.txt` otherwise. `LENS_READER=<name>` stands in for the name the app takes from the writer's profile. A change to either file is checked on both: the synthetic `Roles` tests for arguments and reports, and the writer's ticks for meeting notes.
+
+`distil/` trains a small local model to copy the vote from teacher-labelled notes; its README walks through the method and what it scored. `distil/roles_ticks.py` scores a roles prompt's runs against the lines the writer ticked and accepted, and `distil/roles_pool.py` writes the sheet the writer accepts lines on. `distil/roles_filter.py` trains the filter the app applies after the vote on list-shaped notes, from those sheets and from the thumbs the app collects, and exports its weights to `src-tauri/src/agent/lens_filter.json`. `assert.mjs` grades a `Roles` run on a list-shaped note after the same filter, so the tests score what the app draws: `filter.mjs` is a port of the app's, and the first time it is used it recomputes every parity line in the weights file and throws if a number differs. `summary.mjs` votes, caps the main points at two, and then filters, which is the app's order.
 `distil/export_model.py` packages a trained checkpoint into the five-file safetensors bundle, parity reference, and deterministic `.tar.gz` archive the app's installer consumes.
 
 `votes.mjs` holds the app's vote rules (`settle_label` and `settle_role` in `src-tauri/src/agent/lens.rs`) for all three scripts. Change both together.

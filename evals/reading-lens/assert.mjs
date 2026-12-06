@@ -2,6 +2,9 @@
 // `expect` is a list of { has, is } rows: `has` is a fragment that picks the
 // sentence, `is` the label or role it should carry (a list means any of them,
 // "-" means none). `need` on a row makes the whole run fail when it is missed.
+import { keeps } from "./filter.mjs";
+import { isListNote, noteFor, readerName } from "./provider.mjs";
+
 function marksByLine(output) {
   return output.split("\n").map((line) => {
     const match = line.match(/^\[([^\]]+)\] (.*)$/);
@@ -25,8 +28,20 @@ function restraint(lines) {
   ];
 }
 
+/**
+ * What the app draws of a roles run on a note from a meeting: a drawn role the
+ * filter turns down draws nothing. Other notes and tasks are drawn as marked.
+ */
+function drawn(lines, vars) {
+  if (vars.task !== "roles" || !isListNote(noteFor(vars.doc))) return lines;
+  const reader = readerName();
+  return lines.map((line, place) =>
+    DRAWN_ROLES.has(line.mark) && !keeps(line.text, place, lines.length, reader) ? { ...line, mark: "-" } : line,
+  );
+}
+
 export default function grade(output, context) {
-  const lines = marksByLine(String(output));
+  const lines = drawn(marksByLine(String(output)), context.vars);
   const expected = context.vars.expect ?? [];
   const components = expected.map(({ has, is, need }) => {
     const wanted = Array.isArray(is) ? is : [is];
