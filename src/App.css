@@ -645,6 +645,33 @@ html.dark {
   color: var(--color-text-muted);
 }
 
+/* A comment in the note's Markdown: a marker in place of the text it hides. */
+.prose span[data-html-comment] {
+  margin: 0 0.15em;
+  padding: 0.05em 0.35em;
+  border-radius: 4px;
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.68em;
+  font-weight: 400;
+  vertical-align: 0.12em;
+  cursor: default;
+  user-select: none;
+}
+.prose span[data-html-comment]::before {
+  content: "<!--";
+}
+.prose span[data-html-comment].ProseMirror-selectednode {
+  outline: 1.5px solid var(--color-text-muted);
+  outline-offset: 1px;
+}
+@media print {
+  .prose span[data-html-comment] {
+    display: none !important;
+  }
+}
+
 /* Blockquotes */
 .prose
   :where(blockquote):not(:where([class~="not-prose"], [class~="not-prose"] *)) {

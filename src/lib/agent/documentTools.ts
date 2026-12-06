@@ -18,6 +18,7 @@ import {
 import { locatePassage, validateMemoryAnchor } from "./writingOffers";
 import { documentChange, type NoteChange } from "./turnChanges";
 import type { AgentLineChange } from "../../components/editor/AgentChangeMarker";
+import { withEscapes } from "../../components/editor/MarkdownEscape";
 
 const undoHistoryKey = history().spec.key;
 
@@ -100,14 +101,14 @@ function markEmptyCells(node: JSONContent): JSONContent {
     : node;
 }
 
-function serializeMarkdownJson(
+export function serializeMarkdownJson(
   manager: NonNullable<Editor["storage"]["markdown"]>["manager"],
   json: JSONContent,
   docText: string,
 ): string {
   const preserveMarker = docText.includes(EMPTY_CELL_MARKER);
   const preserveUnitSeparator = docText.includes(TABLE_CELL_LINE_SEPARATOR);
-  let output = manager.serialize(preserveMarker ? json : markEmptyCells(json));
+  let output = manager.serialize(withEscapes(preserveMarker ? json : markEmptyCells(json)));
   if (!preserveMarker) {
     output = output.split(EMPTY_CELL_MARKER).join(" ");
   }

@@ -35,6 +35,7 @@ import {
   normalizeMarks,
   parseDocument,
   serializeDocument,
+  serializeMarkdownJson,
   trimTrailingEmptyParagraph,
 } from "../../lib/agent/documentTools";
 import { markdownHash, mergeExternalContent, type ExternalChange } from "../../lib/agent/merge";
@@ -65,6 +66,8 @@ import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { useOptionalNotes } from "../../context/NotesContext";
 import { useTheme } from "../../context/ThemeContext";
 import { Frontmatter } from "./Frontmatter";
+import { HtmlComment, HtmlCommentLine } from "./HtmlComment";
+import { MarkdownEscape } from "./MarkdownEscape";
 import { BlockMathEditor } from "./BlockMathEditor";
 import { LinkEditor } from "./LinkEditor";
 import { SearchToolbar } from "./SearchToolbar";
@@ -1173,6 +1176,9 @@ export function Editor({
         },
       }),
       Frontmatter,
+      HtmlComment,
+      HtmlCommentLine,
+      MarkdownEscape,
       Markdown.configure({}),
       SearchHighlight.configure({
         matches: [],
@@ -1215,7 +1221,7 @@ export function Editor({
             null,
             slice.content,
           );
-          return manager.serialize(doc.toJSON());
+          return serializeMarkdownJson(manager, doc.toJSON(), doc.textContent);
         } catch {
           return fallback;
         }

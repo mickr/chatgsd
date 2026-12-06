@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { serializeMarkdownJson } from "./documentTools";
 
 /** What the panel shows about a selection. */
 export interface SelectionSummary {
@@ -77,7 +78,7 @@ export function summarizeRange(
   const opening: ReturnType<ProseMirrorNode["toJSON"]>[] = [];
   for (let index = 0; index < Math.min(content.childCount, PREVIEW_BLOCKS); index++)
     opening.push(content.child(index).toJSON());
-  const preview = clipPreview(manager.serialize({ type: "doc", content: opening }));
+  const preview = clipPreview(serializeMarkdownJson(manager, { type: "doc", content: opening }, doc.textContent));
   return {
     ...preview,
     clipped: preview.clipped || content.childCount > PREVIEW_BLOCKS,

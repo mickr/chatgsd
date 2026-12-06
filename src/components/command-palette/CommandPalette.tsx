@@ -32,6 +32,7 @@ import {
 } from "../ui";
 import { cleanTitle } from "../../lib/utils";
 import { plainTextFromMarkdown } from "../../lib/plainText";
+import { serializeDocument } from "../../lib/agent/documentTools";
 import { duplicateNote } from "../../services/notes";
 import {
   CopyIcon,
@@ -296,9 +297,8 @@ export function CommandPalette({
               let markdown = currentNote.content;
               const editorInstance = editorRef?.current;
               if (editorInstance) {
-                const manager = editorInstance.storage.markdown?.manager;
-                if (manager) {
-                  markdown = manager.serialize(editorInstance.getJSON());
+                if (editorInstance.storage.markdown?.manager) {
+                  markdown = serializeDocument(editorInstance);
                   markdown = markdown.replace(/&nbsp;|&#160;/g, " ");
                 } else {
                   markdown = editorInstance.getText();
