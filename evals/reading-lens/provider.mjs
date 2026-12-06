@@ -18,6 +18,11 @@ const CONTEXT_SENTENCES = 4;
 const MAX_SENTENCE_CHARS = 600;
 const MAX_WAIT_SECONDS = 120;
 const PROMPT_FILES = { general: "labels.txt", research: "research.txt", roles: "roles.txt", notes: "roles_notes.txt" };
+const LABELS = {
+  general: ["claim", "support", "assumption", "hedge", "commitment", "recommendation", "question", "padding"],
+  research: ["reported", "concluded", "assumption", "hedge", "commitment", "recommendation", "question", "padding"],
+};
+const ROLES = ["main", "cornerstone", "key_fact", "supporting"];
 const LIST_LINE = /^\s*([-*+]|\d+[.)])\s+/;
 const NOTES_LIST_SHARE = 0.5;
 
@@ -94,24 +99,29 @@ async function complete(system, user, model) {
   throw new Error("Gateway kept answering 429.");
 }
 
-function rows(reply, key) {
+function rows(reply, key, allowed) {
   const object = reply.match(/\{[\s\S]*\}/);
   if (!object) return null;
   try {
     const parsed = JSON.parse(object[0])[key];
-    return Array.isArray(parsed) ? parsed.filter((row) => Number.isInteger(row?.n)) : null;
+    if (!Array.isArray(parsed)) return null;
+    const indexed = parsed.filter((row) => Number.isInteger(row?.n) && row.n >= 0);
+    if (parsed.length && !indexed.length) return null;
+    return indexed.filter((row) => allowed.includes(row[key === "roles" ? "role" : "label"]));
   } catch {
     return null;
   }
 }
 
-export async function labels(sentences, system, model) {
+export async function labels(sentences, system, model, vocabulary = "general") {
+  const allowed = LABELS[vocabulary];
+  if (!allowed) throw new Error(`Unknown reading lens vocabulary: ${vocabulary}`);
   const found = new Array(sentences.length).fill(null);
   for (let start = 0; start < sentences.length; start += BATCH_SENTENCES) {
     const batch = sentences.slice(start, start + BATCH_SENTENCES);
     const context = sentences.slice(Math.max(0, start - CONTEXT_SENTENCES), start).map(prepared).join(" ");
     const user = `${context ? `Text just before, for context only:\n${context}\n\n` : ""}Label these sentences:\n${numbered(batch)}`;
-    const parsed = rows(await complete(system, user, model), "labels");
+    const parsed = rows(await complete(system, user, model), "labels", allowed);
     if (!parsed) throw new Error("The model's answer held no labels object.");
     for (const row of parsed) if (row.n >= 1 && row.n <= batch.length) found[start + row.n - 1] ??= row.label;
   }
@@ -119,7 +129,7 @@ export async function labels(sentences, system, model) {
 }
 
 export async function roles(sentences, system, model) {
-  const parsed = rows(await complete(system, `Document:\n${numbered(sentences)}`, model), "roles");
+  const parsed = rows(await complete(system, `Document:\n${numbered(sentences)}`, model), "roles", ROLES);
   if (!parsed) throw new Error("The model's answer held no roles object.");
   const found = new Array(sentences.length).fill(null);
   for (const row of parsed) if (row.n >= 1 && row.n <= sentences.length) found[row.n - 1] ??= row.role;
@@ -175,7 +185,7 @@ export default class ReadingLensProvider {
       const system = task === "roles" ? rolesPromptFor(markdown) : promptFor(vocabulary);
       const marks = task === "roles"
         ? await roles(sentences, system, this.config.model)
-        : await labels(sentences, system, this.config.model);
+        : await labels(sentences, system, this.config.model, vocabulary);
       // One line per sentence, so the eval viewer reads like the note's gutter.
       return { output: sentences.map((s, i) => `[${marks[i] ?? "-"}] ${s}`).join("\n") };
     } catch (error) {
