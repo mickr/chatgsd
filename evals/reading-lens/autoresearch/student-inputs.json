@@ -1,0 +1,87 @@
+{
+  "path": "ratchet-writer-reader/student-scores.json",
+  "sha256": "9f76a1852e56b7dfa2567df82c78d3a63104d3a8db2cd8474a707f1aa3cdfabe",
+  "provenance": [
+    {
+      "path": "weight/tuned-routed.runs-routed-tuning.npy",
+      "sha256": "2e4f25d222db7d82e91bd245f9403a83c0dd9791e4a238633c7fea98c0cc9262"
+    },
+    {
+      "path": "runs-routed-tuning/0dd3eb79-422d-46ca-9944-f602fc3039c1.json",
+      "sha256": "bf9e8f91fa160c05517888b319be3bbe51d54006ed7eaea6b20a4f57047eed5b"
+    },
+    {
+      "path": "runs-routed-tuning/1b7b08fd-7888-40e4-baea-4188a36e1e9e.json",
+      "sha256": "eed725f8176f81701a7afe232d2858a7a30ffb6e808f9085c412adc2a865cccf"
+    },
+    {
+      "path": "runs-routed-tuning/5cb7de59-0006-493c-9e36-a75a770b32e2.json",
+      "sha256": "ae5dabe4f2701b98f7104e0f0afc278004fda09945b8814c7caae26929dd2a28"
+    },
+    {
+      "path": "runs-routed-tuning/7a7621a1-5dec-4a09-b1d9-384b3258f422.json",
+      "sha256": "62c0734d930f01eb48151210b28ddda039159c27f0422ad68ba2c8dfb31f7ec4"
+    },
+    {
+      "path": "runs-routed-tuning/a9b49d3a-148a-488b-b40b-e105bdf25195.json",
+      "sha256": "78bcda744f8165ba8771bd200f36a693229ccaf5c37348fe3492f7299aea6f5f"
+    },
+    {
+      "path": "runs-routed-tuning/ae3c7ec8-ae7c-4ca6-9990-2ad065446202.json",
+      "sha256": "5281c85f3588603242f8bf7661b21ca4145661f3cf956b787bd5c8534466f5ed"
+    },
+    {
+      "path": "runs-routed-tuning/b7d8bfd2-a568-47e7-bf23-c6acb0f5fafb.json",
+      "sha256": "ab951838d2743e3dee47432a765055bb368741648b9d0093c4a73d929323850b"
+    },
+    {
+      "path": "runs-routed-tuning/f918ce4f-c5d8-4db4-99d0-757ecacedcdb.json",
+      "sha256": "6a8fe141be9b0d8bc38f28c632647c3b61b1406f0e27f9e2128ec316a32a8c33"
+    },
+    {
+      "path": "runs-routed-tuning/not_eJs51PpwE37n4H.json",
+      "sha256": "ba2e4f8b8448b537f0132128de71353a5c18bd3aa8794c7af7f17cde22d25f7a"
+    },
+    {
+      "path": "weight/tuned-routed.runs-g1-holdout.npy",
+      "sha256": "507e2e001669aab5597eb6ef2a7345fb4965715378090ae789bea7924dc10718"
+    },
+    {
+      "path": "runs-g1-holdout/0ec0fef8-5c86-4696-9191-c244a284a173.json",
+      "sha256": "0f532434721a7168a99cde5646deaf1341de90a28ed260394a97229269e329b0"
+    },
+    {
+      "path": "runs-g1-holdout/1c5ef0b5-89d8-4f90-8ee1-eadc0821e395.json",
+      "sha256": "f1a2a6ff3e1c94fafc542c193c487332ad78d7b5996751b64964cd7475444bac"
+    },
+    {
+      "path": "runs-g1-holdout/61b91d9e-07e5-4938-a14c-b3efef027d01.json",
+      "sha256": "e4ce8850c2570af50d04542a827eb0f0af02c14dbbdbd945c3e41e76617747e5"
+    },
+    {
+      "path": "runs-g1-holdout/8c79afb5-810b-48d2-aa3c-759572f8d760.json",
+      "sha256": "8b7febaeaec298f5587d24e3c88dc8cdb2c4abfb73f79e2eac91d42a63e5e623"
+    },
+    {
+      "path": "runs-g1-holdout/c35f17f3-a7ed-4aec-accb-b57d786ad725.json",
+      "sha256": "d5ed5d37cd2e45e473e833bdf09ee9dbc4ad670b1cfae192e170d5016eb59b77"
+    },
+    {
+      "path": "runs-g1-holdout/da6761d1-a563-4522-9407-41036933acd8.json",
+      "sha256": "00e12758aabb59ec26530ae74bd76ce2896d32c6ec98d7fd60c8c08016701a8e"
+    },
+    {
+      "path": "runs-g1-holdout/e53e6adb-1b16-4c45-ba5b-ecfe12422d7d.json",
+      "sha256": "ce3764ef97d573e48a547d418762cc6e93300172ca22be05ec283d2484b7f43f"
+    },
+    {
+      "path": "runs-g1-holdout/not_MfXgLDekTtqsDy.json",
+      "sha256": "09b5bb20f44440b7a35cdf8d8ffe1b6e940f75e37459d410c90b2ba7cb0a7995"
+    },
+    {
+      "path": "runs-g1-holdout/not_xzhvluFglAUDAI.json",
+      "sha256": "37b3518b82060b15701a4db48473eb5e4745bfc562f223eff6dae0b52579eeec"
+    }
+  ],
+  "limitation": "Cached historical predictions, not fresh inference or proof of checkpoint parity"
+}
