@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "historical_only": true,
+  "limitations": [
+    "All 18 notes trained the shipped filter. No fresh holdout claim.",
+    "Wanted marks are judged; main-role correctness and warning categories are not separately labelled.",
+    "Frozen responses evaluate downstream decisions only, not prompt or model changes."
+  ],
+  "prompts": {
+    "src-tauri/src/agent/lens_prompts/labels.txt": "32716ad97ccac97d5ce3bf51032b7b9d87047cd2294f161bda0de419069e7fab",
+    "src-tauri/src/agent/lens_prompts/research.txt": "c48e730e1745a7afd59f70de670e383f643fe966a924718f164590e2e8dde0de",
+    "src-tauri/src/agent/lens_prompts/roles.txt": "8460eaa56df16ec2903e2f73fa043c8a763ab7d3b92fb4286185470681c30d73",
+    "src-tauri/src/agent/lens_prompts/roles_notes.txt": "7d71dfc3083820ec258bb7f007499131accde43aaf07e8a013c3433f9c829227"
+  },
+  "cases": [
+    {
+      "id": "note-01",
+      "group": "fcedf71205b2abe12082b8f3b286bf057cc01b5d4b236351939a68dfb1b66220",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-01.json",
+      "case_sha256": "0e4786323676e4b9b8caddda4f18d797103481bf88559c603d194b776c105285",
+      "runs": "runs-routed-all/0dd3eb79-422d-46ca-9944-f602fc3039c1.json",
+      "runs_sha256": "bf9e8f91fa160c05517888b319be3bbe51d54006ed7eaea6b20a4f57047eed5b"
+    },
+    {
+      "id": "note-02",
+      "group": "58aac88c2fcc2ca5c42fd6976e2a4c4fbc03a21e5558e8388e530a4d6a0f6439",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-02.json",
+      "case_sha256": "91bf8a464200ebf0ca9968d5cbb9815c6729f2641f9e0ab922092cefad2724c2",
+      "runs": "runs-routed-all/0ec0fef8-5c86-4696-9191-c244a284a173.json",
+      "runs_sha256": "0f532434721a7168a99cde5646deaf1341de90a28ed260394a97229269e329b0"
+    },
+    {
+      "id": "note-03",
+      "group": "4607acb3819449d112160ff9a0e6a6d093cf34c3ae51028005309dca7ff9aad9",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-03.json",
+      "case_sha256": "b02bb15736366f658b9d929ae1de7b25426296c443167453dc67e1ae59997418",
+      "runs": "runs-routed-all/1b7b08fd-7888-40e4-baea-4188a36e1e9e.json",
+      "runs_sha256": "eed725f8176f81701a7afe232d2858a7a30ffb6e808f9085c412adc2a865cccf"
+    },
+    {
+      "id": "note-04",
+      "group": "2e895312ab36af946ae798cf904400f90e9154897d9d4946dbc52dd5f4296181",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-04.json",
+      "case_sha256": "dffe19ed5b9c5ef745391a4a5e9879d4b270907af5784bcd87dd91bac2186290",
+      "runs": "runs-routed-all/1c5ef0b5-89d8-4f90-8ee1-eadc0821e395.json",
+      "runs_sha256": "f1a2a6ff3e1c94fafc542c193c487332ad78d7b5996751b64964cd7475444bac"
+    },
+    {
+      "id": "note-05",
+      "group": "7a7c696316dbea027754c0cedb8260a75487c647181893da20a34d5e8144a7f1",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-05.json",
+      "case_sha256": "af63e9532d64c47d42999aedb73bcc4846538a27b982c52efa44863d0ee05c3e",
+      "runs": "runs-routed-all/5cb7de59-0006-493c-9e36-a75a770b32e2.json",
+      "runs_sha256": "ae5dabe4f2701b98f7104e0f0afc278004fda09945b8814c7caae26929dd2a28"
+    },
+    {
+      "id": "note-06",
+      "group": "d62d2c870ac222cbdc4d3bcc65d341c8dd77102d63d2ac18db5fb9844b534214",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-06.json",
+      "case_sha256": "571d2a5300dc1403cd4807e87f99fd9608b65876e19766d1b272a1b12931db0a",
+      "runs": "runs-routed-all/61b91d9e-07e5-4938-a14c-b3efef027d01.json",
+      "runs_sha256": "e4ce8850c2570af50d04542a827eb0f0af02c14dbbdbd945c3e41e76617747e5"
+    },
+    {
+      "id": "note-07",
+      "group": "f7f58f6a81eba0305ecfc6890a577dd24949bd984e06dc8646f10dec44b456d6",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-07.json",
+      "case_sha256": "3905d51098311eb49a9efa8023d3ab2247928961a35495375789bb5eda889b4a",
+      "runs": "runs-routed-all/7a7621a1-5dec-4a09-b1d9-384b3258f422.json",
+      "runs_sha256": "62c0734d930f01eb48151210b28ddda039159c27f0422ad68ba2c8dfb31f7ec4"
+    },
+    {
+      "id": "note-08",
+      "group": "50ba3a50eee6987ea2fb1b2af635b37d90c492b6a6513081fe29c4373da1d4ae",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-08.json",
+      "case_sha256": "a1689aec1e265ee864e359d1ed2cd847fe6c44258c0edfebf924f26fb85a4349",
+      "runs": "runs-routed-all/8c79afb5-810b-48d2-aa3c-759572f8d760.json",
+      "runs_sha256": "8b7febaeaec298f5587d24e3c88dc8cdb2c4abfb73f79e2eac91d42a63e5e623"
+    },
+    {
+      "id": "note-09",
+      "group": "a3f1d83ca471eed1ad2a0b5025feb8882aeaf58338bf60284e8d6d69c5858b9a",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-09.json",
+      "case_sha256": "f6c94413e983ecea8105dc4d107f67eeb23605ab1aa4f4042a11460b42193033",
+      "runs": "runs-routed-all/a9b49d3a-148a-488b-b40b-e105bdf25195.json",
+      "runs_sha256": "78bcda744f8165ba8771bd200f36a693229ccaf5c37348fe3492f7299aea6f5f"
+    },
+    {
+      "id": "note-10",
+      "group": "e4dd33f13bb55b7dfa7d309dd71edc2d789c5fa7dd81b025427c634e76949036",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-10.json",
+      "case_sha256": "020a18cff902c6841f18d509d571bd555ee740ee8853889c00073bc6ffd94c43",
+      "runs": "runs-routed-all/ae3c7ec8-ae7c-4ca6-9990-2ad065446202.json",
+      "runs_sha256": "5281c85f3588603242f8bf7661b21ca4145661f3cf956b787bd5c8534466f5ed"
+    },
+    {
+      "id": "note-11",
+      "group": "8287c552077f5ef1e8ba75c91786055b3548607b1f3c2236fe097493118ec229",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-11.json",
+      "case_sha256": "b9776ed833d74a29fe749e8c8d1470bdd4dc02d11c451f4384373fcc864528ec",
+      "runs": "runs-routed-all/b7d8bfd2-a568-47e7-bf23-c6acb0f5fafb.json",
+      "runs_sha256": "ab951838d2743e3dee47432a765055bb368741648b9d0093c4a73d929323850b"
+    },
+    {
+      "id": "note-12",
+      "group": "e242817f29ab88bdb09fa2fc5c87c410aa82eb7165cd2ddf204771dc3f29859b",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-12.json",
+      "case_sha256": "a6ac328fd8ef5226adc9d7aa4e72565daa0c4df1f5f830af50f09dc0d4cf0447",
+      "runs": "runs-routed-all/c35f17f3-a7ed-4aec-accb-b57d786ad725.json",
+      "runs_sha256": "d5ed5d37cd2e45e473e833bdf09ee9dbc4ad670b1cfae192e170d5016eb59b77"
+    },
+    {
+      "id": "note-13",
+      "group": "2e8eb6b035ee44ea7b48f527540de75a159f6527a54f2e89dc16ff5460bd5f8b",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-13.json",
+      "case_sha256": "8decc268c5e8af437fabd0e10d817e79550bf4e7ebf2f62fa93bf4a3f10cb938",
+      "runs": "runs-routed-all/da6761d1-a563-4522-9407-41036933acd8.json",
+      "runs_sha256": "00e12758aabb59ec26530ae74bd76ce2896d32c6ec98d7fd60c8c08016701a8e"
+    },
+    {
+      "id": "note-14",
+      "group": "2969e83c2691a1b094764538b23e841eb2107af74e76f374543358980592c970",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-14.json",
+      "case_sha256": "a1690a8c1493c45137ac287c24232c34e7fb427560dedbe29d5aacd6a4e0d6e7",
+      "runs": "runs-routed-all/e53e6adb-1b16-4c45-ba5b-ecfe12422d7d.json",
+      "runs_sha256": "ce3764ef97d573e48a547d418762cc6e93300172ca22be05ec283d2484b7f43f"
+    },
+    {
+      "id": "note-15",
+      "group": "58c341961dadb0051d3d1888d2b5e8127cef88bfb7b825911ef4d33f25de831b",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-15.json",
+      "case_sha256": "b8e651394cf1479ede65e1245177e782764ce3cee295db011d922df5967e9825",
+      "runs": "runs-routed-all/f918ce4f-c5d8-4db4-99d0-757ecacedcdb.json",
+      "runs_sha256": "6a8fe141be9b0d8bc38f28c632647c3b61b1406f0e27f9e2128ec316a32a8c33"
+    },
+    {
+      "id": "note-16",
+      "group": "8c290756f71cf266b310084987114666a788bd5141a304b58805cc646b56a5a5",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-16.json",
+      "case_sha256": "01cc8d1688049995ac20330cbc52b4aabfab11a3df7d4a8367d973aac9c74bb8",
+      "runs": "runs-routed-all/not_MfXgLDekTtqsDy.json",
+      "runs_sha256": "09b5bb20f44440b7a35cdf8d8ffe1b6e940f75e37459d410c90b2ba7cb0a7995"
+    },
+    {
+      "id": "note-17",
+      "group": "16831e35bd607aa7a58d385f8a18b6fbb7bb58fff078cb4b1de5f7d61ea96105",
+      "split": "train",
+      "case": "ratchet-writer/cases/note-17.json",
+      "case_sha256": "306f832c6536fb36a77f36573442713fba0a70cb66cec1993ef46b074f388125",
+      "runs": "runs-routed-all/not_eJs51PpwE37n4H.json",
+      "runs_sha256": "ba2e4f8b8448b537f0132128de71353a5c18bd3aa8794c7af7f17cde22d25f7a"
+    },
+    {
+      "id": "note-18",
+      "group": "c1877c45b3727734517e33706fc3e39034e5d3095c48f96533ec71ce4097ca62",
+      "split": "historical_test",
+      "case": "ratchet-writer/cases/note-18.json",
+      "case_sha256": "79850a417eb1d9452aa4c09a842f8c251a429f510e99294727465b5c741c56d5",
+      "runs": "runs-routed-all/not_xzhvluFglAUDAI.json",
+      "runs_sha256": "37b3518b82060b15701a4db48473eb5e4745bfc562f223eff6dae0b52579eeec"
+    }
+  ]
+}
