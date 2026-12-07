@@ -1,0 +1,769 @@
+{
+  "schemaVersion": 1,
+  "status": "Validated research candidate; not the app default",
+  "transport": "Codex App Server, tool-less ephemeral read-only threads",
+  "model": "gpt-6.2-sol",
+  "reasoningEffort": "high",
+  "passes": 3,
+  "prompt": "main-risk-prompt.txt",
+  "promptSha256": "bae8b8c361927290707a4abf85bfc9cbcb96cf67cefd610ece1b97380ba201a4",
+  "preparation": {
+    "prose": "The app Markdown parser and blocksInDoc, preserving wrapped sentences and including table cells.",
+    "headings": "All headings retained in source order at their numbered sentence boundary; headings cannot receive tags.",
+    "limits": {
+      "minSentences": 5,
+      "maxSentences": 150,
+      "maxSentenceUtf16Units": 600
+    },
+    "reader": "Explicitly empty for this evaluation",
+    "sourceDigests": {
+      "src/lib/agent/lens/docBlocks.ts": "2750fdd5aab19477524038cd20b9fad624500f1a8b1070a5fc81bd6371e00c9a",
+      "src/lib/agent/lens/blocks.ts": "f2ddebcb7321dc1eb0e8cf461a692f674eff174a7b53a27afe4712d45127fe57",
+      "src/components/editor/Frontmatter.ts": "a624d2eff2b50442d012a96ef4159f5ae19ede446d3641516e4b0e4d758ce311"
+    },
+    "unsupportedDocuments": "Excluded before inference, with no replacements. The adapter rejected incompatible marks and unsupported HTML."
+  },
+  "selection": {
+    "main": "gradeMain from main.mjs with the frozen list-note filter; keep at most one main, highest agreeing count then earliest source position.",
+    "risk": "A sentence passes when at least two of three valid responses pass harm, exposure and open, with exact source evidence. Unknown user judgments count against conservative precision."
+  },
+  "filter": {
+    "version": "2026-12-06.279-t050",
+    "trained_on": {
+      "notes": 18,
+      "lines": 279
+    },
+    "keep_at": 0.5,
+    "intercept": 0.5020824584063105,
+    "features": [
+      {
+        "name": "place",
+        "mean": 0.49000811573268044,
+        "scale": 0.3109068913004994,
+        "weight": 0.3255968559403488
+      },
+      {
+        "name": "words",
+        "mean": 2.432950366395171,
+        "scale": 0.376623607362804,
+        "weight": -0.009606266226760706
+      },
+      {
+        "name": "names_reader",
+        "mean": 0.14695340501792115,
+        "scale": 0.3540594607852754,
+        "weight": 0.5220884304335013
+      },
+      {
+        "name": "others_task",
+        "mean": 0.05734767025089606,
+        "scale": 0.23250573104267994,
+        "weight": -0.11705763095367971
+      },
+      {
+        "name": "ends_on_name",
+        "mean": 0.15053763440860216,
+        "scale": 0.3575976160928147,
+        "weight": -0.013331652905876299
+      },
+      {
+        "name": "label",
+        "mean": 0.26523297491039427,
+        "scale": 0.4414571824430734,
+        "weight": 0.5347599921407713
+      },
+      {
+        "name": "figure",
+        "mean": 0.22939068100358423,
+        "scale": 0.42044095479900256,
+        "weight": 0.37313020854815854
+      },
+      {
+        "name": "question",
+        "mean": 0.0035842293906810036,
+        "scale": 0.05976104659689247,
+        "weight": -0.17296194890178862
+      }
+    ],
+    "parity": [
+      {
+        "sentence": "Decision: we ship the importer behind a flag on 3 March.",
+        "place": 0,
+        "size": 24,
+        "reader": "",
+        "features": [
+          0,
+          2.3978952727983707,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "probability": 0.800901257807444
+      },
+      {
+        "sentence": "Sam to send the revised quote by Friday.",
+        "place": 1,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.043478260869565216,
+          2.0794415416798357,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.6945217487503141
+      },
+      {
+        "sentence": "Ana will draft the migration plan.",
+        "place": 2,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.08695652173913043,
+          1.791759469228055,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.2490239809958997
+      },
+      {
+        "sentence": "Samantha to book the room for the offsite.",
+        "place": 3,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.13043478260869565,
+          2.0794415416798357,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.25623508964977953
+      },
+      {
+        "sentence": "The old importer reads one file at a time and holds the whole batch in memory.",
+        "place": 4,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.17391304347826086,
+          2.772588722239781,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.369510943738919
+      },
+      {
+        "sentence": "Next step: Sam's draft goes to legal before the 14th (Priya)",
+        "place": 5,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.21739130434782608,
+          2.3978952727983707,
+          1,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "probability": 0.9550793480627905
+      },
+      {
+        "sentence": "Budget: 40k for the quarter, agreed.",
+        "place": 6,
+        "size": 24,
+        "reader": "",
+        "features": [
+          0.2608695652173913,
+          1.791759469228055,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "probability": 0.8429829545406355
+      },
+      {
+        "sentence": "Who owns the rollout checklist?",
+        "place": 7,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.30434782608695654,
+          1.6094379124341003,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1
+        ],
+        "probability": 0.022626723796832796
+      },
+      {
+        "sentence": "Blocker: no staging database until the vendor signs.  ",
+        "place": 8,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.34782608695652173,
+          2.0794415416798357,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "probability": 0.7061682652520094
+      },
+      {
+        "sentence": "Goal: every customer on the new plan by the end of June",
+        "place": 9,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.391304347826087,
+          2.4849066497880004,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "probability": 0.7134167990099833
+      },
+      {
+        "sentence": "Follow up with the design team about the empty states (Ana, Tuesday)",
+        "place": 10,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.43478260869565216,
+          2.4849066497880004,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.42774350738720435
+      },
+      {
+        "sentence": "Ravi owns the on-call rota from next sprint.",
+        "place": 11,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.4782608695652174,
+          2.0794415416798357,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.33150872309569634
+      },
+      {
+        "sentence": "We talked about pricing for a while.",
+        "place": 12,
+        "size": 24,
+        "reader": "",
+        "features": [
+          0.5217391304347826,
+          1.9459101490553132,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.4628263434160827
+      },
+      {
+        "sentence": "Décision: on garde le fournisseur actuel.",
+        "place": 13,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.5652173913043478,
+          1.791759469228055,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "probability": 0.7524732414242544
+      },
+      {
+        "sentence": "Deadline is ٣ weeks after sign-off.",
+        "place": 14,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.6086956521739131,
+          1.791759469228055,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        "probability": 0.6970946709745216
+      },
+      {
+        "sentence": "sam should not match a lower-case name.",
+        "place": 15,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.6521739130434783,
+          1.9459101490553132,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.49690707810183743
+      },
+      {
+        "sentence": "Open question: does Sam need to approve the copy?",
+        "place": 16,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.6956521739130435,
+          2.1972245773362196,
+          1,
+          0,
+          0,
+          1,
+          0,
+          1
+        ],
+        "probability": 0.4547380778468295
+      },
+      {
+        "sentence": "Action items",
+        "place": 17,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.7391304347826086,
+          0.6931471805599453,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.5276334594586248
+      },
+      {
+        "sentence": "Priya is going to rerun the numbers, then Sam will review them.",
+        "place": 18,
+        "size": 24,
+        "reader": "",
+        "features": [
+          0.782608695652174,
+          2.4849066497880004,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.4029993514951873
+      },
+      {
+        "sentence": "Ship it.",
+        "place": 19,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.8260869565217391,
+          0.6931471805599453,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.5502576335434838
+      },
+      {
+        "sentence": "A very long label that runs well past the limit of characters: so it is not a label",
+        "place": 20,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.8695652173913043,
+          2.8903717578961645,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.5476552142199457
+      },
+      {
+        "sentence": "Risk: 2 of 5 pilots have not renewed (see the March report).",
+        "place": 21,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.9130434782608695,
+          2.4849066497880004,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "probability": 0.9126078720496583
+      },
+      {
+        "sentence": "Notes from the kickoff (draft)",
+        "place": 22,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          0.9565217391304348,
+          1.6094379124341003,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "probability": 0.5780901578342492
+      },
+      {
+        "sentence": "Lee to confirm the venue?",
+        "place": 23,
+        "size": 24,
+        "reader": "Sam Okafor",
+        "features": [
+          1,
+          1.6094379124341003,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1
+        ],
+        "probability": 0.04577261128520684
+      }
+    ]
+  },
+  "filterSha256": "0bf513e6daa801a8ede85c7b2dfaa13be154c40fb0e7495934bb4f6afe9c7de5",
+  "evaluation": {
+    "cohorts": [
+      {
+        "documents": 9,
+        "runDigest": "043b518b6254139bec07929004348c14a6ccbb37bef5aa6c7bab131f57e59e6b",
+        "reviewDigest": "c44b71f037948413fed5067c560caaf1c63c5f30b507c7614836bee4c824dc2e",
+        "candidateLockDigest": "113f883b886c7b9d9f49f00d6cd668509b11b85fdca29d1c7a90d707196402fc"
+      },
+      {
+        "documents": 20,
+        "runDigest": "55c1ea4bfa9ae7096c7df1dcb279b0be9536c62f9c1f8cd4c86666e8a16141f1",
+        "reviewDigest": "cfddb0362cc0c4c07a8a8cc22af80cba46f89b54d94fdef70a9515d9bdc75961",
+        "candidateLockDigest": "113f883b886c7b9d9f49f00d6cd668509b11b85fdca29d1c7a90d707196402fc"
+      }
+    ],
+    "documents": 29,
+    "main": {
+      "selected": 13,
+      "correct": 12,
+      "incorrect": 1,
+      "unknown": 0,
+      "precision": 0.9230769230769231,
+      "conservativePrecision": 0.9230769230769231,
+      "judgedCoverage": 1,
+      "judgedPrecision95": [
+        0.6668604907890041,
+        0.9862895787574435
+      ],
+      "recall": null
+    },
+    "risk": {
+      "selected": 37,
+      "correct": 32,
+      "incorrect": 5,
+      "unknown": 0,
+      "precision": 0.8648648648648649,
+      "conservativePrecision": 0.8648648648648649,
+      "judgedCoverage": 1,
+      "judgedPrecision95": [
+        0.7202258821599021,
+        0.9408670557426799
+      ],
+      "recall": null
+    },
+    "meetsObservedPrecisionTarget": true,
+    "limitations": [
+      "Human review covers displayed main and risk tags only; fresh-set recall is not measured.",
+      "The expansion was fixed after the first cohort; its errors remain included.",
+      "These samples do not establish population-wide accuracy."
+    ]
+  },
+  "development": {
+    "main": {
+      "notes": 13,
+      "displayed": 12,
+      "correct": 11,
+      "incorrect": 1,
+      "unjudged": 0,
+      "precision": 0.9166666666666666,
+      "conservativePrecision": 0.9166666666666666,
+      "judgedCoverage": 1,
+      "mainBearingNotes": 12,
+      "recoveredNotes": 11,
+      "mainBearingNoteRecall": 0.9166666666666666
+    },
+    "risk": {
+      "tp": 13,
+      "fp": 1,
+      "unknown": 0,
+      "positives": 16,
+      "selected": 14,
+      "precision": 0.9285714285714286,
+      "conservativePrecision": 0.9285714285714286,
+      "recall": 0.8125,
+      "judgedCoverage": 1,
+      "knownPositives": 16,
+      "conservativeRecallAllCases": 0.8125,
+      "unscorableCases": 0
+    }
+  },
+  "sources": [
+    {
+      "id": "node-recovery",
+      "sha256": "99782985a8ecb5a4700835ff6027a4495f74f79b6c3afc352f9ccaf9dfbce584",
+      "url": "https://github.com/nodejs/build/blob/8d1a8801254936640d43883d98251b5570891a3b/doc/disaster-recovery-plan.md",
+      "privateOnly": true
+    },
+    {
+      "id": "node-backups",
+      "sha256": "866f6548874a577207cb1a36fdf974160ea34e1809dba7c85a422e56f43d76d5",
+      "url": "https://github.com/nodejs/build/blob/048d1594f67fb03fd9046ad329d8e1edb4c214f7/backup/README.md",
+      "privateOnly": true
+    },
+    {
+      "id": "node-meeting-20261015",
+      "sha256": "a48068ba20e455aa55a1aea13a3b92584f962ea3116e44ebeeb94332c5c0e471",
+      "url": "https://github.com/nodejs/build/blob/fd582ead7563ad80637dc301c71e183c8e75c3b2/doc/meetings/build-wg-meeting-2026-10-15.md",
+      "privateOnly": true
+    },
+    {
+      "id": "prometheus-remote-read",
+      "sha256": "3559f828ebf46d43d80d57754855b06a8868e06afa562833107b54866220689a",
+      "url": "https://github.com/prometheus/prometheus/blob/0dee1f5819a8400ee9e8947e260f4a68af45dfaa/docs/querying/remote_read_api.md",
+      "privateOnly": true
+    },
+    {
+      "id": "rust-meeting-20240902",
+      "sha256": "60862fb2e7751a1215b91aef6b32f699bb37df12ea7baadaa56cc536ad03a7ca",
+      "url": "https://github.com/rust-lang/infra-team/blob/d3161ff6d7db772ae853ba62f4e939af31ebd288/meetings/2024-09-02.md",
+      "privateOnly": true
+    },
+    {
+      "id": "rust-backups",
+      "sha256": "01e20fb365d85e06d94a80a4c00dc6db499cf9079bf1505fba972ef5b572d56d",
+      "url": "https://github.com/rust-lang/infra-team/blob/62849e622b496ee885499cb31242864a122869ed/service-catalog/rust-assets-backup/README.md",
+      "privateOnly": true
+    },
+    {
+      "id": "rust-permissions",
+      "sha256": "58f41d237acee0c18dbf3e3f6acedf984c44e86c9852146ca0ee07d225b46b19",
+      "url": "https://github.com/rust-lang/infra-team/blob/8d7b56e781455164217104a6f93ff94e5ff5861e/service-catalog/datadog/about-permissions.md",
+      "privateOnly": true
+    },
+    {
+      "id": "nats-adr-10",
+      "sha256": "8a013afed470e73f65113353b7d4356df7ea3b9e0e541358c729ff88b23a35f1",
+      "url": "https://github.com/nats-io/nats-architecture-and-design/blob/451f76de05052dd57392532416cf629d987c616e/adr/ADR-10.md",
+      "privateOnly": true
+    },
+    {
+      "id": "nats-adr-11",
+      "sha256": "e754167c477f3d401fdf6c17aa9155ef83f3d48c6764ba6a05c5b3accfe40923",
+      "url": "https://github.com/nats-io/nats-architecture-and-design/blob/a9b8428dd6264b54e8892cac0fe3df6b7ed7cb79/adr/ADR-11.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-01",
+      "sha256": "349563ed6e86c912321b393f715025f268bbf6f8ed4a15b4906a1a478a52b069",
+      "url": "https://github.com/nodejs/build/blob/555b84eb8d4c61df87767abf701eec6d52c07912/doc/non-ansible-configuration-notes.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-03",
+      "sha256": "99b868073dd3a9f5c3618cd48b0aae3a4fa76f0850f6e7a047f0d59f1df55865",
+      "url": "https://github.com/nodejs/build/blob/164cd5bc779df667f37fab2d6ecd7ff91991a849/doc/orka-vpn.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-05",
+      "sha256": "06995fb90d6c79b47583541cebe71bb3e79d063eae054502596b07a9fa6cb5cd",
+      "url": "https://github.com/nodejs/build/blob/6ae85b8ec977dfd198a4f376d7353b7db970046a/doc/meetings/build-wg-meeting-2015-06-09.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-06",
+      "sha256": "15902e98c52e7cba5b853c2161909634bb24216da85d7f3fde37ccb80c8d49d5",
+      "url": "https://github.com/nodejs/build/blob/6ae85b8ec977dfd198a4f376d7353b7db970046a/doc/meetings/build-wg-meeting-2015-08-18.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-07",
+      "sha256": "8339614fc39081675f2e645a0b77aed6c43a11b8866dc3fdccde0bd88365b8d5",
+      "url": "https://github.com/nodejs/build/blob/f6af20e47accaf99400f1d0aeb3720c29b2faca3/doc/meetings/build-wg-meeting-2017-12-05.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-08",
+      "sha256": "bc7befc1d1264eca33a80086bcd3057d576bc241e757d915d6512b3e48e4daf5",
+      "url": "https://github.com/nodejs/build/blob/431d9a2eab74e6f055582e5d3b42d8097c9b8ded/doc/meetings/build-wg-meeting-2016-09-20.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-09",
+      "sha256": "aeffc2b8b730e1b4b0f770e5a57cda8096c71b6dd3e3b838dbb6c11f25262857",
+      "url": "https://github.com/prometheus/prometheus/blob/0ad6f6a8cb8fdde6cd7c7f289172dcf3cff8a9c4/docs/configuration/alerting_rules.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-10",
+      "sha256": "386bf02b6abe9c10754cfaa7d6f2635790f71d356e732beca3468eb266c0f7da",
+      "url": "https://github.com/prometheus/prometheus/blob/87ffac3e9d2104cd368d2e8962723d9fc3ee126f/web/ui/module/lezer-promql/README.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-12",
+      "sha256": "5d1fe12c4a34c97d175994621b8c5efbf3577472480d6b4873ee609326fa79fe",
+      "url": "https://github.com/prometheus/prometheus/blob/d5bfbe3114561a3329fc1bdda1d83e0133827220/tsdb/docs/bstream.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-13",
+      "sha256": "531c3375e7f2db9ce062a03cc1221c221fbcdb7f926b4fbd873dfe4e351a7e34",
+      "url": "https://github.com/prometheus/prometheus/blob/13564c03efe7517841fdc4c73905b1f630bfddcc/docs/configuration/template_examples.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-14",
+      "sha256": "09a64f435df8f06242d6b1cdce5d5d1a5d47c66955feb191e92b6d3808f79c48",
+      "url": "https://github.com/prometheus/prometheus/blob/e71425d03a2832d80438f1fa450e82018c5b00d4/docs/querying/examples.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-15",
+      "sha256": "d769ab604922eb59ce30a5c17646888ae73db9e72cbf1f5b8c29fde05d0dc198",
+      "url": "https://github.com/prometheus/prometheus/blob/98a69b77d1eda71c20836cbebf83b956c68de3a9/documentation/examples/kubernetes-rabbitmq/README.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-16",
+      "sha256": "4eedb13f2285ba3ae4690f15ec3ee5a42e66ada856be848f59bfdeaae05ea703",
+      "url": "https://github.com/prometheus/prometheus/blob/13564c03efe7517841fdc4c73905b1f630bfddcc/docs/installation.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-17",
+      "sha256": "ad5082d1c108151db2e5ed245509959e2cef2af4d9b1bbf2b91309c78cb605f8",
+      "url": "https://github.com/rust-lang/infra-team/blob/daccba32bfb985708f3aee4cbe6580c052c5a604/service-catalog/crates-io/README.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-18",
+      "sha256": "2a6c916c93a999c19ddc48a5aceda6dd4b9a429e2229b78cf109fad7ad997868",
+      "url": "https://github.com/rust-lang/infra-team/blob/daccba32bfb985708f3aee4cbe6580c052c5a604/service-catalog/dev-desktops/how-to-update-system.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-19",
+      "sha256": "f5088ebcb03c0912790b78384f7349d6ffe11ddcc1e28780d2b1662cb23871c9",
+      "url": "https://github.com/rust-lang/infra-team/blob/daccba32bfb985708f3aee4cbe6580c052c5a604/service-catalog/bors/README.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-21",
+      "sha256": "0c604e847798d7c1fa59972aaa7cc8ee66bf5e166703950107585970adb3443c",
+      "url": "https://github.com/rust-lang/infra-team/blob/050a305b9fc6d961b29f1fd25da71ae3efec8445/meetings/2019-10-29.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-22",
+      "sha256": "2184ca6bbcaf33fcf63f95719251e8df9ea56424d7686ee5365e7c3a6f5a200b",
+      "url": "https://github.com/rust-lang/infra-team/blob/71ab7e671b227d8d191f63fc409fe506996b9a80/meetings/2024-03-04.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-23",
+      "sha256": "ae9f6cb383bb09f136600468f3a6f6339de02902ccc04b80543c7cb8ec669850",
+      "url": "https://github.com/rust-lang/infra-team/blob/8dfba0646f348d6c961b722cf73ce6c5091d2f89/meetings/2019-11-05.md",
+      "privateOnly": true
+    },
+    {
+      "id": "expansion-24",
+      "sha256": "75b04d1622d897b5b1e62ad1c81f7a627d6685a7ad061be433a69198b0c48500",
+      "url": "https://github.com/rust-lang/infra-team/blob/050a305b9fc6d961b29f1fd25da71ae3efec8445/meetings/2019-11-12.md",
+      "privateOnly": true
+    }
+  ],
+  "evidence": {
+    "candidateLockSha256": "113f883b886c7b9d9f49f00d6cd668509b11b85fdca29d1c7a90d707196402fc",
+    "localDirectory": ".omp/ratchet/main-risk/",
+    "freshRunDigests": [
+      "043b518b6254139bec07929004348c14a6ccbb37bef5aa6c7bab131f57e59e6b",
+      "55c1ea4bfa9ae7096c7df1dcb279b0be9536c62f9c1f8cd4c86666e8a16141f1"
+    ],
+    "localReports": [
+      "fresh-combined-score.json",
+      "native-v4-high-full-score.json"
+    ],
+    "rawEvidence": "Raw document text, model receipts and human review records remain local; redistribution permissions were not established."
+  }
+}

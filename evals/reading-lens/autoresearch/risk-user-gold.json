@@ -796,8 +796,8 @@
         {
           "n": 7,
           "text": "A study of a large IT services firm reported that hours worked rose by 18% while output stayed flat [3].",
-          "accept": [],
-          "authority": "unreviewed"
+          "accept": [true],
+          "authority": "user"
         },
         {
           "n": 8,
