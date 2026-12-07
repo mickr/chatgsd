@@ -14,6 +14,16 @@ describe("sentencesIn", () => {
     }
   });
 
+  it.each(["\n", "\r\n", "\r"])("keeps wrapped prose intact across %j", (wrap) => {
+    const first = `The restore process keeps${wrap}a second copy of every archive.`;
+    const second = "The audit job checks it nightly.";
+    const text = `  ${first}${wrap}${second}`;
+    expect(sentencesIn(text)).toEqual([
+      { text: first, start: 2, end: 2 + first.length },
+      { text: second, start: 2 + first.length + wrap.length, end: text.length },
+    ]);
+  });
+
   it("drops sentences under four words", () => {
     const text = "Too short. Only three words. Churn fell in March. All 86 existing tests pass.";
     expect(sentencesIn(text).map((s) => s.text)).toEqual([

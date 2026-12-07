@@ -49,7 +49,8 @@ function continuesAcrossAbbreviation(prevText: string, nextText: string): boolea
 export function sentencesIn(text: string): LensSentence[] {
   if (!text.trim()) return [];
   const raw: Span[] = [];
-  for (const part of SEGMENTER.segment(text)) {
+  // Markdown soft wraps are not sentence boundaries; keep UTF-16 positions unchanged.
+  for (const part of SEGMENTER.segment(text.replace(/[\r\n]/g, " "))) {
     raw.push({ start: part.index, end: part.index + part.segment.length });
   }
   if (!raw.length) return [];
