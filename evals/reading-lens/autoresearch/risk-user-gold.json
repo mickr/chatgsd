@@ -556,8 +556,8 @@
         {
           "n": 10,
           "text": "Of the 14 accounts that cancelled, 9 had a ticket open for more than three days in their final month.",
-          "accept": [],
-          "authority": "unreviewed"
+          "accept": [true],
+          "authority": "user"
         },
         {
           "n": 11,
@@ -784,14 +784,14 @@
         {
           "n": 5,
           "text": "An analysis of 61,000 Microsoft employees found that remote workers spent 25% less time collaborating across teams [2].",
-          "accept": [],
-          "authority": "unreviewed"
+          "accept": [true],
+          "authority": "user"
         },
         {
           "n": 6,
           "text": "Their networks became more siloed, with fewer new ties formed each month [2].",
-          "accept": [],
-          "authority": "unreviewed"
+          "accept": [false],
+          "authority": "user"
         },
         {
           "n": 7,
