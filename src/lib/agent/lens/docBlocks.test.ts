@@ -13,7 +13,7 @@ import { Frontmatter } from "../../../components/editor/Frontmatter";
 import { Wikilink } from "../../../components/editor/Wikilink";
 import { ScratchBlockMath } from "../../../components/editor/MathExtensions";
 import { lowlight } from "../../../components/editor/lowlight";
-import { blocksInDoc, offsetFor, posFor } from "./docBlocks";
+import { blocksInDoc, headingsInDoc, offsetFor, posFor } from "./docBlocks";
 
 const editors: Editor[] = [];
 
@@ -41,6 +41,16 @@ function openDoc(markdown: string): Editor {
 
 afterEach(() => {
   for (const editor of editors.splice(0)) editor.destroy();
+});
+
+it("retains headings at their sentence boundary without tagging headings or code", () => {
+  const editor = openDoc("# Service design\n\n## Chosen approach\n\nThe service keeps a second copy of each record.\n\n```text\n# Not a heading\n```\n\n## Remaining questions");
+  const blocks = blocksInDoc(editor.state.doc);
+  expect(headingsInDoc(editor.state.doc, blocks)).toEqual([
+    { before: 0, level: 1, text: "Service design" },
+    { before: 0, level: 2, text: "Chosen approach" },
+    { before: 1, level: 2, text: "Remaining questions" },
+  ]);
 });
 
 describe("blocksInDoc and posFor", () => {

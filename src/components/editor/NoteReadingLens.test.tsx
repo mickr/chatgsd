@@ -11,7 +11,8 @@ import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
-import type * as AgentContextModule from "../../context/AgentContext";
+import * as AgentContextModule from "../../context/AgentContext";
+import * as agentService from "../../services/agent";
 import { AgentDocumentProvider } from "../../context/AgentDocumentContext";
 import { resetLineVerdicts } from "../../lib/agent/lens/feedback";
 import { clearMeaningCache } from "../../lib/agent/lens/meaning";
@@ -121,6 +122,7 @@ function makeAgent(overrides: Record<string, unknown> = {}) {
     lensLabels: false,
     setLensLabels: vi.fn(),
     engineRoomStatus: { status: "ready" },
+    status: { status: "ready", account: { planNoticeSeen: true } },
     pendingQuestion: null,
     send: vi.fn().mockResolvedValue(true),
     conversation: { sessionId: "s1", items: [], runId: null, error: null },
@@ -196,7 +198,7 @@ describe("NoteReadingLens", () => {
     const summary = container.querySelector(".agent-lens-summary");
     expect(summary?.textContent).toContain("1 figure not in what was read");
     expect(summary?.textContent).toContain(
-      "Label what each sentence is doing. Sends this note's text to DeepSeek through Engine Room.",
+      "Label what each sentence is doing through Engine Room.",
     );
 
     // Click the missing figure -> popover opens with description and Check it button.
@@ -457,10 +459,10 @@ describe("NoteReadingLens", () => {
     mocks.invoke.mockImplementation(async (command: string, args: { sentences: string[] }) => {
       if (command === "lens_roles") {
         return args.sentences.map((_, i) => {
-          if (i === 0) return { role: "main", agreeing: 3 };
-          if (i === 1) return { role: "cornerstone", agreeing: 2 };
-          if (i === 2) return { role: "key_fact", agreeing: 3 };
-          return { role: null, agreeing: 0 };
+          if (i === 0) return { role: "main", agreeing: 3, riskAgreeing: 0, dropped: false };
+          if (i === 1) return { role: "cornerstone", agreeing: 2, riskAgreeing: 0, dropped: false };
+          if (i === 2) return { role: "key_fact", agreeing: 3, riskAgreeing: 0, dropped: false };
+          return { role: null, agreeing: 0, riskAgreeing: 0, dropped: false };
         });
       }
       return args.sentences.map((_, i) => ({
@@ -555,9 +557,9 @@ describe("NoteReadingLens", () => {
     mocks.invoke.mockImplementation(async (command: string, args: { sentences: string[] }) => {
       if (command === "lens_roles") {
         return args.sentences.map((_, i) => {
-          if (i === 1) return { role: "main", agreeing: 3 };
-          if (i === 2) return { role: "cornerstone", agreeing: 3 };
-          return { role: null, agreeing: 0 };
+          if (i === 1) return { role: "main", agreeing: 3, riskAgreeing: 0, dropped: false };
+          if (i === 2) return { role: "cornerstone", agreeing: 3, riskAgreeing: 0, dropped: false };
+          return { role: null, agreeing: 0, riskAgreeing: 0, dropped: false };
         });
       }
       return args.sentences.map(() => ({ label: "support", agreeing: 3 }));
@@ -631,7 +633,7 @@ describe("NoteReadingLens", () => {
       if (command === "lens_roles") {
         if (failRoles) throw new Error("Engine Room is busy (429).");
         return args.sentences.map((_, i) =>
-          i === 0 ? { role: "main", agreeing: 3 } : { role: null, agreeing: 0 },
+          i === 0 ? { role: "main", agreeing: 3, riskAgreeing: 0, dropped: false } : { role: null, agreeing: 0, riskAgreeing: 0, dropped: false },
         );
       }
       return args.sentences.map((_, i) => ({ label: i === 2 ? "hedge" : "claim", agreeing: 3 }));
@@ -688,7 +690,7 @@ describe("NoteReadingLens", () => {
 
     expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_roles")).toHaveLength(0);
     const summaryText = container.querySelector(".agent-lens-summary")?.textContent ?? "";
-    expect(summaryText.match(/Too long to find the main point \(over 150 sentences\)\./g)).toHaveLength(
+    expect(summaryText.match(/Too long to find main ideas and risks \(over 150 sentences\)\./g)).toHaveLength(
       1,
     );
   });
@@ -768,7 +770,7 @@ describe("NoteReadingLens", () => {
     ).toBe(false);
   });
 
-  it("labels sentences locally without Engine Room and skips whole-note roles", async () => {
+  it("labels sentences locally without cloud accounts and skips whole-note roles", async () => {
     vi.useFakeTimers();
     const { editor, host } = openNote(
       "First sentence states a finding clearly. Second sentence backs it up with numbers. Third sentence suggests what to do next. Fourth sentence adds detail. Fifth sentence closes the note.",
@@ -786,6 +788,7 @@ describe("NoteReadingLens", () => {
       lensLabeller: "local",
       lensModelStatus: { installed: true, version: "1", source: "installed", archiveBytes: 61_477_375 },
       engineRoomStatus: { status: "signed_out" },
+      status: { status: "signed_out", account: null },
     });
 
     await act(async () => {
@@ -820,9 +823,9 @@ describe("rating the reading lens", () => {
     mocks.invoke.mockImplementation(async (command: string, args: { sentences: string[] }) => {
       if (command === "lens_roles") {
         return args.sentences.map((_, i) => {
-          if (i === 0) return { role: "main", agreeing: 3, dropped: false };
-          if (i === 1) return { role: "key_fact", agreeing: 2, dropped: true };
-          return { role: null, agreeing: 0, dropped: false };
+          if (i === 0) return { role: "main", agreeing: 3, dropped: false, riskAgreeing: 0 };
+          if (i === 1) return { role: "key_fact", agreeing: 2, dropped: true, riskAgreeing: 0 };
+          return { role: null, agreeing: 0, dropped: false, riskAgreeing: 0 };
         });
       }
       return args.sentences.map(() => ({ label: "support", agreeing: 3 }));
@@ -1220,4 +1223,81 @@ describe("rating the reading lens", () => {
 
     scrollEl.remove();
   });
+});
+
+it("draws main and risk with ChatGPT alone, preserves headings, and requires plan consent", async () => {
+  const sentences = [
+    "The service keeps two copies of every record.",
+    "Failover can lose writes before the second copy arrives.",
+    "Each client receives an acknowledgement after the first copy.",
+    "Operators can inspect the replication lag on the dashboard.",
+    "The team will evaluate synchronous writes next week.",
+  ];
+  const { editor, host } = openNote(`# Current durability\n\n${sentences.join("\n\n")}`);
+  mocks.agent = makeAgent({
+    lensLabels: true,
+    engineRoomStatus: { status: "signed_out" },
+    status: { status: "ready", account: { planNoticeSeen: false } },
+  });
+  mocks.invoke.mockImplementation(async (command: string, args: { sentences: string[] }) => {
+    if (command !== "lens_roles") throw new Error(`Unexpected call: ${command}`);
+    return args.sentences.map((_, i) => ({
+      role: i === 0 ? "main" : null, agreeing: i === 0 ? 3 : 0,
+      dropped: false, riskAgreeing: i === 1 ? 2 : 0,
+    }));
+  });
+  await act(async () => {
+    root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+  });
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  mocks.agent = { ...mocks.agent, status: { status: "ready", account: { planNoticeSeen: true } } };
+  await act(async () => {
+    root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mocks.invoke).toHaveBeenCalledWith("lens_roles", {
+    sentences, headings: [{ before: 0, level: 1, text: "Current durability" }], notes: false,
+  });
+  expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe(sentences[0]);
+  expect(host.querySelector(".lens-risk-dotted")?.textContent).toBe(sentences[1]);
+  expect(container.querySelector(".agent-lens-summary")?.textContent).toContain("main point found · 1 risk");
+});
+
+it("finds main ideas with the real agent provider while the panel stays closed", async () => {
+  mocks.useRealAgent = true;
+  mocks.getSettings.mockResolvedValue({
+    theme: { mode: "system" }, agentReadingLens: true, agentLensLabels: true,
+  });
+  vi.mocked(agentService.getStatus).mockResolvedValueOnce({
+    status: "ready", detail: null,
+    account: { email: "reader@example.com", planUsage: true, planNoticeSeen: true },
+  });
+  const markdown = [
+    "The service keeps two copies of every record.",
+    "Failover can lose writes before the second copy arrives.",
+    "Each client receives an acknowledgement after the first copy.",
+    "Operators inspect the replication lag on their dashboard.",
+    "The team will evaluate synchronous writes next week.",
+  ].join("\n\n");
+  const { editor, host } = openNote(markdown);
+  mocks.invoke.mockImplementation(async (command: string, args: { sentences: string[] }) =>
+    command === "lens_roles"
+      ? args.sentences.map((_, i) => ({ role: i === 0 ? "main" : null, agreeing: i === 0 ? 3 : 0, dropped: false, riskAgreeing: i === 1 ? 3 : 0 }))
+      : [],
+  );
+  await act(async () => {
+    root.render(
+      <AgentDocumentProvider value={{
+        currentNote: { id: "note-1", title: "Note", content: markdown, path: "/tmp/note.md", modified: 0 },
+        notesFolder: "/tmp/notes", selectNote: vi.fn(),
+      }}>
+        <AgentContextModule.AgentProvider editorRef={{ current: editor }} editor={editor}>
+          <NoteReadingLens editor={editor} noteId="note-1" />
+        </AgentContextModule.AgentProvider>
+      </AgentDocumentProvider>,
+    );
+  });
+  expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe("The service keeps two copies of every record.");
+  expect(host.querySelector(".lens-risk-solid")?.textContent).toBe("Failover can lose writes before the second copy arrives.");
 });

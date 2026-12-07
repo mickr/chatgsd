@@ -113,7 +113,7 @@ export function curatedMarks(
   blocks: readonly LensBlock[],
   marks: readonly PositionedMark[],
 ): PositionedMark[] {
-  const roles = marks.filter((entry) => entry.mark.kind === "role");
+  const roles = marks.filter((entry) => entry.mark.kind === "role" || entry.mark.kind === "risk");
   const order = readingOrder(blocks);
   const kept: PositionedMark[] = [...roles];
   const candidates: Candidate[] = [];

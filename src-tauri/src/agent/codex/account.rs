@@ -50,7 +50,7 @@ async fn read_unlocked(server: &mut Server, refresh_token: bool) -> Result<Optio
         .ok_or_else(|| "Codex returned no email for the signed-in ChatGPT account.".into())
 }
 
-async fn account(app: &tauri::AppHandle, email: String) -> Result<ChatGptAccount, String> {
+pub(super) async fn account(app: &tauri::AppHandle, email: String) -> Result<ChatGptAccount, String> {
     let path = transport::home(app)?.join("plan-notices.json");
     let seen: Vec<String> = match tokio::fs::read(&path).await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("Cannot read Codex plan notice: {error}"))?,

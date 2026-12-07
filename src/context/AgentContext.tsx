@@ -764,8 +764,8 @@ export function AgentProvider({
     }
   }, []);
   useEffect(() => {
-    if (open) void refreshStatus();
-  }, [open, refreshStatus]);
+    if (open || readingLens) void refreshStatus();
+  }, [open, readingLens, refreshStatus]);
   // An auth error may be Engine Room's (its model or a fast editor), which the
   // backend has already signed out; reading the saved session shows that.
   const refreshAccounts = useCallback(() => {

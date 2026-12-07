@@ -7,7 +7,7 @@ import { DEFAULT_LENS_LABELLER, type LensLabeller } from "../../services/agent";
 import { SOURCE_READS } from "../../lib/agent/citations";
 import { backingMarks } from "../../lib/agent/lens/backing";
 import { curatedMarks } from "../../lib/agent/lens/curate";
-import { blocksInDoc, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
+import { blocksInDoc, headingsInDoc, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
 import {
   loadLineVerdicts,
   onLineVerdictsChange,
@@ -117,7 +117,9 @@ function countMarks(
     else found++;
   }
   const byRole: Partial<Record<LensRole, number>> = {};
+  let risks = 0;
   for (const entry of roles) {
+    if (entry.mark.kind === "risk") risks++;
     if (entry.mark.kind !== "role") continue;
     byRole[entry.mark.role] = (byRole[entry.mark.role] ?? 0) + 1;
   }
@@ -127,7 +129,7 @@ function countMarks(
     byLabel[mark.label] = (byLabel[mark.label] ?? 0) + 1;
   }
   const sentences = blocks.reduce((total, block) => total + block.sentences.length, 0);
-  return { missing, unknown, found, roles: byRole, meaning: byLabel, sentences };
+  return { missing, unknown, found, roles: byRole, risks, meaning: byLabel, sentences };
 }
 
 function sameCounts(a: LensCounts, b: LensCounts): boolean {
@@ -169,18 +171,18 @@ function placeAtPos(
   return block < 0 ? -1 : placeAt(lines, block, offsetFor(blocks[block], pos));
 }
 
-/** The highest-ranked meaning mark overlapping `hit`, shown under a role mark's description. */
-function overlappingMeaning(marks: readonly PositionedMark[], hit: PositionedMark): LensMark | null {
+/** The highest-ranked risk or meaning mark overlapping a role mark. */
+function overlappingDetail(marks: readonly PositionedMark[], hit: PositionedMark): LensMark | null {
   let best: PositionedMark | null = null;
   for (const entry of marks) {
-    if (entry.mark.kind !== "meaning" || entry.from >= hit.to || entry.to <= hit.from) continue;
+    if ((entry.mark.kind !== "meaning" && entry.mark.kind !== "risk") || entry.from >= hit.to || entry.to <= hit.from) continue;
     if (!best || markRank(entry.mark) > markRank(best.mark)) best = entry;
   }
   return best?.mark ?? null;
 }
 
 function roleMarkWithin(roles: readonly PositionedMark[], from: number, to: number): LensMark | null {
-  return roles.find((entry) => entry.from >= from && entry.to <= to)?.mark ?? null;
+  return roles.find((entry) => entry.mark.kind === "role" && entry.from >= from && entry.to <= to)?.mark ?? null;
 }
 
 /**
@@ -304,10 +306,11 @@ function ActiveNoteReadingLens({
   const itemsKey = useMemo(() => backingItemsKey(conversationItems), [conversationItems]);
   const labelsAllowed = agent.lensLabels;
   const engineRoomReady = agent.engineRoomStatus?.status === "ready";
+  const rolesReady = agent.status?.status === "ready" && Boolean(agent.status.account?.planNoticeSeen);
   const labeller = agent.lensLabeller ?? DEFAULT_LENS_LABELLER;
   const modelInstalled = Boolean(agent.lensModelStatus?.installed);
   const canLabel = canLabelMeaning({ labelsAllowed, engineRoomReady, labeller, modelInstalled });
-  const canLabelRoles = labelsAllowed && engineRoomReady;
+  const canLabelRoles = labelsAllowed && rolesReady;
   const localReady = labeller === "local" && modelInstalled;
   const canCheck =
     !agent.conversation?.runId &&
@@ -366,7 +369,7 @@ function ActiveNoteReadingLens({
       setPopover((current) => {
         if (!current) return current;
         // A roles pass can land while the popover is open, and a rating should record the lens's view as it is then.
-        const lines = noteLines(blocks);
+        const lines = noteLines(blocks, headingsInDoc(doc, blocks));
         const { place, sentence } = current.line;
         const line =
           lines.sentences[place]?.sentence.text === sentence
@@ -492,7 +495,7 @@ function ActiveNoteReadingLens({
       if (editor.isDestroyed || !noteMatches(editor, noteId)) return;
       const doc = editor.state.doc;
       const blocks = docRef.current === doc ? blocksRef.current : blocksInDoc(doc);
-      const lines = noteLines(blocks);
+      const lines = noteLines(blocks, headingsInDoc(doc, blocks));
       const place = placeAtPos(doc, blocks, lines, pos);
       if (place < 0) return;
       const { block, sentence } = lines.sentences[place];
@@ -503,7 +506,7 @@ function ActiveNoteReadingLens({
       const marks = readingLensKey.getState(editor.state)?.marks ?? [];
       setPopover({
         mark: hit?.mark ?? null,
-        secondaryMark: hit?.mark.kind === "role" ? overlappingMeaning(marks, hit) : null,
+        secondaryMark: hit?.mark.kind === "role" ? overlappingDetail(marks, hit) : null,
         line,
         from,
         to,
@@ -689,7 +692,7 @@ function ActiveNoteReadingLens({
       if (rolesPass === null || editor.isDestroyed) return;
       const doc = editor.state.doc;
       const blocks = blocksInDoc(doc);
-      const lines = noteLines(blocks);
+      const lines = noteLines(blocks, headingsInDoc(doc, blocks));
       const marked: MarkedLine[] = readingLensRoleMarks(editor.state).flatMap((entry) => {
         if (entry.mark.kind !== "role") return [];
         const place = placeAtPos(doc, blocks, lines, entry.from);
@@ -743,6 +746,8 @@ function ActiveNoteReadingLens({
         }
         labelsAllowed={labelsAllowed}
         engineRoomReady={engineRoomReady}
+        rolesReady={rolesReady}
+        rolesLoading={canLabelRoles && roleEligibility === "ok" && rolesPass === null && !rolesError}
         localReady={localReady}
         onEnableLabels={handleEnableLabels}
       />

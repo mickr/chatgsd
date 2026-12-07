@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "status": "Validated research candidate; not the app default",
+  "status": "Integrated into the app's whole-note main-idea and risk classifier",
   "transport": "Codex App Server, tool-less ephemeral read-only threads",
   "model": "gpt-6.2-sol",
   "reasoningEffort": "high",

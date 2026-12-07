@@ -30,6 +30,12 @@ export interface LensBlock {
   section?: number;
 }
 
+export interface LensHeading {
+  before: number;
+  level: number;
+  text: string;
+}
+
 /** Offsets are UTF-16 offsets into the block's text. */
 export interface LensSentence {
   text: string;
@@ -62,6 +68,13 @@ export type LensMark =
        * label: how many, the mark then spanning from the first to the last.
        */
       run?: number;
+    }
+  | {
+      kind: "risk";
+      block: number;
+      start: number;
+      end: number;
+      certainty: "solid" | "dotted";
     }
   | {
       kind: "role";

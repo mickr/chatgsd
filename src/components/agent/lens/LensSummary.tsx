@@ -9,6 +9,7 @@ export interface LensCounts {
   found: number;
   /** Whole-note role marks (both solid and dotted counted), keyed by role, the writer's picks included. */
   roles?: Partial<Record<LensRole, number>>;
+  risks?: number;
   /** Solid meaning marks only, keyed by label. */
   meaning: Partial<Record<LensLabel, number>>;
   /** Total labelled-size sentences in the note. */
@@ -63,6 +64,7 @@ export function summaryParts(counts: LensCounts): string[] {
   } else if (main > 1) {
     parts.push(`${main} main points`);
   }
+  if (counts.risks) parts.push(plural(counts.risks, "risk", "risks"));
   const cornerstones = counts.roles?.cornerstone ?? 0;
   if (cornerstones > 0) {
     parts.push(plural(cornerstones, "cornerstone", "cornerstones"));
@@ -103,6 +105,8 @@ export function LensSummary({
   rolesError,
   labelsAllowed,
   engineRoomReady,
+  rolesReady,
+  rolesLoading = false,
   localReady = false,
   rating,
   onEnableLabels,
@@ -113,6 +117,8 @@ export function LensSummary({
   rolesError?: string | null;
   labelsAllowed: boolean;
   engineRoomReady: boolean;
+  rolesReady: boolean;
+  rolesLoading?: boolean;
   localReady?: boolean;
   /** Present when the note has role results to rate. */
   rating?: MarksRatingControl;
@@ -120,30 +126,33 @@ export function LensSummary({
 }) {
   const roleMarks = Object.values(counts.roles ?? {}).reduce((total, count) => total + count, 0);
   // Thumbs with nothing beside them rate nothing the writer can see, so say what the lens found.
-  const parts = rating && roleMarks === 0 ? [NONE_MARKED, ...summaryParts(counts)] : summaryParts(counts);
+  const parts = rating && roleMarks === 0 && !counts.risks ? [NONE_MARKED, ...summaryParts(counts)] : summaryParts(counts);
   const canLabel = counts.sentences >= 3;
-  const labellerReady = engineRoomReady || localReady;
+  const labellerReady = engineRoomReady || localReady || rolesReady;
   const showSignedOut = canLabel && !labellerReady;
   const showOptIn = canLabel && labellerReady && !labelsAllowed;
   const showLoading = canLabel && meaning === "loading";
-  const showTooLong = labelsAllowed && engineRoomReady && roleEligibility === "too_long";
+  const showTooLong = labelsAllowed && rolesReady && roleEligibility === "too_long";
   const meaningError = typeof meaning === "object" ? meaning.error : null;
   const error = meaningError ?? rolesError ?? null;
 
-  if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !showTooLong && !error && !rating) {
+  if (!parts.length && !showSignedOut && !showOptIn && !showLoading && !rolesLoading && !showTooLong && !error && !rating) {
     return null;
   }
 
   return (
     <div className="agent-lens-summary" aria-label="Reading lens summary">
       {parts.length > 0 && <span>{parts.join(" · ")}</span>}
-      {showSignedOut && <span>Sign in to Engine Room to label sentences.</span>}
+      {showSignedOut && <span>Sign in with ChatGPT and confirm plan use to find main ideas and risks.</span>}
       {showOptIn && (
         <>
           <span>
-            {localReady && !engineRoomReady
+            {rolesReady && "Find main ideas and risks using ChatGPT. "}
+            {localReady
               ? "Label what each sentence is doing using the local model."
-              : "Label what each sentence is doing. Sends this note's text to DeepSeek through Engine Room."}
+              : engineRoomReady
+                ? "Label what each sentence is doing through Engine Room."
+                : "This sends the note's text to ChatGPT."}
           </span>
           <button
             type="button"
@@ -155,7 +164,8 @@ export function LensSummary({
         </>
       )}
       {showLoading && <span>Labelling sentences…</span>}
-      {showTooLong && <span>Too long to find the main point (over 150 sentences).</span>}
+      {rolesLoading && <span>Finding main ideas and risks…</span>}
+      {showTooLong && <span>Too long to find main ideas and risks (over 150 sentences).</span>}
       {error && (
         <span className="agent-lens-summary-error" role="status">
           {error}

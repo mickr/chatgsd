@@ -59,6 +59,10 @@ export function describeMark(mark: LensMark): string {
     const picked = mark.certainty === "solid" ? "all three passes picked it" : "two of three passes picked it";
     return `${ROLE_DESCRIPTIONS[mark.role]} · ${picked}`;
   }
+  if (mark.kind === "risk") {
+    const agreement = mark.certainty === "solid" ? "all three passes agreed" : "two of three passes agreed";
+    return `An unresolved risk or problem worth your attention · ${agreement}`;
+  }
   if (mark.run) {
     return `${MEANING_DESCRIPTIONS[mark.label]} · ${mark.run} lines in a row`;
   }
@@ -174,7 +178,7 @@ export function NoteLensPopover({
           </button>
         </div>
       )}
-      <div className="agent-lens-popover-rating">
+      {mark?.kind !== "risk" && <div className="agent-lens-popover-rating">
         <LensThumbs
           verdict={verdict}
           wantedLabel="This line matters"
@@ -186,8 +190,10 @@ export function NoteLensPopover({
             {error}
           </span>
         )}
-      </div>
-      <p className="agent-lens-popover-hint">⌥-click any line to rate it.</p>
+      </div>}
+      <p className="agent-lens-popover-hint">
+        {mark?.kind === "risk" ? "Risk marks are separate from importance ratings." : "⌥-click any line to rate it."}
+      </p>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 pub mod account;
+pub(crate) mod classifier;
 pub mod decisions;
 pub mod meeting;
 mod research;

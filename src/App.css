@@ -1839,6 +1839,22 @@ table.not-prose th {
 .ProseMirror .lens-role-picked-solid {
   background-color: color-mix(in srgb, var(--lens-color-role-picked) var(--lens-role-tint-picked), transparent);
 }
+.ProseMirror .lens-risk-dotted,
+.ProseMirror .lens-risk-solid {
+  text-decoration-line: underline;
+  text-decoration-color: var(--lens-color-caution);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+.ProseMirror .lens-risk-dotted {
+  text-decoration-style: dotted;
+}
+.ProseMirror .lens-risk-solid {
+  text-decoration-style: solid;
+}
+.lens-gutter-word-risk {
+  color: var(--lens-color-caution);
+}
 .ProseMirror .lens-found {
   text-decoration: underline solid;
   text-decoration-color: color-mix(in srgb, var(--lens-color-action) 35%, transparent);

@@ -1,15 +1,12 @@
-//! Meaning-layer sentence labelling and whole-note structural roles for the reading lens.
-//! Runs three passes concurrently through the Engine Room gateway's default fast
-//! model and returns the per-sentence consensus vote.
+//! Sentence labels use Engine Room or the local model; whole-note main ideas and risks use Codex.
+mod reading;
 
 use super::engineroom::{self, auth, client::{self, Turn}};
 use super::lens_filter;
 use super::lens_model::{self, NUM_CLASSES};
-use super::profile;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 const MAX_SENTENCES: usize = 12;
@@ -45,11 +42,6 @@ const RESEARCH_LABELS: [&str; 8] = [
     "question",
     "padding",
 ];
-
-const ROLES_SYSTEM: &str = include_str!("lens_prompts/roles.txt");
-/// Asked of a note that is mostly list lines: notes from a meeting, carried by what came out of it for their writer.
-const ROLES_NOTES_SYSTEM: &str = include_str!("lens_prompts/roles_notes.txt");
-const READER_SLOT: &str = "{reader}";
 
 const PROMPT_ROLES: [&str; 4] = ["main", "cornerstone", "key_fact", "supporting"];
 
@@ -160,22 +152,6 @@ fn user_message(sentences: &[String], context: &[String]) -> String {
     }
 }
 
-/// The roles prompt for a note. `reader` is the writer's name from their profile, empty when they gave none.
-fn roles_system(notes: bool, reader: &str) -> Cow<'static, str> {
-    if !notes {
-        return Cow::Borrowed(ROLES_SYSTEM);
-    }
-    let reader = if reader.is_empty() {
-        "The reader wrote the document.".to_owned()
-    } else {
-        format!("The reader is {reader}, who wrote the document. A sentence that names them means the reader.")
-    };
-    Cow::Owned(ROLES_NOTES_SYSTEM.replace(READER_SLOT, &reader))
-}
-
-fn roles_user_message(sentences: &[String]) -> String {
-    format!("Document:\n{}", numbered_sentences(sentences))
-}
 
 /// Strips a single outer Markdown fence if present.
 fn unfenced(text: &str) -> &str {
@@ -608,19 +584,6 @@ fn collect_parsed_passes(
     Ok(runs)
 }
 
-fn settle_passes<T, F>(
-    passes: [PassOutcome; 3],
-    count: usize,
-    unreadable_error: &str,
-    vote_fn: F,
-) -> Result<Vec<T>, String>
-where
-    F: FnOnce(&[Vec<Option<String>>], usize) -> Vec<T>,
-{
-    let runs = collect_parsed_passes(passes, unreadable_error)?;
-    Ok(vote_fn(&runs, count))
-}
-
 async fn run_three_raw_passes<P>(
     app: &tauri::AppHandle,
     system: &str,
@@ -642,23 +605,6 @@ where
     );
 
     Ok([p1, p2, p3])
-}
-
-async fn run_three_passes<T, P, V>(
-    app: &tauri::AppHandle,
-    system: &str,
-    user: String,
-    count: usize,
-    unreadable_error: &str,
-    parse: P,
-    vote_fn: V,
-) -> Result<Vec<T>, String>
-where
-    P: Fn(&str) -> Option<Vec<Option<String>>>,
-    V: FnOnce(&[Vec<Option<String>>], usize) -> Vec<T>,
-{
-    let passes = run_three_raw_passes(app, system, user, parse).await?;
-    settle_passes(passes, count, unreadable_error, vote_fn)
 }
 
 fn validate_request(
@@ -787,28 +733,14 @@ pub async fn lens_label(
 pub async fn lens_roles(
     app: tauri::AppHandle,
     sentences: Vec<String>,
+    headings: Vec<reading::Heading>,
     notes: bool,
-) -> Result<Vec<LensRoled>, String> {
+) -> Result<Vec<reading::Reading>, String> {
     validate_roles_request(&sentences)?;
     if sentences.is_empty() {
         return Ok(Vec::new());
     }
-
-    let user = roles_user_message(&sentences);
-    let count = sentences.len();
-    let reader = if notes { profile::name(&app).await } else { String::new() };
-
-    let roled = run_three_passes(
-        &app,
-        &roles_system(notes, &reader),
-        user,
-        count,
-        "The labelling model didn't return readable roles.",
-        |reply| parse_roles_reply(reply, count),
-        vote_roles,
-    )
-    .await?;
-    Ok(filter_roles(roled, &sentences, notes, &reader))
+    reading::run(&app, &sentences, &headings, notes).await
 }
 
 #[cfg(test)]
@@ -893,19 +825,17 @@ mod tests {
     }
 
     #[test]
-    fn settle_passes_tolerates_one_failure_and_propagates_gateway_error_when_all_fail() {
+    fn label_passes_tolerate_one_failure_and_propagate_gateway_errors() {
         let ok = vec![Some("claim".into()), Some("support".into())];
-        let partial = settle_passes(
+        let partial = collect_parsed_passes(
             [
                 PassOutcome::Parsed(ok.clone()),
                 PassOutcome::Parsed(ok),
                 PassOutcome::GatewayError("Rate limit exceeded.".into()),
             ],
-            2,
             "Unreadable.",
-            vote,
         )
-        .unwrap();
+        .map(|runs| vote(&runs, 2)).unwrap();
         assert_eq!(
             partial,
             vec![
@@ -914,15 +844,13 @@ mod tests {
             ]
         );
 
-        let failed = settle_passes(
+        let failed = collect_parsed_passes(
             [
                 PassOutcome::GatewayError("Slow down (429).".into()),
                 PassOutcome::Unreadable,
                 PassOutcome::GatewayError("Slow down (429).".into()),
             ],
-            2,
             "Unreadable.",
-            vote,
         );
         assert_eq!(failed.unwrap_err(), "Slow down (429).");
     }
@@ -1307,61 +1235,6 @@ mod tests {
     }
 
     #[test]
-    fn roles_settle_tolerates_one_failure_and_propagates_error_when_all_fail() {
-        let pass = vec![
-            Some("main".into()),
-            Some("cornerstone".into()),
-            Some("key_fact".into()),
-        ];
-        let partial = settle_passes(
-            [
-                PassOutcome::Parsed(pass.clone()),
-                PassOutcome::Parsed(pass),
-                PassOutcome::GatewayError("Temporary 503.".into()),
-            ],
-            3,
-            "Unreadable roles.",
-            vote_roles,
-        )
-        .unwrap();
-        // Two runs that agree are enough for every role.
-        assert_eq!(
-            partial,
-            vec![
-                LensRoled { role: Some("main".into()), agreeing: 2, dropped: false },
-                LensRoled { role: Some("cornerstone".into()), agreeing: 2, dropped: false },
-                LensRoled { role: Some("key_fact".into()), agreeing: 2, dropped: false },
-            ]
-        );
-
-        let failed = settle_passes(
-            [
-                PassOutcome::GatewayError("Engine Room is busy (429).".into()),
-                PassOutcome::Unreadable,
-                PassOutcome::GatewayError("Engine Room is busy (429).".into()),
-            ],
-            3,
-            "Unreadable roles.",
-            vote_roles,
-        );
-        assert_eq!(failed.unwrap_err(), "Engine Room is busy (429).");
-    }
-
-    #[test]
-    fn roles_prompt_follows_the_note_shape_and_names_the_reader_only_in_notes() {
-        assert_eq!(roles_system(false, "Ana Ruiz"), ROLES_SYSTEM);
-
-        let named = roles_system(true, "Ana Ruiz");
-        assert!(named.contains("The reader is Ana Ruiz, who wrote the document."));
-        assert!(!named.contains(READER_SLOT));
-
-        let unnamed = roles_system(true, "");
-        assert!(unnamed.contains("The reader wrote the document."));
-        assert!(!unnamed.contains(READER_SLOT));
-        assert!(!unnamed.contains("The reader is"));
-    }
-
-    #[test]
     fn the_filter_drops_unwanted_lines_of_notes_only_where_the_vote_gave_a_role() {
         #[derive(serde::Deserialize)]
         struct Case {
@@ -1403,15 +1276,9 @@ mod tests {
     }
 
     #[test]
-    fn roles_rejects_over_150_sentences_and_formats_user_message() {
+    fn roles_rejects_over_150_sentences() {
         let too_many: Vec<String> = (0..151).map(|i| format!("Sentence number {i} here.")).collect();
         assert!(validate_roles_request(&too_many).is_err());
         assert!(validate_roles_request(&too_many[..150]).is_ok());
-
-        let long = "b".repeat(700);
-        let msg = roles_user_message(&["Thesis sentence. [1][2]".to_owned(), long]);
-        assert!(msg.starts_with("Document:\n1. Thesis sentence.\n2. "));
-        assert!(msg.contains(&"b".repeat(MAX_SENTENCE_CHARS)));
-        assert!(!msg.contains(&"b".repeat(MAX_SENTENCE_CHARS + 1)));
     }
 }

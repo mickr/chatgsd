@@ -76,6 +76,28 @@ const textOf = (editor: Editor, entries: readonly PositionedMark[]) =>
     entry.mark.kind === "role" ? entry.mark.certainty : null,
   ]);
 
+it("draws main and risk together, preserves risk across an importance verdict, and removes both after their sentence changes", async () => {
+  const text = "The service loses acknowledged writes during failover.";
+  const { editor, element } = createEditor(`<p>${text}</p>`);
+  const blocks = blocksInDoc(editor.state.doc);
+  const main = lensRole(blocks, 0, 0, "main");
+  const risk: PositionedMark = {
+    from: main.from, to: main.to,
+    mark: { kind: "risk", block: 0, start: 0, end: text.length, certainty: "dotted" },
+  };
+  const first = drawnRoles(blocks, [main, risk]);
+  setReadingLensMarks(editor, first.drawn);
+  expect(element.querySelector(".lens-role-main-solid.lens-risk-dotted")?.textContent).toBe(text);
+  savedVerdicts.current = { [text]: false };
+  await loadLineVerdicts();
+  const rated = drawnRoles(blocks, [main, risk]);
+  expect(rated.drawn).toEqual([risk]);
+  expect(rated.turnedOff).toEqual([main]);
+  setReadingLensMarks(editor, rated.drawn, rated.turnedOff);
+  editor.commands.insertContentAt(main.from + 4, "never ");
+  expect(readingLensRoleMarks(editor.state)).toEqual([]);
+  expect(standingLensRoles(editor.state)).toEqual([]);
+});
 describe("ReadingLens ProseMirror plugin", () => {
   it("draws inline decorations with expected backing and meaning classes", () => {
     const { editor, element } = createEditor(

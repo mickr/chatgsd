@@ -69,7 +69,7 @@ describe("LensSummary states", () => {
     };
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={counts}
           meaning="ready"
           labelsAllowed
@@ -87,7 +87,7 @@ describe("LensSummary states", () => {
     const onEnable = vi.fn();
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{ missing: 1, unknown: 0, found: 0, meaning: {}, sentences: 4 }}
           meaning="off"
           labelsAllowed={false}
@@ -98,7 +98,7 @@ describe("LensSummary states", () => {
     });
     expect(container.textContent).toContain("1 figure not in what was read");
     expect(container.textContent).toContain(
-      "Label what each sentence is doing. Sends this note's text to DeepSeek through Engine Room.",
+      "Label what each sentence is doing through Engine Room.",
     );
     const button = container.querySelector("button")!;
     expect(button.textContent).toBe("Turn on");
@@ -109,7 +109,7 @@ describe("LensSummary states", () => {
   it("explains when Engine Room is signed out instead of offering Turn on", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={false}
           counts={{ missing: 0, unknown: 0, found: 0, meaning: {}, sentences: 5 }}
           meaning="off"
           labelsAllowed={false}
@@ -118,14 +118,14 @@ describe("LensSummary states", () => {
         />,
       );
     });
-    expect(container.textContent).toContain("Sign in to Engine Room to label sentences.");
+    expect(container.textContent).toContain("Sign in with ChatGPT and confirm plan use to find main ideas and risks.");
     expect(container.querySelector("button")).toBeNull();
   });
 
   it("shows a gateway error once alongside existing counts", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{ missing: 2, unknown: 0, found: 0, meaning: { claim: 1 }, sentences: 6 }}
           meaning={{ error: "Engine Room is busy. Try again in a moment (429)." }}
           labelsAllowed
@@ -141,7 +141,7 @@ describe("LensSummary states", () => {
   it("renders nothing for a short note with no backing marks", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{ missing: 0, unknown: 0, found: 0, meaning: {}, sentences: 1 }}
           meaning="off"
           labelsAllowed={false}
@@ -165,7 +165,7 @@ describe("LensSummary states", () => {
     function Probe() {
       captured = useAgent();
       return (
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{ missing: 0, unknown: 0, found: 0, meaning: {}, sentences: 4 }}
           meaning="off"
           labelsAllowed={captured.lensLabels}
@@ -211,7 +211,7 @@ describe("LensSummary states", () => {
   it("leads the summary with role counts and shows the too_long notice once", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{
             missing: 1,
             unknown: 0,
@@ -234,7 +234,7 @@ describe("LensSummary states", () => {
 
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{
             missing: 0,
             unknown: 0,
@@ -255,7 +255,7 @@ describe("LensSummary states", () => {
 
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{ missing: 0, unknown: 0, found: 0, roles: {}, meaning: { claim: 2 }, sentences: 160 }}
           meaning="ready"
           roleEligibility="too_long"
@@ -267,14 +267,14 @@ describe("LensSummary states", () => {
     });
     expect(container.textContent).toContain("2 claims");
     expect(container.textContent).toContain(
-      "Too long to find the main point (over 150 sentences).",
+      "Too long to find main ideas and risks (over 150 sentences).",
     );
   });
 
   it("surfaces a roles error in the same summary error slot without dropping sentence counts", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={{ missing: 0, unknown: 0, found: 0, roles: {}, meaning: { claim: 3 }, sentences: 8 }}
           meaning="ready"
           rolesError="Engine Room is busy (429)."
@@ -404,7 +404,7 @@ describe("rating the lens", () => {
   function renderSummary(verdict: LineVerdict | null, onRate = vi.fn()) {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={roleCounts({ key_fact: 2 })}
           meaning="ready"
           roleEligibility="ok"
@@ -421,7 +421,7 @@ describe("rating the lens", () => {
   it("offers thumbs on the note's marks only when it has role results, and presses the chosen one", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={roleCounts({ key_fact: 2 })}
           meaning="ready"
           labelsAllowed
@@ -457,7 +457,7 @@ describe("rating the lens", () => {
   it("says that nothing is marked beside the thumbs for a note whose role results drew nothing", () => {
     act(() => {
       root.render(
-        <LensSummary
+        <LensSummary rolesReady={true}
           counts={roleCounts({})}
           meaning="off"
           labelsAllowed
@@ -469,6 +469,15 @@ describe("rating the lens", () => {
     });
     expect(thumbs("These are not the right lines")).not.toBeNull();
     expect(container.querySelector(".agent-lens-summary")?.textContent).toContain("no lines marked");
+    act(() => {
+      root.render(
+        <LensSummary rolesReady
+          counts={{ ...roleCounts({}), risks: 2 }} meaning="off" labelsAllowed engineRoomReady
+          rating={{ verdict: null, onRate: vi.fn() }} onEnableLabels={vi.fn()}
+        />,
+      );
+    });
+    expect(container.querySelector(".agent-lens-summary")?.textContent).toBe("2 risks");
   });
 
   function renderPopover({

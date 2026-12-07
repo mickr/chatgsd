@@ -53,6 +53,7 @@ export function markRank(mark: LensMark): number {
     if (mark.verdict === "unknown") return 6;
     return 5;
   }
+  if (mark.kind === "risk") return mark.certainty === "solid" ? 2.75 : 2.5;
   if (mark.kind === "role") {
     return mark.certainty === "solid" ? 4 : 3;
   }
@@ -62,6 +63,7 @@ export function markRank(mark: LensMark): number {
 function markClass(mark: LensMark): string {
   if (mark.kind === "backing") return `lens-mark lens-${mark.verdict}`;
   if (mark.kind === "role") return `lens-mark lens-role-${mark.role}-${mark.certainty}`;
+  if (mark.kind === "risk") return `lens-mark lens-risk-${mark.certainty}`;
   // A run is drawn by its bracket in the gutter, not by underlining every line.
   if (mark.run) return `lens-mark lens-run lens-run-${mark.label}`;
   return `lens-mark lens-${mark.label}-${mark.certainty}`;
@@ -84,7 +86,7 @@ function exactSentenceAt(doc: PMNode, from: number, to: number): string | null {
 }
 
 function snapshotRole(doc: PMNode, entry: PositionedMark): RoleSnapshot | null {
-  if (entry.mark.kind !== "role") return null;
+  if (entry.mark.kind !== "role" && entry.mark.kind !== "risk") return null;
   const sentence = exactSentenceAt(doc, entry.from, entry.to);
   if (sentence !== null) return { expected: sentence, wholeSentence: true };
   return {
@@ -169,7 +171,7 @@ export function lensMarkAt(state: EditorState, pos: number): PositionedMark | nu
 export function readingLensRoleMarks(state: EditorState): PositionedMark[] {
   const pluginState = readingLensKey.getState(state);
   if (!pluginState?.marks.length) return [];
-  return pluginState.marks.filter((entry) => entry.mark.kind === "role");
+  return pluginState.marks.filter((entry) => entry.mark.kind === "role" || entry.mark.kind === "risk");
 }
 
 /** The role marks the lens gave this note that still stand after edits, drawn or turned off, without the writer's picks. */
@@ -177,7 +179,7 @@ export function standingLensRoles(state: EditorState): PositionedMark[] {
   const pluginState = readingLensKey.getState(state);
   if (!pluginState) return [];
   const drawn = pluginState.marks.filter(
-    (entry) => entry.mark.kind === "role" && entry.mark.role !== "picked",
+    (entry) => entry.mark.kind === "risk" || (entry.mark.kind === "role" && entry.mark.role !== "picked"),
   );
   return [...drawn, ...pluginState.turnedOff];
 }
@@ -193,8 +195,8 @@ export function drawnRoles(
   blocks: readonly DocLensBlock[],
   lens: readonly PositionedMark[],
 ): { drawn: PositionedMark[]; turnedOff: PositionedMark[] } {
-  const unmatched = new Map(lens.map((entry) => [`${entry.from}:${entry.to}`, entry]));
-  const drawn: PositionedMark[] = [];
+  const unmatched = new Map(lens.filter((entry) => entry.mark.kind === "role").map((entry) => [`${entry.from}:${entry.to}`, entry]));
+  const drawn = lens.filter((entry) => entry.mark.kind === "risk");
   const turnedOff: PositionedMark[] = [];
   blocks.forEach((block, index) => {
     for (const sentence of block.sentences) {

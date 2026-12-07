@@ -2,12 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LineLens, RatedLine } from "./feedback";
 import { certaintyFor, RUNS_PER_VOTE } from "./meaning";
 import { formatLensError, inTurn, resetGatewayQueue } from "./queue";
-import type { LensBlock, LensMark, LensModelRole, LensSentence } from "./types";
+import type { LensBlock, LensHeading, LensMark, LensModelRole, LensSentence } from "./types";
 
 export const MIN_ROLE_SENTENCES = 5;
 export const MAX_ROLE_SENTENCES = 150;
 const MAX_CACHE_ENTRIES = 64;
-/** A note with at least this share of its blocks in list items is notes from a meeting, which the backend asks about with its own prompt. */
+/** The importance filter applies to notes that are mostly list lines. */
 const NOTES_LIST_SHARE = 0.5;
 
 /** A role stands when two of the three runs give one, so a dotted role had two agreeing. */
@@ -22,9 +22,11 @@ export interface LensRoled {
   agreeing: number;
   /** The filter turned the line down: `role` is what the vote settled, but the lens doesn't draw it. */
   dropped: boolean;
+  riskAgreeing: number;
 }
 
 export interface LabelRolesOptions {
+  headings?: readonly LensHeading[];
   signal?: AbortSignal;
   onError?: (message: string) => void;
 }
@@ -80,8 +82,8 @@ function isListNote(blocks: readonly LensBlock[]): boolean {
   return blocks.filter((block) => block.listed).length >= blocks.length * NOTES_LIST_SHARE;
 }
 
-function cacheKey(sentences: readonly string[], notes: boolean): string {
-  return JSON.stringify([notes, sentences]);
+function cacheKey(sentences: readonly string[], notes: boolean, headings: readonly LensHeading[]): string {
+  return JSON.stringify([notes, headings, sentences]);
 }
 
 function remember(key: string, results: LensRoled[]): void {
@@ -102,8 +104,13 @@ function marksFromRoles(
   for (let i = 0; i < entries.length; i++) {
     const { block, sentence } = entries[i];
     const drawn = lensDraws(results[i]);
-    if (!drawn) continue;
-    marks.push({ kind: "role", block, start: sentence.start, end: sentence.end, ...drawn });
+    if (drawn) marks.push({ kind: "role", block, start: sentence.start, end: sentence.end, ...drawn });
+    if (results[i].riskAgreeing >= 2) {
+      marks.push({
+        kind: "risk", block, start: sentence.start, end: sentence.end,
+        certainty: results[i].riskAgreeing === 3 ? "solid" : "dotted",
+      });
+    }
   }
   return marks;
 }
@@ -120,28 +127,28 @@ export function roleEligibility(blocks: readonly LensBlock[]): RoleEligibility {
 }
 
 /** Whether the exact sentence list of `blocks` already has a cached roles result. */
-export function hasCachedRoles(blocks: readonly LensBlock[]): boolean {
+export function hasCachedRoles(blocks: readonly LensBlock[], headings: readonly LensHeading[] = []): boolean {
   if (roleEligibility(blocks) !== "ok") return false;
   const texts = collectSentences(blocks).map((entry) => entry.sentence.text);
-  return cache.has(cacheKey(texts, isListNote(blocks)));
+  return cache.has(cacheKey(texts, isListNote(blocks), headings));
 }
 
 /** Builds the lens's role marks synchronously from a cached whole-note result without calling the backend. */
-export function cachedRoleMarks(blocks: readonly LensBlock[]): LensMark[] {
+export function cachedRoleMarks(blocks: readonly LensBlock[], headings: readonly LensHeading[] = []): LensMark[] {
   const entries = collectSentences(blocks);
   if (entries.length < MIN_ROLE_SENTENCES || entries.length > MAX_ROLE_SENTENCES) return [];
-  const cached = cache.get(cacheKey(entries.map((entry) => entry.sentence.text), isListNote(blocks)));
+  const cached = cache.get(cacheKey(entries.map((entry) => entry.sentence.text), isListNote(blocks), headings));
   if (!cached) return [];
   return marksFromRoles(entries, cached);
 }
 
 /** The note's sentences, shape and cached role results, as the roles call sees them. */
-export function noteLines(blocks: readonly LensBlock[]): NoteLines {
+export function noteLines(blocks: readonly LensBlock[], headings: readonly LensHeading[] = []): NoteLines {
   const sentences = collectSentences(blocks);
   const listed = isListNote(blocks);
   const results =
     roleEligibility(blocks) === "ok"
-      ? cache.get(cacheKey(sentences.map((entry) => entry.sentence.text), listed)) ?? null
+      ? cache.get(cacheKey(sentences.map((entry) => entry.sentence.text), listed, headings)) ?? null
       : null;
   return { sentences, listed, results };
 }
@@ -210,7 +217,8 @@ export async function labelRoles(
   const entries = collectSentences(blocks);
   const texts = entries.map((entry) => entry.sentence.text);
   const notes = isListNote(blocks);
-  const key = cacheKey(texts, notes);
+  const headings = options?.headings ?? [];
+  const key = cacheKey(texts, notes, headings);
 
   const existing = cache.get(key);
   if (existing) return marksFromRoles(entries, existing);
@@ -220,7 +228,7 @@ export async function labelRoles(
   try {
     await inTurn(async () => {
       if (options?.signal?.aborted || cache.has(key)) return;
-      const results = await invoke<LensRoled[]>("lens_roles", { sentences: texts, notes });
+      const results = await invoke<LensRoled[]>("lens_roles", { sentences: texts, headings, notes });
       remember(key, results);
     });
   } catch (error) {

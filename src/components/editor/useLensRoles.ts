@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { blocksInDoc, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
+import { blocksInDoc, headingsInDoc, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
 import {
   cachedRoleMarks,
   hasCachedRoles,
@@ -81,6 +81,7 @@ export function useLensRoles({
 
       const doc = editor.state.doc;
       const blocks = blocksInDoc(doc);
+      const headings = headingsInDoc(doc, blocks);
       const nextEligibility = roleEligibility(blocks);
       setEligibility(nextEligibility);
       loadedForNoteRef.current = noteId;
@@ -92,9 +93,9 @@ export function useLensRoles({
         return;
       }
 
-      if (hasCachedRoles(blocks)) {
+      if (hasCachedRoles(blocks, headings)) {
         setError(null);
-        draw(callbacksRef.current.positionMarks(blocks, cachedRoleMarks(blocks)));
+        draw(callbacksRef.current.positionMarks(blocks, cachedRoleMarks(blocks, headings)));
         return;
       }
 
@@ -103,6 +104,7 @@ export function useLensRoles({
       let reportedError: string | null = null;
 
       void labelRoles(blocks, {
+        headings,
         signal: controller.signal,
         onError: (message) => {
           reportedError = message;

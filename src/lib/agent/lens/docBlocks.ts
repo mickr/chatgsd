@@ -1,6 +1,6 @@
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { sentencesIn } from "./blocks";
-import type { LensBlock } from "./types";
+import type { LensBlock, LensHeading } from "./types";
 
 export interface DocTextRun {
   /** Document position where this text node begins. */
@@ -78,6 +78,23 @@ export function blocksInDoc(doc: PMNode): DocLensBlock[] {
   });
 
   return blocks;
+}
+
+export function headingsInDoc(doc: PMNode, blocks: readonly DocLensBlock[]): LensHeading[] {
+  const headings: LensHeading[] = [];
+  let block = 0;
+  let before = 0;
+  doc.descendants((node, pos) => {
+    if (node.type.spec.code) return false;
+    if (node.type.name !== "heading") return true;
+    while (block < blocks.length && blocks[block].runs[0].from < pos) {
+      before += blocks[block++].sentences.length;
+    }
+    const text = node.textContent.trim();
+    if (text) headings.push({ before, level: node.attrs.level, text });
+    return false;
+  });
+  return headings;
 }
 
 /** Maps a UTF-16 offset in `block.text` to a ProseMirror document position via binary search. */

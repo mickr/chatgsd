@@ -79,6 +79,7 @@ interface LineBucket {
   height: number;
   firstMark: PositionedMark;
   roleCertainty: Map<LensRole, "solid" | "dotted">;
+  riskCertainty: "solid" | "dotted" | null;
   meaningOrder: LensLabel[];
   meaningCertainty: Map<LensLabel, "solid" | "dotted">;
   run: GutterRun | null;
@@ -91,7 +92,7 @@ function pageZoom(): number {
 }
 
 function isGutterMark(entry: PositionedMark): boolean {
-  if (entry.mark.kind === "role" || entry.mark.kind === "meaning") return true;
+  if (entry.mark.kind !== "backing") return true;
   return entry.mark.verdict === "missing" || entry.mark.verdict === "unknown";
 }
 
@@ -218,6 +219,7 @@ function buildGutterLines(measured: readonly MeasuredMark[]): GutterLine[] {
         height,
         firstMark: item.entry,
         roleCertainty: new Map(),
+        riskCertainty: null,
         meaningOrder: [],
         meaningCertainty: new Map(),
         run: null,
@@ -238,6 +240,8 @@ function buildGutterLines(measured: readonly MeasuredMark[]): GutterLine[] {
       if (!prior || (prior === "dotted" && mark.certainty === "solid")) {
         bucket.roleCertainty.set(mark.role, mark.certainty);
       }
+    } else if (mark.kind === "risk") {
+      if (bucket.riskCertainty !== "solid") bucket.riskCertainty = mark.certainty;
     } else if (mark.kind === "meaning") {
       if (mark.run && item.runBottom !== undefined && !bucket.run) {
         bucket.run = {
@@ -274,6 +278,13 @@ function buildGutterLines(measured: readonly MeasuredMark[]): GutterLine[] {
           ? `lens-gutter-word lens-gutter-word-role lens-gutter-word-role-${role} lens-gutter-word-dotted`
           : `lens-gutter-word lens-gutter-word-role lens-gutter-word-role-${role}`;
       tokens.push({ key: `r:${role}`, text, className });
+    }
+    if (bucket.riskCertainty) {
+      tokens.push({
+        key: "risk",
+        text: bucket.riskCertainty === "solid" ? "risk" : "risk?",
+        className: "lens-gutter-word lens-gutter-word-risk",
+      });
     }
     for (const label of bucket.meaningOrder) {
       const certainty = bucket.meaningCertainty.get(label) ?? "solid";
