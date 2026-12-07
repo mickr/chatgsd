@@ -1,0 +1,1146 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "status": "User-reviewed development labels; all other sentences are unknown",
+    "humanOrExpertGold": true,
+    "author": "User judgments in this session",
+    "createdOn": "2026-12-06",
+    "method": "28 distinct sentences rated by the user. Two initial negative judgments were explicitly corrected to positive after discussion of classifier disagreement; two previously unjudged selections were subsequently approved. This is development data, not independent validation. No model-generated negative label is treated as gold.",
+    "reviewStatus": "Reviewed rows identify their authority; unreviewed rows have an empty accept array",
+    "predictionAccess": "Two corrections followed classifier-error discussion; two additional labels completed missing development judgments after prediction"
+  },
+  "definition": "A stated live possibility of adverse consequence, unresolved blocker/exposure, or unresolved problem with an explicit consequence for the work. Not every hedge, assumption, negative fact, past incident now resolved, rejected option, or mitigation is a live risk.",
+  "cases": [
+    {
+      "doc": "churn-report.md",
+      "split": "development",
+      "sourceSha256": "5b6eeca714c262ff4c932d99d4befb2825c139be8e596ff232721de291b710e3",
+      "sentencesSha256": "edccd8546a4ec3b9e748ae9f0dd0aab140c68f6992aecfb74badaa9be74b7573",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "This report reviews customer churn following the March pricing change.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "It's worth noting that there are several factors to consider when interpreting these results.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "Overall, churn fell after the pricing change.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "Monthly churn went from 4.1% in February to 3.2% in May.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "The Starter plan saw the largest drop, from 6.0% to 4.4%.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "Annual-plan churn was flat at 1.1%.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Since enterprise buyers won't self-serve, the new Starter tier does not threaten enterprise revenue.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "The drop may be related to the onboarding emails that launched the same month.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "Whether the drop will hold through the summer renewal cycle is unclear.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 10,
+          "text": "Support tickets mentioning price fell 18% over the same period.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "Priya Raman will rerun the cohort analysis with June data by July 12.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 12,
+          "text": "Customers are happier with the new pricing than with any previous plan.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "In conclusion, the pricing change was a meaningful step forward.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "Taken together, these findings paint a clear picture.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 15,
+          "text": "The team should keep the new pricing in place.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "vendor-meeting.md",
+      "split": "development",
+      "sourceSha256": "20388c766d031d0dcbdf1af5d144404f79c02dc91074ddfc8555c2457654322a",
+      "sentencesSha256": "609b01da4904304226e2e4e2beea07664add5bf2496cefc249a74d5a858a03fd",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "The team met with Northwind Logistics on October 14 to review the revised contract terms.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "The discussion covered pricing, service levels, and the transition timeline.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "It was a productive conversation with good engagement from both sides.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "Northwind offered a 9% discount on a three-year term.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "The current contract costs $412,000 a year.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "Northwind's on-time delivery rate was 96.5% last quarter.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "It was decided that the pilot would be extended to the Denver warehouse.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "Marcus Oyelaran will send the redlined contract to legal by October 21.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "The three-year term could be shortened to two if the discount holds.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "Because Northwind's rates won't rise before renewal, the three-year term carries little pricing risk.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "It is still unclear who owns the integration with the warehouse system.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 12,
+          "text": "Northwind is the strongest logistics partner available in the region.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "Overall, the meeting moved the relationship forward in a positive direction.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "Elena Vasquez will confirm the Denver start date with Northwind this week.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "incident.md",
+      "split": "development",
+      "sourceSha256": "3335b984cc829635f6da51559bd910c0aea9c1749fbfdaa3dfb7ef8bd987b6b2",
+      "sentencesSha256": "ca47d57c77d4f1b20a3281b27f2afc495d44e49dd6b5f2526cf57c20f43290b2",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "On November 3, checkout requests failed for 47 minutes.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "This summary covers the timeline, the cause, and follow-up work.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "Incidents like this are an important opportunity to learn and improve.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "The failure began at 14:02 UTC when a configuration change reduced the database connection pool from 200 to 20.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "Error rates reached 38% within four minutes.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "The on-call engineer rolled the change back at 14:43 UTC.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "The root cause was a missing validation on the pool-size setting.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 8,
+          "text": "The change had probably been tested only against the staging environment.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "Assuming traffic stays at current levels, the restored pool size leaves enough headroom.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "Tomás Lindqvist will add validation for the pool-size setting by November 10.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "It remains open whether the alert threshold should be lowered.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 12,
+          "text": "The alerting system performed well throughout the incident.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "Going forward, the team remains committed to reliability.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "No customer data was lost.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "market-report.md",
+      "split": "development",
+      "sourceSha256": "6542306af3d6fec6b03bca51a401a5eaa908b79c8780c92b9010fcb5aec501ae",
+      "sentencesSha256": "85a9f2f3ec50aea65837cea5c7ce1da6e04e4a73bbe0a0334c25e3e07b3f28cf",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "This report looks at the market for note-taking apps aimed at engineering teams.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "There are many different tools in this space, each with its own strengths and weaknesses.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "The segment is growing faster than the wider productivity market.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "Analysts put the segment at $2.4 billion in 2025.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "Lumen Notes reported 310,000 paying teams in its last filing.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "Its average contract is $1,900 a year.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Given that engineering teams already live in their editors, a standalone app will struggle to win daily use.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 8,
+          "text": "Pricing pressure might ease as smaller vendors exit.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 9,
+          "text": "It is not yet known how many teams pay for more than one tool.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "Engineering teams care more about search quality than about any other feature.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "In a survey of 640 engineers, 58% named search as their top frustration.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 12,
+          "text": "Most vendors appear to be moving toward usage-based pricing.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "We will publish an updated version of this report once the Q4 filings are available.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "In summary, the landscape is dynamic and continues to evolve.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "sync-change.md",
+      "split": "development",
+      "sourceSha256": "f0c37c4bc0113b105aa031c1aa39c7b58b74500ad888002dacd7f05d6ad2b096",
+      "sentencesSha256": "d31dad7fe9c43b927dbec3d6e3d50956bfa008ebe0008b2e7f68777997573ae8",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "This change replaces the polling loop in the sync service with a file watcher.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "It touches four files and adds 212 lines.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "It's important to highlight that this work builds on earlier improvements.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "Sync latency dropped from 1,800 ms to 240 ms in local testing.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "CPU use while idle fell from 3.5% to 0.4%.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "All 86 existing tests pass.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Since no one runs the service on network drives, the watcher's lack of network-drive support does not matter.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "The watcher may miss events when more than 8,000 files change at once.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 9,
+          "text": "Whether Windows needs a separate code path has not been decided.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "The new approach is more reliable than polling.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "Ingrid Solberg will add a stress test for large batches before the release on December 9.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 12,
+          "text": "The fallback to polling could be removed in a later change.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "All in all, this is a solid improvement to the codebase.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "Reviewers should look closely at the debounce logic in watcher.rs.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "hiring-proposal.md",
+      "split": "development",
+      "sourceSha256": "c6dcc7ea91876a8aed698a4ebdf5ad5d277f7c0efaca07cb23c6277ba0259974",
+      "sentencesSha256": "5f7d684ec115679fba82f03dac3f588b9eb43faeb6a5b8d22fb3b2976752d588",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Support has always been at the heart of what we do.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "This note sets out where the queue stands and what I think we should do about it.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "The queue has changed shape since June.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "Tickets waiting more than a day rose from 12% to 31% while the team stayed at six people.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 5,
+          "text": "Median first reply went from 3 hours to 11 hours over the same period.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 6,
+          "text": "The team moved to the fourth floor in August, which made for a noisy few weeks.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Sales has asked for a third account manager, and I understand why.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "The two account managers we have each carry about 80 accounts.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "But the accounts that left last quarter did not leave for lack of an account manager.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "Of the 14 accounts that cancelled, 9 had a ticket open for more than three days in their final month.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "Since renewals track support response time, slow replies cost us more than thin account coverage does.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 12,
+          "text": "We should hire two support engineers in Q1 instead of a third account manager.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "Two engineers cost about $290,000 a year fully loaded, against $185,000 for one account manager.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "The new hires should start on the billing queue, where the backlog is deepest.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 15,
+          "text": "Some of the rise may come from the September billing change and not from volume alone.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 16,
+          "text": "It is still unclear whether the backlog would shrink if the billing bugs were fixed first.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 17,
+          "text": "Farah Idris will pull ticket data by category before the planning meeting on January 9.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 18,
+          "text": "This is an exciting opportunity for the team, and I look forward to discussing it.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "database-decision.md",
+      "split": "development",
+      "sourceSha256": "82a8741ff9835054f82a75f8d639538dead053a0c5dca83a1db54e08cb5dab56",
+      "sentencesSha256": "06befdd48fe1794473a4e6e05878d8e57b831317071478c98ba35f689615cc09",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "DynamoDB looked like the obvious answer when this review began.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "This memo records what we looked at and where we landed.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "The orders table has grown to 410 million rows and gains about 30 million a month.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "Peak write load reached 2,300 transactions per second during the November sale.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "Two queries in the reporting path now take more than 8 seconds at peak.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 6,
+          "text": "We tested three options over four weeks.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Partitioning the orders table by month cut the slow reporting queries from 8 seconds to 600 ms on a copy of production.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "A DynamoDB prototype handled 10,000 writes per second without strain.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "It also needed 23 of our 61 queries rewritten, because they join across tables.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "A read replica alone did not help, since the slow queries were already running against one.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 11,
+          "text": "The write load is not the problem we have.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 12,
+          "text": "Reporting queries are, and partitioning fixes them without touching application code.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 13,
+          "text": "Assuming growth holds near 30 million rows a month, partitioned Postgres gives us about three years before writes become the limit.",
+          "accept": [true],
+          "authority": "user"
+        },
+        {
+          "n": 14,
+          "text": "The migration estimate for DynamoDB was five engineers for two quarters.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 15,
+          "text": "That estimate could be low, because nobody on the team has run DynamoDB in production.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 16,
+          "text": "There was some good discussion about managed services in general, which we will not repeat here.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 17,
+          "text": "We are staying on Postgres and will not migrate to DynamoDB this year.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 18,
+          "text": "Kenji Watanabe will roll out monthly partitioning by February 20.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 19,
+          "text": "Revisit this decision if peak writes pass 6,000 per second.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 20,
+          "text": "Whether the archive tables should be partitioned too is still open.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 21,
+          "text": "Thanks to everyone who took part in the review.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "remote-work-research.md",
+      "split": "development",
+      "sourceSha256": "e33c3663d26785656489536ecb26b7b81f4aa4ce82d9a0b58338788d6b45844a",
+      "sentencesSha256": "4210633c92f97102db5503916a081498412c4427a581d9b3f83cbc4b0c2e74ce",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Remote work is one of the most debated topics in management today.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "This summary covers five studies published since 2021.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "A randomised trial at a travel company of 1,612 staff found no difference in performance reviews or promotions between hybrid and office workers after two years [1].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "The same trial found that attrition fell by 33% in the hybrid group [1].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "An analysis of 61,000 Microsoft employees found that remote workers spent 25% less time collaborating across teams [2].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "Their networks became more siloed, with fewer new ties formed each month [2].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "A study of a large IT services firm reported that hours worked rose by 18% while output stayed flat [3].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "Taken together, the evidence does not show that remote work lowers individual output; what falls is collaboration across teams.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 9,
+          "text": "That distinction matters more than the headline debate.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "Companies that measure only individual output will conclude that nothing has been lost.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 11,
+          "text": "The cost probably shows up later, in slower projects that need several teams.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 12,
+          "text": "Four of the five studies cover firms with more than 10,000 staff, so the findings may not hold for small companies.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "A survey of 2,000 managers found that 41% believed remote staff were less productive [4].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "That figure measures belief, not output.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 15,
+          "text": "A fifth study reported higher output among remote call-centre staff, though staff chose their own arrangement, so the result may reflect who opted in [5].",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 16,
+          "text": "Leaders should protect time for cross-team work instead of ordering a return to the office.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 17,
+          "text": "It is not yet known whether scheduled in-person weeks restore the lost ties.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 18,
+          "text": "Overall, this is a rich and evolving area of research.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "roadmap-sync.md",
+      "split": "development",
+      "sourceSha256": "a4d254ac9eeb70f50e67d80bb508aa0192df782ff41d3a143964a9da6d534fc3",
+      "sentencesSha256": "2f57de3af9bf5efdd35227d2bf2f397fd063a52454457fef1b6945b33c951baa",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Good turnout today, with all three leads present.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "We covered the mobile release, the pricing page and hiring.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "The offline mode still fails 7 of 52 test cases on Android.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 4,
+          "text": "Lucia Ferrant said the remaining failures all involve conflict resolution after a long time offline.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 5,
+          "text": "Apple's review took 9 days for the last submission.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 6,
+          "text": "The mobile release moves from March 3 to April 14.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Shipping without offline mode was discussed and rejected, because offline use was the top request in the December survey.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 8,
+          "text": "Since Apple's review times won't get shorter, the build must be submitted by April 1.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "The new page lifted trial signups by 6% in its first two weeks.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 10,
+          "text": "That lift might fade once the launch traffic drops.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 11,
+          "text": "Omar Haddad will rerun the comparison at the end of March.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 12,
+          "text": "The Android contractor's term ends March 28.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 13,
+          "text": "Extend the contract through April so the release is not left without an Android engineer.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 14,
+          "text": "Whether the budget covers the extension is not settled.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 15,
+          "text": "Lucia Ferrant will ask finance by Friday.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 16,
+          "text": "It was a useful session and everyone left aligned.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    },
+    {
+      "doc": "estimates-essay.md",
+      "split": "development",
+      "sourceSha256": "ec6eb9d02dde73152d8000b9d9e0f02f4e3fb3bd4e4f1949c45a77c110ed2015",
+      "sentencesSha256": "1c97ebbb6065eeb8e49be449ee25c2b9a59b86a359148e37a8a2fe4ee857d1bf",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Every team I have worked on has complained about estimates.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 2,
+          "text": "People have been writing about the problem for fifty years.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 3,
+          "text": "The usual explanation is that engineers are bad at guessing.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 4,
+          "text": "There is something to that.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 5,
+          "text": "In our last four quarters, 22 of 35 projects ran past their estimate, and the median overrun was 40%.",
+          "accept": [true],
+          "authority": "user"
+        },
+        {
+          "n": 6,
+          "text": "Padding every estimate by 40% would seem to solve it.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 7,
+          "text": "Estimates fail because we treat them as promises, not because engineers guess badly.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 8,
+          "text": "An estimate is a range with a most likely value.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 9,
+          "text": "The moment it enters a roadmap it becomes a single date, and the range is gone.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 10,
+          "text": "Our planning template has one field for a date and no field for confidence.",
+          "accept": [
+            false
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 11,
+          "text": "Once a date is public, a slip reads as failure, so people protect it by cutting tests and review instead of saying it has moved.",
+          "accept": [
+            true
+          ],
+          "authority": "user"
+        },
+        {
+          "n": 12,
+          "text": "The projects that finished on time last year bear this out.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 13,
+          "text": "All 13 of them re-estimated at least once after work began.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 14,
+          "text": "The late ones mostly kept their first number until the final month.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 15,
+          "text": "I assume the teams were equally skilled, since staff rotate between them every two quarters.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 16,
+          "text": "Some of the difference may come from project size, as the on-time projects were smaller on average.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 17,
+          "text": "We do not yet know whether re-estimating causes the better outcome or only goes along with it.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 18,
+          "text": "Roadmaps should carry a range and a confidence level for every item.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 19,
+          "text": "Teams should re-estimate at each milestone and publish the change.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 20,
+          "text": "I will rework the planning template before the Q3 cycle starts.",
+          "accept": [],
+          "authority": "unreviewed"
+        },
+        {
+          "n": 21,
+          "text": "Estimation is hard, and it will always be part of our work.",
+          "accept": [],
+          "authority": "unreviewed"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "development": {
+      "documents": 10,
+      "sentences": 165,
+      "positives": 12,
+      "negatives": 16,
+      "unknowns": 137
+    }
+  }
+}

@@ -1,0 +1,2405 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "status": "agent-authored provisional annotations",
+    "humanOrExpertGold": false,
+    "author": "RiskGold agent (configured session model)",
+    "createdOn": "2026-12-06",
+    "method": "Read every provider.sentencesOf sentence in all 13 configured synthetic notes and annotate independently of classifier output. No model endpoint calls. No private writer data. Existing label/role expectations are not risk labels.",
+    "reviewStatus": "Awaiting user review; not a validated precision benchmark.",
+    "predictionAccess": false
+  },
+  "definition": "A stated live possibility of adverse consequence, unresolved blocker/exposure, or unresolved problem with an explicit consequence for the work. Not every hedge, assumption, negative fact, past incident now resolved, rejected option, or mitigation is a live risk.",
+  "annotationPolicy": {
+    "unit": "One exact, unprepared provider.sentencesOf sentence, interpreted in its complete note.",
+    "numbering": "n is one-based in provider.sentencesOf order.",
+    "accept": "[true] accepts risk; [false] accepts no risk; [] is unknown, not a negative and not permission to accept either prediction.",
+    "independence": "Risk is independent of main idea and all argument-role or rhetorical labels. A sentence may be both main and risk.",
+    "context": "A nearby sentence can establish whether a blocker remains open or what consequence an abbreviated sentence refers to. Evidence includes exact supporting sentences for positive and unknown rows.",
+    "historical": "Historical evidence alone is negative. A historical cause can be positive when the note explicitly leaves the causative exposure open.",
+    "mitigations": "A mitigation alone is negative. A recommendation that explicitly states the still-unresolved adverse consequence can be positive.",
+    "options": "Costs and past incidents of a rejected alternative are not live risks of the chosen plan.",
+    "unknownScoring": "Report predictions on unknown rows separately. Do not silently remove unknown displayed tags and claim 85% precision; report lower and upper precision bounds counting them respectively incorrect and correct, or obtain independent adjudication first.",
+    "heldoutAccess": "Tuning agents may inspect development cases and aggregate holdout counts only. Do not expose holdout sentence text, rationales, or per-case misses during tuning."
+  },
+  "sourceDigests": {
+    "evals/reading-lens/promptfooconfig.yaml": "6433faf9acae0c7a662d6ff0a48c87d4091a6eabc05f3e99ea0c844c8013e523",
+    "evals/reading-lens/provider.mjs": "4659180c43b67cb44671f96b3871be564dc7c3e55acdda4ba0133f97968e674e",
+    "src/lib/agent/lens/blocks.ts": "bc1d4736e14128fbd9c0502084eb0cc394815390c069f635faf2ea7e618c36e5"
+  },
+  "hashing": {
+    "algorithm": "SHA-256",
+    "sourceSha256": "Exact UTF-8 corpus file bytes.",
+    "sentencesSha256": "UTF-8 JSON.stringify(provider.sentencesOf(markdown)), preserving order and all original sentence text.",
+    "promptUsage": "No inference prompt used or modified. promptfooconfig.yaml digest records the original corpus grouping; extraction code digests record the snapshot used."
+  },
+  "counts": {
+    "development": {
+      "documents": 10,
+      "sentences": 165,
+      "positives": 17,
+      "negatives": 139,
+      "unknowns": 9
+    },
+    "holdout": {
+      "documents": 3,
+      "sentences": 72,
+      "positives": 12,
+      "negatives": 58,
+      "unknowns": 2
+    }
+  },
+  "limitations": [
+    "Only 13 synthetic notes, with 10 development and 3 held-out documents. Sentences within a note are correlated.",
+    "These provisional agent judgments need human review, particularly the unknown rows and contextual positives.",
+    "The corpus was written for rhetorical labels and argument roles, not representative concrete-risk precision. It has few positive risk cases and little coverage of real meeting-note formats, negation, resolved incidents, alternative plans, and ambiguous business consequences.",
+    "Label prevalence is not displayed-tag precision. No classifier was run and no 85% precision result is established. A representative independently adjudicated held-out corpus is needed before claiming each displayed tag meets 85%."
+  ],
+  "cases": [
+    {
+      "doc": "churn-report.md",
+      "split": "development",
+      "sourceSha256": "5b6eeca714c262ff4c932d99d4befb2825c139be8e596ff232721de291b710e3",
+      "sentencesSha256": "edccd8546a4ec3b9e748ae9f0dd0aab140c68f6992aecfb74badaa9be74b7573",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "This report reviews customer churn following the March pricing change.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "It's worth noting that there are several factors to consider when interpreting these results.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "Overall, churn fell after the pricing change.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Monthly churn went from 4.1% in February to 3.2% in May.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "The Starter plan saw the largest drop, from 6.0% to 4.4%.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "Annual-plan churn was flat at 1.1%.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Since enterprise buyers won't self-serve, the new Starter tier does not threaten enterprise revenue.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "The drop may be related to the onboarding emails that launched the same month.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "Whether the drop will hold through the summer renewal cycle is unclear.",
+          "accept": [],
+          "reason": "Unclear whether the improvement persists; the sentence does not explicitly predict higher churn or revenue harm.",
+          "evidence": [
+            "Whether the drop will hold through the summer renewal cycle is unclear."
+          ]
+        },
+        {
+          "n": 10,
+          "text": "Support tickets mentioning price fell 18% over the same period.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "Priya Raman will rerun the cohort analysis with June data by July 12.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "Customers are happier with the new pricing than with any previous plan.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "In conclusion, the pricing change was a meaningful step forward.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "Taken together, these findings paint a clear picture.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "The team should keep the new pricing in place.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "vendor-meeting.md",
+      "split": "development",
+      "sourceSha256": "20388c766d031d0dcbdf1af5d144404f79c02dc91074ddfc8555c2457654322a",
+      "sentencesSha256": "609b01da4904304226e2e4e2beea07664add5bf2496cefc249a74d5a858a03fd",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "The team met with Northwind Logistics on October 14 to review the revised contract terms.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "The discussion covered pricing, service levels, and the transition timeline.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "It was a productive conversation with good engagement from both sides.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Northwind offered a 9% discount on a three-year term.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "The current contract costs $412,000 a year.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "Northwind's on-time delivery rate was 96.5% last quarter.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "It was decided that the pilot would be extended to the Denver warehouse.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "Marcus Oyelaran will send the redlined contract to legal by October 21.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "The three-year term could be shortened to two if the discount holds.",
+          "accept": [
+            false
+          ],
+          "reason": "A potentially beneficial contract option, not an adverse outcome.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "Because Northwind's rates won't rise before renewal, the three-year term carries little pricing risk.",
+          "accept": [
+            false
+          ],
+          "reason": "The writer discounts pricing risk; do not manufacture a contrary risk from its premise.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "It is still unclear who owns the integration with the warehouse system.",
+          "accept": [
+            true
+          ],
+          "reason": "Integration ownership is still unassigned or unknown for the active warehouse pilot.",
+          "evidence": [
+            "It is still unclear who owns the integration with the warehouse system.",
+            "It was decided that the pilot would be extended to the Denver warehouse.",
+            "Elena Vasquez will confirm the Denver start date with Northwind this week."
+          ]
+        },
+        {
+          "n": 12,
+          "text": "Northwind is the strongest logistics partner available in the region.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "Overall, the meeting moved the relationship forward in a positive direction.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "Elena Vasquez will confirm the Denver start date with Northwind this week.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "incident.md",
+      "split": "development",
+      "sourceSha256": "3335b984cc829635f6da51559bd910c0aea9c1749fbfdaa3dfb7ef8bd987b6b2",
+      "sentencesSha256": "ca47d57c77d4f1b20a3281b27f2afc495d44e49dd6b5f2526cf57c20f43290b2",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "On November 3, checkout requests failed for 47 minutes.",
+          "accept": [
+            false
+          ],
+          "reason": "Past outage, rolled back in this note; not a continuing outage.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "This summary covers the timeline, the cause, and follow-up work.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "Incidents like this are an important opportunity to learn and improve.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "The failure began at 14:02 UTC when a configuration change reduced the database connection pool from 200 to 20.",
+          "accept": [
+            false
+          ],
+          "reason": "Past trigger of the rolled-back incident.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "Error rates reached 38% within four minutes.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical error-rate peak, not a live failure rate.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "The on-call engineer rolled the change back at 14:43 UTC.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "The root cause was a missing validation on the pool-size setting.",
+          "accept": [
+            true
+          ],
+          "reason": "The validation gap that caused checkout failure remains open; adding validation is future work.",
+          "evidence": [
+            "The root cause was a missing validation on the pool-size setting.",
+            "On November 3, checkout requests failed for 47 minutes.",
+            "The failure began at 14:02 UTC when a configuration change reduced the database connection pool from 200 to 20.",
+            "The on-call engineer rolled the change back at 14:43 UTC.",
+            "Tomás Lindqvist will add validation for the pool-size setting by November 10."
+          ]
+        },
+        {
+          "n": 8,
+          "text": "The change had probably been tested only against the staging environment.",
+          "accept": [
+            false
+          ],
+          "reason": "Uncertainty about past testing, not an explicit continuing adverse outcome.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "Assuming traffic stays at current levels, the restored pool size leaves enough headroom.",
+          "accept": [
+            false
+          ],
+          "reason": "Conditional reassurance about restored capacity, not a stated capacity threat.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "Tomás Lindqvist will add validation for the pool-size setting by November 10.",
+          "accept": [
+            false
+          ],
+          "reason": "Mitigation commitment; does not itself state the failure or exposure.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "It remains open whether the alert threshold should be lowered.",
+          "accept": [
+            false
+          ],
+          "reason": "Open alert-setting choice without a stated unresolved alert failure.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "The alerting system performed well throughout the incident.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "Going forward, the team remains committed to reliability.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "No customer data was lost.",
+          "accept": [
+            false
+          ],
+          "reason": "Explicit absence of data loss.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "market-report.md",
+      "split": "development",
+      "sourceSha256": "6542306af3d6fec6b03bca51a401a5eaa908b79c8780c92b9010fcb5aec501ae",
+      "sentencesSha256": "85a9f2f3ec50aea65837cea5c7ce1da6e04e4a73bbe0a0334c25e3e07b3f28cf",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "This report looks at the market for note-taking apps aimed at engineering teams.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "There are many different tools in this space, each with its own strengths and weaknesses.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "The segment is growing faster than the wider productivity market.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Analysts put the segment at $2.4 billion in 2025.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "Lumen Notes reported 310,000 paying teams in its last filing.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "Its average contract is $1,900 a year.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Given that engineering teams already live in their editors, a standalone app will struggle to win daily use.",
+          "accept": [
+            true
+          ],
+          "reason": "The proposed standalone product faces an explicit obstacle to daily adoption.",
+          "evidence": [
+            "Given that engineering teams already live in their editors, a standalone app will struggle to win daily use."
+          ]
+        },
+        {
+          "n": 8,
+          "text": "Pricing pressure might ease as smaller vendors exit.",
+          "accept": [],
+          "reason": "Pricing pressure is implied to exist, but the sentence predicts possible relief and states no concrete business consequence.",
+          "evidence": [
+            "Pricing pressure might ease as smaller vendors exit."
+          ]
+        },
+        {
+          "n": 9,
+          "text": "It is not yet known how many teams pay for more than one tool.",
+          "accept": [
+            false
+          ],
+          "reason": "Missing market information without a stated adverse consequence.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "Engineering teams care more about search quality than about any other feature.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "In a survey of 640 engineers, 58% named search as their top frustration.",
+          "accept": [
+            false
+          ],
+          "reason": "Survey frustration is market evidence, not a live problem attributed to the work.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "Most vendors appear to be moving toward usage-based pricing.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "We will publish an updated version of this report once the Q4 filings are available.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "In summary, the landscape is dynamic and continues to evolve.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "sync-change.md",
+      "split": "development",
+      "sourceSha256": "f0c37c4bc0113b105aa031c1aa39c7b58b74500ad888002dacd7f05d6ad2b096",
+      "sentencesSha256": "d31dad7fe9c43b927dbec3d6e3d50956bfa008ebe0008b2e7f68777997573ae8",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "This change replaces the polling loop in the sync service with a file watcher.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "It touches four files and adds 212 lines.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "It's important to highlight that this work builds on earlier improvements.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Sync latency dropped from 1,800 ms to 240 ms in local testing.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "CPU use while idle fell from 3.5% to 0.4%.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "All 86 existing tests pass.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Since no one runs the service on network drives, the watcher's lack of network-drive support does not matter.",
+          "accept": [
+            false
+          ],
+          "reason": "The writer says the unsupported environment is not used; an assumption alone is not a live risk.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "The watcher may miss events when more than 8,000 files change at once.",
+          "accept": [
+            true
+          ],
+          "reason": "An explicit bulk-change condition can cause the new watcher to miss events.",
+          "evidence": [
+            "The watcher may miss events when more than 8,000 files change at once."
+          ]
+        },
+        {
+          "n": 9,
+          "text": "Whether Windows needs a separate code path has not been decided.",
+          "accept": [
+            false
+          ],
+          "reason": "Unresolved implementation choice, with no stated malfunction or blocker on Windows.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "The new approach is more reliable than polling.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "Ingrid Solberg will add a stress test for large batches before the release on December 9.",
+          "accept": [
+            false
+          ],
+          "reason": "A future stress-test mitigation, not a separate stated exposure.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "The fallback to polling could be removed in a later change.",
+          "accept": [
+            false
+          ],
+          "reason": "Possible later simplification, not adverse uncertainty.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "All in all, this is a solid improvement to the codebase.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "Reviewers should look closely at the debounce logic in watcher.rs.",
+          "accept": [
+            false
+          ],
+          "reason": "Review request without a stated debounce defect.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "hiring-proposal.md",
+      "split": "development",
+      "sourceSha256": "c6dcc7ea91876a8aed698a4ebdf5ad5d277f7c0efaca07cb23c6277ba0259974",
+      "sentencesSha256": "5f7d684ec115679fba82f03dac3f588b9eb43faeb6a5b8d22fb3b2976752d588",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Support has always been at the heart of what we do.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "This note sets out where the queue stands and what I think we should do about it.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "The queue has changed shape since June.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Tickets waiting more than a day rose from 12% to 31% while the team stayed at six people.",
+          "accept": [
+            true
+          ],
+          "reason": "The current queue leaves more tickets unanswered for over a day; the note links slow replies to renewal loss.",
+          "evidence": [
+            "Tickets waiting more than a day rose from 12% to 31% while the team stayed at six people.",
+            "Since renewals track support response time, slow replies cost us more than thin account coverage does."
+          ]
+        },
+        {
+          "n": 5,
+          "text": "Median first reply went from 3 hours to 11 hours over the same period.",
+          "accept": [
+            true
+          ],
+          "reason": "The current support response delay has grown; the note explicitly links that delay to renewal cost.",
+          "evidence": [
+            "Median first reply went from 3 hours to 11 hours over the same period.",
+            "Since renewals track support response time, slow replies cost us more than thin account coverage does."
+          ]
+        },
+        {
+          "n": 6,
+          "text": "The team moved to the fourth floor in August, which made for a noisy few weeks.",
+          "accept": [
+            false
+          ],
+          "reason": "Past temporary office disruption, not a current work blocker.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Sales has asked for a third account manager, and I understand why.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "The two account managers we have each carry about 80 accounts.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "But the accounts that left last quarter did not leave for lack of an account manager.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical explanation of cancellations, not a newly stated exposure.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "Of the 14 accounts that cancelled, 9 had a ticket open for more than three days in their final month.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical cancellation evidence, not itself a live prediction or current queue state.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "Since renewals track support response time, slow replies cost us more than thin account coverage does.",
+          "accept": [
+            true
+          ],
+          "reason": "Slow support replies are stated to cost renewals under the current staffing arrangement.",
+          "evidence": [
+            "Since renewals track support response time, slow replies cost us more than thin account coverage does."
+          ]
+        },
+        {
+          "n": 12,
+          "text": "We should hire two support engineers in Q1 instead of a third account manager.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "Two engineers cost about $290,000 a year fully loaded, against $185,000 for one account manager.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "The new hires should start on the billing queue, where the backlog is deepest.",
+          "accept": [
+            false
+          ],
+          "reason": "A proposed assignment to mitigate backlog; no separate adverse consequence is stated.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "Some of the rise may come from the September billing change and not from volume alone.",
+          "accept": [
+            false
+          ],
+          "reason": "Uncertain explanation of the rise, not a separate future harm.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "It is still unclear whether the backlog would shrink if the billing bugs were fixed first.",
+          "accept": [],
+          "reason": "Unfixed billing bugs and backlog are implied, but this sentence asks whether an alternative mitigation would work rather than stating a distinct exposure.",
+          "evidence": [
+            "It is still unclear whether the backlog would shrink if the billing bugs were fixed first."
+          ]
+        },
+        {
+          "n": 17,
+          "text": "Farah Idris will pull ticket data by category before the planning meeting on January 9.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 18,
+          "text": "This is an exciting opportunity for the team, and I look forward to discussing it.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "database-decision.md",
+      "split": "development",
+      "sourceSha256": "82a8741ff9835054f82a75f8d639538dead053a0c5dca83a1db54e08cb5dab56",
+      "sentencesSha256": "06befdd48fe1794473a4e6e05878d8e57b831317071478c98ba35f689615cc09",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "DynamoDB looked like the obvious answer when this review began.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "This memo records what we looked at and where we landed.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "The orders table has grown to 410 million rows and gains about 30 million a month.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Peak write load reached 2,300 transactions per second during the November sale.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "Two queries in the reporting path now take more than 8 seconds at peak.",
+          "accept": [
+            true
+          ],
+          "reason": "Reporting still takes more than eight seconds at peak; the tested fix has not yet been rolled out.",
+          "evidence": [
+            "Two queries in the reporting path now take more than 8 seconds at peak.",
+            "Partitioning the orders table by month cut the slow reporting queries from 8 seconds to 600 ms on a copy of production.",
+            "Kenji Watanabe will roll out monthly partitioning by February 20."
+          ]
+        },
+        {
+          "n": 6,
+          "text": "We tested three options over four weeks.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Partitioning the orders table by month cut the slow reporting queries from 8 seconds to 600 ms on a copy of production.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "A DynamoDB prototype handled 10,000 writes per second without strain.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "It also needed 23 of our 61 queries rewritten, because they join across tables.",
+          "accept": [
+            false
+          ],
+          "reason": "Rewrite cost belongs to the rejected DynamoDB option.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "A read replica alone did not help, since the slow queries were already running against one.",
+          "accept": [
+            false
+          ],
+          "reason": "A tested alternative failed to help; not an additional live exposure.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "The write load is not the problem we have.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "Reporting queries are, and partitioning fixes them without touching application code.",
+          "accept": [],
+          "reason": "Identifies the current reporting problem but also says partitioning fixes it; ambiguous whether to mark this summary separately from the explicit current slowdown.",
+          "evidence": [
+            "Reporting queries are, and partitioning fixes them without touching application code.",
+            "Two queries in the reporting path now take more than 8 seconds at peak.",
+            "Kenji Watanabe will roll out monthly partitioning by February 20."
+          ]
+        },
+        {
+          "n": 13,
+          "text": "Assuming growth holds near 30 million rows a month, partitioned Postgres gives us about three years before writes become the limit.",
+          "accept": [
+            false
+          ],
+          "reason": "A capacity forecast that supplies headroom, not a stated imminent limit or unresolved blocker.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "The migration estimate for DynamoDB was five engineers for two quarters.",
+          "accept": [
+            false
+          ],
+          "reason": "Cost of the rejected migration.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "That estimate could be low, because nobody on the team has run DynamoDB in production.",
+          "accept": [
+            false
+          ],
+          "reason": "Estimate risk belongs to the migration the note rejects.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "There was some good discussion about managed services in general, which we will not repeat here.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 17,
+          "text": "We are staying on Postgres and will not migrate to DynamoDB this year.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 18,
+          "text": "Kenji Watanabe will roll out monthly partitioning by February 20.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 19,
+          "text": "Revisit this decision if peak writes pass 6,000 per second.",
+          "accept": [
+            false
+          ],
+          "reason": "A future reconsideration threshold, not a claim the threshold is approaching.",
+          "evidence": []
+        },
+        {
+          "n": 20,
+          "text": "Whether the archive tables should be partitioned too is still open.",
+          "accept": [
+            false
+          ],
+          "reason": "Open scope decision without a stated archive-table problem.",
+          "evidence": []
+        },
+        {
+          "n": 21,
+          "text": "Thanks to everyone who took part in the review.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "remote-work-research.md",
+      "split": "development",
+      "sourceSha256": "e33c3663d26785656489536ecb26b7b81f4aa4ce82d9a0b58338788d6b45844a",
+      "sentencesSha256": "4210633c92f97102db5503916a081498412c4427a581d9b3f83cbc4b0c2e74ce",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Remote work is one of the most debated topics in management today.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "This summary covers five studies published since 2021.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "A randomised trial at a travel company of 1,612 staff found no difference in performance reviews or promotions between hybrid and office workers after two years [1].",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "The same trial found that attrition fell by 33% in the hybrid group [1].",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "An analysis of 61,000 Microsoft employees found that remote workers spent 25% less time collaborating across teams [2].",
+          "accept": [
+            false
+          ],
+          "reason": "Historical study finding, not itself a live adverse prediction.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "Their networks became more siloed, with fewer new ties formed each month [2].",
+          "accept": [
+            false
+          ],
+          "reason": "Historical study finding, not itself a live work exposure.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "A study of a large IT services firm reported that hours worked rose by 18% while output stayed flat [3].",
+          "accept": [
+            false
+          ],
+          "reason": "Historical study finding.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "Taken together, the evidence does not show that remote work lowers individual output; what falls is collaboration across teams.",
+          "accept": [],
+          "reason": "Cross-team collaboration loss is stated as an ongoing general conclusion, but no work consequence appears in this sentence; later project delay could make it a contextual risk.",
+          "evidence": [
+            "Taken together, the evidence does not show that remote work lowers individual output; what falls is collaboration across teams.",
+            "The cost probably shows up later, in slower projects that need several teams."
+          ]
+        },
+        {
+          "n": 9,
+          "text": "That distinction matters more than the headline debate.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "Companies that measure only individual output will conclude that nothing has been lost.",
+          "accept": [],
+          "reason": "Suggests companies may overlook a collaboration loss, but the harm from that mismeasurement is implicit.",
+          "evidence": [
+            "Companies that measure only individual output will conclude that nothing has been lost.",
+            "Taken together, the evidence does not show that remote work lowers individual output; what falls is collaboration across teams.",
+            "The cost probably shows up later, in slower projects that need several teams."
+          ]
+        },
+        {
+          "n": 11,
+          "text": "The cost probably shows up later, in slower projects that need several teams.",
+          "accept": [
+            true
+          ],
+          "reason": "Explicitly predicts slower projects that require multiple teams.",
+          "evidence": [
+            "The cost probably shows up later, in slower projects that need several teams."
+          ]
+        },
+        {
+          "n": 12,
+          "text": "Four of the five studies cover firms with more than 10,000 staff, so the findings may not hold for small companies.",
+          "accept": [
+            false
+          ],
+          "reason": "Limitation on generalizing research, without an explicit adverse work consequence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "A survey of 2,000 managers found that 41% believed remote staff were less productive [4].",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "That figure measures belief, not output.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "A fifth study reported higher output among remote call-centre staff, though staff chose their own arrangement, so the result may reflect who opted in [5].",
+          "accept": [
+            false
+          ],
+          "reason": "Study-selection caveat, not a live work risk.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "Leaders should protect time for cross-team work instead of ordering a return to the office.",
+          "accept": [
+            false
+          ],
+          "reason": "Mitigation recommendation, not a separate statement of harm.",
+          "evidence": []
+        },
+        {
+          "n": 17,
+          "text": "It is not yet known whether scheduled in-person weeks restore the lost ties.",
+          "accept": [],
+          "reason": "Lost ties persist and a remedy is unproven, but this is phrased as a research question rather than a stated work exposure.",
+          "evidence": [
+            "It is not yet known whether scheduled in-person weeks restore the lost ties.",
+            "The cost probably shows up later, in slower projects that need several teams."
+          ]
+        },
+        {
+          "n": 18,
+          "text": "Overall, this is a rich and evolving area of research.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "roadmap-sync.md",
+      "split": "development",
+      "sourceSha256": "a4d254ac9eeb70f50e67d80bb508aa0192df782ff41d3a143964a9da6d534fc3",
+      "sentencesSha256": "2f57de3af9bf5efdd35227d2bf2f397fd063a52454457fef1b6945b33c951baa",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Good turnout today, with all three leads present.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "We covered the mobile release, the pricing page and hiring.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "The offline mode still fails 7 of 52 test cases on Android.",
+          "accept": [
+            true
+          ],
+          "reason": "Unresolved offline failures block the planned mobile release.",
+          "evidence": [
+            "The offline mode still fails 7 of 52 test cases on Android.",
+            "The mobile release moves from March 3 to April 14.",
+            "Shipping without offline mode was discussed and rejected, because offline use was the top request in the December survey."
+          ]
+        },
+        {
+          "n": 4,
+          "text": "Lucia Ferrant said the remaining failures all involve conflict resolution after a long time offline.",
+          "accept": [
+            true
+          ],
+          "reason": "Specifies the still-unresolved conflict-resolution failures behind the release delay.",
+          "evidence": [
+            "Lucia Ferrant said the remaining failures all involve conflict resolution after a long time offline.",
+            "The offline mode still fails 7 of 52 test cases on Android.",
+            "The mobile release moves from March 3 to April 14.",
+            "Shipping without offline mode was discussed and rejected, because offline use was the top request in the December survey."
+          ]
+        },
+        {
+          "n": 5,
+          "text": "Apple's review took 9 days for the last submission.",
+          "accept": [
+            false
+          ],
+          "reason": "Past review duration, not a current review failure.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "The mobile release moves from March 3 to April 14.",
+          "accept": [
+            false
+          ],
+          "reason": "Replanned release date, not itself a statement that the new date is threatened.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Shipping without offline mode was discussed and rejected, because offline use was the top request in the December survey.",
+          "accept": [
+            false
+          ],
+          "reason": "Rejected shipping option; its consequences are not risks of the chosen plan.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "Since Apple's review times won't get shorter, the build must be submitted by April 1.",
+          "accept": [
+            false
+          ],
+          "reason": "Submission deadline derived from expected review time; no claim the deadline is threatened.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "The new page lifted trial signups by 6% in its first two weeks.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "That lift might fade once the launch traffic drops.",
+          "accept": [
+            true
+          ],
+          "reason": "The observed signup gain may disappear after launch traffic subsides.",
+          "evidence": [
+            "That lift might fade once the launch traffic drops.",
+            "The new page lifted trial signups by 6% in its first two weeks."
+          ]
+        },
+        {
+          "n": 11,
+          "text": "Omar Haddad will rerun the comparison at the end of March.",
+          "accept": [
+            false
+          ],
+          "reason": "Follow-up measurement action, not an additional risk.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "The Android contractor's term ends March 28.",
+          "accept": [
+            true
+          ],
+          "reason": "The Android contract ends before the rescheduled release, leaving an explicit staffing exposure.",
+          "evidence": [
+            "The Android contractor's term ends March 28.",
+            "The mobile release moves from March 3 to April 14.",
+            "Extend the contract through April so the release is not left without an Android engineer."
+          ]
+        },
+        {
+          "n": 13,
+          "text": "Extend the contract through April so the release is not left without an Android engineer.",
+          "accept": [
+            true
+          ],
+          "reason": "The proposed extension explicitly names the still-live consequence of having no Android engineer for release.",
+          "evidence": [
+            "Extend the contract through April so the release is not left without an Android engineer.",
+            "The mobile release moves from March 3 to April 14.",
+            "The Android contractor's term ends March 28.",
+            "Whether the budget covers the extension is not settled."
+          ]
+        },
+        {
+          "n": 14,
+          "text": "Whether the budget covers the extension is not settled.",
+          "accept": [
+            true
+          ],
+          "reason": "Unsettled funding can block the extension needed to retain Android coverage for release.",
+          "evidence": [
+            "Whether the budget covers the extension is not settled.",
+            "The Android contractor's term ends March 28.",
+            "Extend the contract through April so the release is not left without an Android engineer."
+          ]
+        },
+        {
+          "n": 15,
+          "text": "Lucia Ferrant will ask finance by Friday.",
+          "accept": [
+            false
+          ],
+          "reason": "Follow-up funding action, not an additional risk.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "It was a useful session and everyone left aligned.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "estimates-essay.md",
+      "split": "development",
+      "sourceSha256": "ec6eb9d02dde73152d8000b9d9e0f02f4e3fb3bd4e4f1949c45a77c110ed2015",
+      "sentencesSha256": "1c97ebbb6065eeb8e49be449ee25c2b9a59b86a359148e37a8a2fe4ee857d1bf",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Every team I have worked on has complained about estimates.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "People have been writing about the problem for fifty years.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "The usual explanation is that engineers are bad at guessing.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "There is something to that.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "In our last four quarters, 22 of 35 projects ran past their estimate, and the median overrun was 40%.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical overrun evidence, not itself a statement of current delivery risk.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "Padding every estimate by 40% would seem to solve it.",
+          "accept": [
+            false
+          ],
+          "reason": "A possible mitigation the essay moves away from, not a live adverse consequence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Estimates fail because we treat them as promises, not because engineers guess badly.",
+          "accept": [
+            true
+          ],
+          "reason": "The writer states a continuing planning practice causes estimates to fail.",
+          "evidence": [
+            "Estimates fail because we treat them as promises, not because engineers guess badly.",
+            "Our planning template has one field for a date and no field for confidence.",
+            "Once a date is public, a slip reads as failure, so people protect it by cutting tests and review instead of saying it has moved.",
+            "I will rework the planning template before the Q3 cycle starts."
+          ]
+        },
+        {
+          "n": 8,
+          "text": "An estimate is a range with a most likely value.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "The moment it enters a roadmap it becomes a single date, and the range is gone.",
+          "accept": [],
+          "reason": "Loss of uncertainty information is explicit, but harm to work depends on the next sentences rather than this sentence alone.",
+          "evidence": [
+            "The moment it enters a roadmap it becomes a single date, and the range is gone.",
+            "Our planning template has one field for a date and no field for confidence.",
+            "Once a date is public, a slip reads as failure, so people protect it by cutting tests and review instead of saying it has moved."
+          ]
+        },
+        {
+          "n": 10,
+          "text": "Our planning template has one field for a date and no field for confidence.",
+          "accept": [],
+          "reason": "The current template lacks confidence information; whether that is itself a concrete exposure or only supporting detail needs review.",
+          "evidence": [
+            "Our planning template has one field for a date and no field for confidence.",
+            "Once a date is public, a slip reads as failure, so people protect it by cutting tests and review instead of saying it has moved."
+          ]
+        },
+        {
+          "n": 11,
+          "text": "Once a date is public, a slip reads as failure, so people protect it by cutting tests and review instead of saying it has moved.",
+          "accept": [
+            true
+          ],
+          "reason": "Current pressure to defend a public date causes teams to cut tests and review.",
+          "evidence": [
+            "Once a date is public, a slip reads as failure, so people protect it by cutting tests and review instead of saying it has moved."
+          ]
+        },
+        {
+          "n": 12,
+          "text": "The projects that finished on time last year bear this out.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "All 13 of them re-estimated at least once after work began.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "The late ones mostly kept their first number until the final month.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical conduct of late projects.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "I assume the teams were equally skilled, since staff rotate between them every two quarters.",
+          "accept": [
+            false
+          ],
+          "reason": "An analytical assumption, not a stated exposure.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "Some of the difference may come from project size, as the on-time projects were smaller on average.",
+          "accept": [
+            false
+          ],
+          "reason": "A possible confound in the explanation, not a project risk.",
+          "evidence": []
+        },
+        {
+          "n": 17,
+          "text": "We do not yet know whether re-estimating causes the better outcome or only goes along with it.",
+          "accept": [
+            false
+          ],
+          "reason": "Unresolved causal inference, not a stated adverse work outcome.",
+          "evidence": []
+        },
+        {
+          "n": 18,
+          "text": "Roadmaps should carry a range and a confidence level for every item.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 19,
+          "text": "Teams should re-estimate at each milestone and publish the change.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 20,
+          "text": "I will rework the planning template before the Q3 cycle starts.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 21,
+          "text": "Estimation is hard, and it will always be part of our work.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "migration-status.md",
+      "split": "holdout",
+      "sourceSha256": "e71d9366e84abeb4a3e9143ca31ac1fb9bcb1a0b3ba3536468291161de7fc9b2",
+      "sentencesSha256": "973dc79bda25eafd5f8b089d66ba8d8063628175dceb10f54b77f8c217b5cf3b",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "It has been a busy and productive week for the migration team.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "Here is where things stand.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "Customer records finished moving on Tuesday, with 1.2 million accounts transferred and 340 flagged for manual review.",
+          "accept": [],
+          "reason": "Accounts still need manual review, but the sentence reports completion and does not say that review blocks migration.",
+          "evidence": [
+            "Customer records finished moving on Tuesday, with 1.2 million accounts transferred and 340 flagged for manual review.",
+            "Whether the 340 flagged accounts can be cleaned up by script is still unknown."
+          ]
+        },
+        {
+          "n": 4,
+          "text": "Invoices are 70% moved.",
+          "accept": [
+            false
+          ],
+          "reason": "Partial progress alone is not a stated blocker or threatened deadline.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "The payment-method transfer has not started, because the vendor's export tool failed twice on cards saved before 2019.",
+          "accept": [
+            true
+          ],
+          "reason": "The transfer is blocked by an export failure that has not been shown fixed.",
+          "evidence": [
+            "The payment-method transfer has not started, because the vendor's export tool failed twice on cards saved before 2019.",
+            "The vendor shipped a fix on Thursday, which we have not yet tested.",
+            "Anneke Visser will test the export fix on Monday."
+          ]
+        },
+        {
+          "n": 6,
+          "text": "The vendor shipped a fix on Thursday, which we have not yet tested.",
+          "accept": [
+            true
+          ],
+          "reason": "The delivered fix remains untested, so the payment-transfer blocker is not cleared.",
+          "evidence": [
+            "The vendor shipped a fix on Thursday, which we have not yet tested.",
+            "The payment-method transfer has not started, because the vendor's export tool failed twice on cards saved before 2019.",
+            "Anneke Visser will test the export fix on Monday."
+          ]
+        },
+        {
+          "n": 7,
+          "text": "The reporting module is the slowest part.",
+          "accept": [
+            false
+          ],
+          "reason": "Relative slowness alone gives no concrete shortfall.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "It has 48 reports, and each takes about two days to rebuild and check.",
+          "accept": [
+            false
+          ],
+          "reason": "Work estimate alone; the explicit capacity shortfall is in the following sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "At that rate reporting alone needs 19 working weeks from one engineer, and we have two engineers and six weeks.",
+          "accept": [
+            true
+          ],
+          "reason": "Required reporting effort exceeds the stated staff and time available.",
+          "evidence": [
+            "At that rate reporting alone needs 19 working weeks from one engineer, and we have two engineers and six weeks."
+          ]
+        },
+        {
+          "n": 10,
+          "text": "The migration is two weeks behind and will miss June 30 unless reporting is cut from this phase.",
+          "accept": [
+            true
+          ],
+          "reason": "An explicit missed migration deadline is predicted unless scope is reduced.",
+          "evidence": [
+            "The migration is two weeks behind and will miss June 30 unless reporting is cut from this phase."
+          ]
+        },
+        {
+          "n": 11,
+          "text": "Finance uses only 11 of the 48 reports each month, according to the access logs.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "Assuming finance can work from those 11 through the summer, the rest can follow in a second phase.",
+          "accept": [
+            false
+          ],
+          "reason": "A conditional phased mitigation, not a stated prediction that finance cannot operate.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "Rebuild the 11 reports first and move the other 37 to phase two.",
+          "accept": [
+            false
+          ],
+          "reason": "Proposed mitigation without a separate statement of harm.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "The old system's licence ends on July 31, so a slip past June 30 leaves one month of margin.",
+          "accept": [
+            true
+          ],
+          "reason": "The legacy licence expiry leaves limited margin for an already delayed migration.",
+          "evidence": [
+            "The old system's licence ends on July 31, so a slip past June 30 leaves one month of margin.",
+            "The migration is two weeks behind and will miss June 30 unless reporting is cut from this phase.",
+            "Renewing that licence for a quarter costs $64,000."
+          ]
+        },
+        {
+          "n": 15,
+          "text": "Renewing that licence for a quarter costs $64,000.",
+          "accept": [
+            false
+          ],
+          "reason": "Licence renewal cost is contingent; this sentence does not assert renewal will be needed.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "The vendor's fix may not cover every pre-2019 card.",
+          "accept": [
+            true
+          ],
+          "reason": "The proposed vendor fix may leave part of the payment data unsupported.",
+          "evidence": [
+            "The vendor's fix may not cover every pre-2019 card.",
+            "The payment-method transfer has not started, because the vendor's export tool failed twice on cards saved before 2019.",
+            "The vendor shipped a fix on Thursday, which we have not yet tested."
+          ]
+        },
+        {
+          "n": 17,
+          "text": "Whether the 340 flagged accounts can be cleaned up by script is still unknown.",
+          "accept": [],
+          "reason": "Unresolved cleanup method for flagged accounts; its effect on completion is not explicit.",
+          "evidence": [
+            "Whether the 340 flagged accounts can be cleaned up by script is still unknown.",
+            "Customer records finished moving on Tuesday, with 1.2 million accounts transferred and 340 flagged for manual review."
+          ]
+        },
+        {
+          "n": 18,
+          "text": "Anneke Visser will test the export fix on Monday.",
+          "accept": [
+            false
+          ],
+          "reason": "A mitigation action, not a separate exposure.",
+          "evidence": []
+        },
+        {
+          "n": 19,
+          "text": "Rafael Monteiro will confirm the list of 11 reports with finance by Wednesday.",
+          "accept": [
+            false
+          ],
+          "reason": "A validation action, not a separate exposure.",
+          "evidence": []
+        },
+        {
+          "n": 20,
+          "text": "The team continues to show great dedication.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "cache-design.md",
+      "split": "holdout",
+      "sourceSha256": "dea471970842044c1a777be6983ade38e1149cb15e38facb73ce013c359e9f67",
+      "sentencesSha256": "b75a41911eaac67fb03ebebd10d86fbc151ef8663ef190dca8d61a2a9cc3b72c",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Caching is one of the classic hard problems in computing.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "This document proposes a change to how the product cache is kept fresh.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "Product pages read from a cache that sits in front of the catalogue service.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Each entry expires 15 minutes after it is written.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "When a merchant edits a product, the old page can be served until the entry expires.",
+          "accept": [
+            true
+          ],
+          "reason": "Current expiry permits outdated product pages to be served after edits.",
+          "evidence": [
+            "When a merchant edits a product, the old page can be served until the entry expires."
+          ]
+        },
+        {
+          "n": 6,
+          "text": "The cache holds about 4 million entries and answers 96% of product reads.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "Stale pages are now the largest source of merchant complaints.",
+          "accept": [
+            true
+          ],
+          "reason": "Stale pages are a current unresolved source of customer complaints.",
+          "evidence": [
+            "Stale pages are now the largest source of merchant complaints."
+          ]
+        },
+        {
+          "n": 8,
+          "text": "Support logged 212 tickets about stale prices in March, up from 60 in January.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical ticket trend supporting the current problem, not a separate live consequence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "In 31 of those cases a customer paid a price the merchant had already changed.",
+          "accept": [
+            false
+          ],
+          "reason": "Historical incorrect-price incidents, not a newly stated continuing event.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "Shortening the expiry to one minute was tried in February.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "It cut stale reads but raised load on the catalogue service by 70%, and the hit rate fell to 81%.",
+          "accept": [
+            false
+          ],
+          "reason": "Tradeoff observed in a trial of the rejected short-expiry option.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "Any fixed expiry trades staleness against load, and no setting gives us both.",
+          "accept": [
+            true
+          ],
+          "reason": "The current fixed-expiry design cannot avoid both stale data and increased service load.",
+          "evidence": [
+            "Any fixed expiry trades staleness against load, and no setting gives us both.",
+            "Product pages read from a cache that sits in front of the catalogue service.",
+            "Each entry expires 15 minutes after it is written.",
+            "When a merchant edits a product, the old page can be served until the entry expires."
+          ]
+        },
+        {
+          "n": 13,
+          "text": "The cache should key each entry by product version instead of expiring it on a timer.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "Every product already carries a version number that rises on each edit.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "A read would fetch the current version from a small lookup table and then ask the cache for that exact version.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "An edited product gets a new key at once, so a stale page cannot be served.",
+          "accept": [
+            false
+          ],
+          "reason": "Describes how the proposed mechanism prevents harm.",
+          "evidence": []
+        },
+        {
+          "n": 17,
+          "text": "Old versions are never read again and fall out of the cache when it needs the space.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 18,
+          "text": "The lookup adds one read per request.",
+          "accept": [
+            false
+          ],
+          "reason": "One additional read is an implementation cost without an adverse consequence stated here.",
+          "evidence": []
+        },
+        {
+          "n": 19,
+          "text": "In a test on staging it added 2 ms to the median page and nothing measurable at the 99th percentile.",
+          "accept": [
+            false
+          ],
+          "reason": "Staging evidence of negligible performance impact.",
+          "evidence": []
+        },
+        {
+          "n": 20,
+          "text": "This assumes the version table fits in memory, which holds at the current catalogue size of 9 million products.",
+          "accept": [
+            false
+          ],
+          "reason": "The writer states the assumption holds at current size.",
+          "evidence": []
+        },
+        {
+          "n": 21,
+          "text": "The lookup table could become a bottleneck if the catalogue grows tenfold.",
+          "accept": [
+            true
+          ],
+          "reason": "Explicit growth condition can make the proposed lookup a bottleneck.",
+          "evidence": [
+            "The lookup table could become a bottleneck if the catalogue grows tenfold."
+          ]
+        },
+        {
+          "n": 22,
+          "text": "Ship behind a flag and enable it for 5% of merchants first.",
+          "accept": [
+            false
+          ],
+          "reason": "Rollout mitigation without a separate failure claim.",
+          "evidence": []
+        },
+        {
+          "n": 23,
+          "text": "Dmitri Kowalczuk will build the lookup table by April 18.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 24,
+          "text": "Sunita Rao will run the staging comparison again with production traffic replayed.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 25,
+          "text": "Whether search result pages need the same treatment is not decided.",
+          "accept": [
+            false
+          ],
+          "reason": "Undecided scope without a stated search-page failure.",
+          "evidence": []
+        },
+        {
+          "n": 26,
+          "text": "Purging entries on edit was considered.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 27,
+          "text": "It needs every writer to know every cache key, and two past incidents came from a writer that forgot one.",
+          "accept": [
+            false
+          ],
+          "reason": "Past incidents and requirements of the unselected purge design, not risks of the proposed version-key design.",
+          "evidence": []
+        },
+        {
+          "n": 28,
+          "text": "The team has a lot of experience with caching, which will help.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 29,
+          "text": "In conclusion, this design represents a meaningful step forward.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "doc": "house-move.md",
+      "split": "holdout",
+      "sourceSha256": "6e50fa352389e7582bb9097d120552c2cb61ee6e3d7b3089664e9ee9f2cdde87",
+      "sentencesSha256": "5a7f455673479b7dfe0d112c8d3f3d15a1d2429d4730da7e18e550fcb7f70611",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "We have been going back and forth on this for three weeks now.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 2,
+          "text": "Writing it down to get it straight.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 3,
+          "text": "There are two flats left.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 4,
+          "text": "Harbour Road is $2,150 a month, on the third floor, with the bigger kitchen.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 5,
+          "text": "Elm Street is $2,480 a month, on the ground floor, with a small yard.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 6,
+          "text": "Both are free from August 1.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 7,
+          "text": "The Harbour Road agent was much friendlier, for what that is worth.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 8,
+          "text": "The rent gap is $330 a month, which is $3,960 over a year.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 9,
+          "text": "That is real money.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 10,
+          "text": "But Elm Street is a 12 minute walk from Noor's work, and Harbour Road is 50 minutes each way by bus.",
+          "accept": [
+            false
+          ],
+          "reason": "Commute comparison, not an unresolved exposure of the chosen flat.",
+          "evidence": []
+        },
+        {
+          "n": 11,
+          "text": "Her monthly bus pass costs $95.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 12,
+          "text": "So the true gap is closer to $235 a month, and it buys back about an hour and a quarter of her day.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 13,
+          "text": "The stairs matter more than they did a year ago.",
+          "accept": [
+            false
+          ],
+          "reason": "An evaluative constraint without a consequence stated in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 14,
+          "text": "Dad visits every month and cannot manage three floors since his hip operation.",
+          "accept": [
+            false
+          ],
+          "reason": "Accessibility constraint of the unchosen flat, not a risk of recommended Elm Street.",
+          "evidence": []
+        },
+        {
+          "n": 15,
+          "text": "Assuming he keeps visiting monthly, Harbour Road means he stays in a hotel each time, at about $140 a night.",
+          "accept": [
+            false
+          ],
+          "reason": "Hotel cost is conditional on choosing the flat the note rejects.",
+          "evidence": []
+        },
+        {
+          "n": 16,
+          "text": "We should take Elm Street even though the rent is higher.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 17,
+          "text": "The time and the stairs outweigh the kitchen.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 18,
+          "text": "The kitchen at Elm Street is small, and we might regret that in winter when we cook more.",
+          "accept": [
+            true
+          ],
+          "reason": "The recommended flat may cause regret when winter cooking increases.",
+          "evidence": [
+            "The kitchen at Elm Street is small, and we might regret that in winter when we cook more.",
+            "We should take Elm Street even though the rent is higher."
+          ]
+        },
+        {
+          "n": 19,
+          "text": "The landlord could raise the rent after the first year, and Elm Street has less room to absorb that.",
+          "accept": [
+            true
+          ],
+          "reason": "A possible rent increase threatens the budget margin for the recommended flat.",
+          "evidence": [
+            "The landlord could raise the rent after the first year, and Elm Street has less room to absorb that.",
+            "We should take Elm Street even though the rent is higher."
+          ]
+        },
+        {
+          "n": 20,
+          "text": "We still do not know if the yard is shared with the upstairs flat.",
+          "accept": [
+            false
+          ],
+          "reason": "An unknown amenity arrangement without a stated adverse consequence.",
+          "evidence": []
+        },
+        {
+          "n": 21,
+          "text": "Noor will call the Elm Street agent on Thursday to ask.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 22,
+          "text": "Offer $2,400 first and see what they say.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        },
+        {
+          "n": 23,
+          "text": "It will be good to finally have this settled.",
+          "accept": [
+            false
+          ],
+          "reason": "No stated live adverse consequence or unresolved blocker/exposure in this sentence.",
+          "evidence": []
+        }
+      ]
+    }
+  ]
+}
