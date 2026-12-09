@@ -5,6 +5,7 @@
   ... train.py --probe                          # linear probe: encoder frozen
   ... train.py --silver silver-real:3 silver-synth --save runs/a      # weights and probabilities for ensemble.py
   ... train.py --final                          # the chosen setting, with the held-out score
+  ... train.py --feedback <APP_DATA>/agent/lens/feedback.jsonl   # lines the writer labelled in the app, as hand corrections
 
 Three piles of data, each with one job:
   train  teacher-labelled sentences (silver/*.json). The model learns from these.
@@ -30,6 +31,8 @@ p.add_argument("--probe", action="store_true", help="freeze the encoder and trai
 p.add_argument("--limit", type=int, default=0, help="train on only this many sentences (for a learning curve)")
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--final", action="store_true", help="also print the held-out score. Use once, on the setting dev chose.")
+p.add_argument("--feedback", default="", help="the app's feedback.jsonl: lines the writer labelled join training as hand corrections")
+p.add_argument("--feedback-weight", type=float, default=5, help="how much one writer label counts against one teacher-labelled sentence")
 p.add_argument("--save", default="", help="prefix: writes <prefix>.pt (weights) and the dev and held-out probabilities for ensemble.py")
 args = p.parse_args()
 random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
@@ -63,6 +66,17 @@ gold = [json.loads(line) for line in open("data.jsonl")]
 dev = [r for r in gold if r["set"] == "tuning"]
 test = [r for r in gold if r["set"] == "holdout"]
 train = silver_rows(args.silver)
+if args.feedback:
+    import sys; from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent)); from feedback_file import line_labels, read
+    # A writer's meaning label replaces the teacher's soft target for that sentence. Role labels train the roles filter, and
+    # the research labels (reported, concluded) are outside this model.
+    corrected = {row["sentence"]: row["label"] for row in line_labels(read(args.feedback), "meaning") if row["label"] in INDEX}
+    train = [r for r in train if r["text"] not in corrected]
+    for text, label in corrected.items():
+        target = np.zeros(len(LABELS), dtype=np.float32); target[INDEX[label]] = 1
+        train.append({"text": text, "context": [], "target": target, "weight": args.feedback_weight})
+    print(f"feedback: {len(corrected)} sentences the writer labelled, each weighted {args.feedback_weight:g}")
 held_texts = {r["text"] for r in gold}
 train = [r for r in train if r["text"] not in held_texts]      # nothing from the scored notes leaks into training
 random.shuffle(train)

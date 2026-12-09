@@ -18,6 +18,9 @@ export type LensModelRole = "main" | "cornerstone" | "key_fact";
 /** A role mark's role: the lens's, or `picked`, a line the writer marked that the lens did not. */
 export type LensRole = LensModelRole | "picked";
 
+/** A label the writer gives a line from a selection or a card: a role, a risk, or what the line is doing. */
+export type WriterLabel = LensModelRole | LensLabel | "risk";
+
 export type LensSettledBy = "vote" | "model";
 
 /** One stretch of prose as rendered: a paragraph, list item, table cell or blockquote line. */
@@ -68,6 +71,8 @@ export type LensMark =
        * label: how many, the mark then spanning from the first to the last.
        */
       run?: number;
+      /** The writer gave the line this label; it draws over anything the lens made of the line. */
+      writer?: true;
     }
   | {
       kind: "risk";
@@ -75,6 +80,7 @@ export type LensMark =
       start: number;
       end: number;
       certainty: "solid" | "dotted";
+      writer?: true;
     }
   | {
       kind: "role";
@@ -83,6 +89,7 @@ export type LensMark =
       end: number;
       role: LensRole;
       certainty: "solid" | "dotted";
+      writer?: true;
     };
 
 /** A mark placed in the document as it is drawn. */

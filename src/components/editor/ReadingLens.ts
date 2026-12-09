@@ -3,8 +3,8 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { blockFromTextblock, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
-import { shownRole, verdictFor } from "../../lib/agent/lens/feedback";
-import type { LensMark, PositionedMark } from "../../lib/agent/lens/types";
+import { LABEL_FAMILY, labelsFor, shownRole, verdictFor } from "../../lib/agent/lens/feedback";
+import type { LensMark, PositionedMark, WriterLabel } from "../../lib/agent/lens/types";
 
 export type { PositionedMark };
 
@@ -174,30 +174,45 @@ export function readingLensRoleMarks(state: EditorState): PositionedMark[] {
   return pluginState.marks.filter((entry) => entry.mark.kind === "role" || entry.mark.kind === "risk");
 }
 
-/** The role marks the lens gave this note that still stand after edits, drawn or turned off, without the writer's picks. */
+/** The role marks the lens gave this note that still stand after edits, drawn or turned off, without the writer's picks or labels. */
 export function standingLensRoles(state: EditorState): PositionedMark[] {
   const pluginState = readingLensKey.getState(state);
   if (!pluginState) return [];
   const drawn = pluginState.marks.filter(
-    (entry) => entry.mark.kind === "risk" || (entry.mark.kind === "role" && entry.mark.role !== "picked"),
+    ({ mark }) => (mark.kind === "risk" || (mark.kind === "role" && mark.role !== "picked")) && !mark.writer,
   );
   return [...drawn, ...pluginState.turnedOff];
 }
 
+/** The mark a writer's label draws on a sentence. */
+function labelMark(label: WriterLabel, block: number, start: number, end: number): LensMark {
+  if (label === "risk") return { kind: "risk", block, start, end, certainty: "solid", writer: true };
+  if (label === "main" || label === "cornerstone" || label === "key_fact") {
+    return { kind: "role", block, start, end, role: label, certainty: "solid", writer: true };
+  }
+  return { kind: "meaning", block, start, end, label, certainty: "solid", writer: true };
+}
+
 /**
- * Splits the lens's role marks into what draws and what the writer turned off,
- * by the writer's verdict on each sentence of `blocks`, the prose of the doc
- * the marks are positioned in. A line the writer wants that the lens left
- * unmarked draws as a solid pick. A lens mark that covers no whole sentence
- * keeps drawing.
+ * Splits the lens's role and risk marks into what draws and what the writer
+ * turned off, by the writer's labels and verdict on each sentence of `blocks`,
+ * the prose of the doc the marks are positioned in.
+ *
+ * - A label draws over what the lens made of its line in the label's family
+ *   only: a role label turns off the lens's role, a risk label its risk.
+ *   Role and risk labels draw in `drawn`, meaning labels in `labelled`.
+ * - A line the writer wants that the lens left unmarked draws as a solid pick.
+ * - A lens mark that covers no whole sentence keeps drawing.
  */
 export function drawnRoles(
   blocks: readonly DocLensBlock[],
   lens: readonly PositionedMark[],
-): { drawn: PositionedMark[]; turnedOff: PositionedMark[] } {
+): { drawn: PositionedMark[]; turnedOff: PositionedMark[]; labelled: PositionedMark[] } {
   const unmatched = new Map(lens.filter((entry) => entry.mark.kind === "role").map((entry) => [`${entry.from}:${entry.to}`, entry]));
-  const drawn = lens.filter((entry) => entry.mark.kind === "risk");
+  const drawn: PositionedMark[] = [];
   const turnedOff: PositionedMark[] = [];
+  const labelled: PositionedMark[] = [];
+  const riskLabelled: { from: number; to: number }[] = [];
   blocks.forEach((block, index) => {
     for (const sentence of block.sentences) {
       const from = posFor(block, sentence.start);
@@ -205,6 +220,17 @@ export function drawnRoles(
       const key = `${from}:${to}`;
       const lensMark = unmatched.get(key) ?? null;
       unmatched.delete(key);
+      let roleLabelled = false;
+      for (const label of labelsFor(sentence.text)) {
+        const entry = { from, to, mark: labelMark(label, index, sentence.start, sentence.end) };
+        (entry.mark.kind === "meaning" ? labelled : drawn).push(entry);
+        if (LABEL_FAMILY[label] === "role") roleLabelled = true;
+        if (LABEL_FAMILY[label] === "risk") riskLabelled.push({ from, to });
+      }
+      if (roleLabelled) {
+        if (lensMark) turnedOff.push(lensMark);
+        continue;
+      }
       const lensRole =
         lensMark?.mark.kind === "role" && lensMark.mark.role !== "picked" ? lensMark.mark.role : null;
       const role = shownRole(lensRole, verdictFor(sentence.text));
@@ -218,7 +244,12 @@ export function drawnRoles(
       }
     }
   });
-  return { drawn: [...drawn, ...unmatched.values()], turnedOff };
+  for (const entry of lens) {
+    if (entry.mark.kind !== "risk") continue;
+    const covered = riskLabelled.some((range) => entry.from < range.to && entry.to > range.from);
+    (covered ? turnedOff : drawn).push(entry);
+  }
+  return { drawn: [...drawn, ...unmatched.values()], turnedOff, labelled };
 }
 
 /** Creates the ProseMirror plugin that draws reading-lens inline decorations on the note. */

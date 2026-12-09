@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { formatLensError } from "./queue";
-import type { LensModelRole, LensRole } from "./types";
+import type { LensLabel, LensModelRole, LensRole, WriterLabel } from "./types";
 
 /** The writer's verdict on a line, or on everything the lens drew on a note. */
 export type LineVerdict = "wanted" | "unwanted";
@@ -39,6 +39,12 @@ export interface RatedLine {
   lens: LineLens | null;
 }
 
+/** A line the writer labels, with what the sentence labeller made of it. */
+export interface LabelledLine extends RatedLine {
+  /** The labeller's label for the sentence, null when it gave none or hasn't run. */
+  meaning: LensLabel | null;
+}
+
 export interface MarkedLine {
   sentence: string;
   place: number;
@@ -56,33 +62,39 @@ export interface RatedMarks {
 // Verdicts by exact sentence text, so a verdict follows its line into any
 // note. A `null` is a withdrawal made this session, kept so that a load still
 // in flight can't bring the old verdict back.
-let verdicts = new Map<string, LineVerdict | null>();
+const verdicts = new Map<string, LineVerdict | null>();
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
-function verdictsChanged(): void {
+function feedbackChanged(): void {
   for (const listener of [...listeners]) listener();
 }
 
 /**
- * Calls `listener` whenever a verdict may have changed: once the saved ones
- * load, on each rating, and when a failed save puts the earlier verdict back.
+ * Calls `listener` whenever a verdict or label may have changed: once the
+ * saved ones load, on each rating or label, and when a failed save puts the
+ * earlier one back. A rating or label of many lines calls it once.
  * Returns the unsubscribe.
  */
-export function onLineVerdictsChange(listener: () => void): () => void {
+export function onLineFeedbackChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-function parseVerdicts(raw: unknown): Map<string, LineVerdict> {
-  const parsed = new Map<string, LineVerdict>();
-  if (!raw || typeof raw !== "object") return parsed;
-  for (const [sentence, wanted] of Object.entries(raw)) {
-    if (typeof wanted === "boolean") parsed.set(sentence, wanted ? "wanted" : "unwanted");
+/** Adds what a load read to `store`, under what this session already changed. */
+function addLoaded<V>(store: Map<string, V | null>, loaded: Iterable<[string, V]>): void {
+  for (const [key, value] of loaded) {
+    if (!store.has(key)) store.set(key, value);
   }
-  return parsed;
+}
+
+function parseVerdicts(raw: unknown): [string, LineVerdict][] {
+  if (!raw || typeof raw !== "object") return [];
+  return Object.entries(raw).flatMap(([sentence, wanted]): [string, LineVerdict][] =>
+    typeof wanted === "boolean" ? [[sentence, wanted ? "wanted" : "unwanted"]] : [],
+  );
 }
 
 /**
@@ -92,8 +104,8 @@ function parseVerdicts(raw: unknown): Map<string, LineVerdict> {
 export function loadLineVerdicts(): Promise<void> {
   loading ??= invoke<unknown>("lens_feedback_verdicts").then(
     (raw) => {
-      verdicts = new Map([...parseVerdicts(raw), ...verdicts]);
-      verdictsChanged();
+      addLoaded(verdicts, parseVerdicts(raw));
+      feedbackChanged();
     },
     (error: unknown) => {
       console.warn(`Couldn't read your reading lens ratings: ${formatLensError(error)}`);
@@ -108,7 +120,7 @@ export function verdictFor(sentence: string): LineVerdict | null {
 
 /** Forgets the loaded verdicts (intended for tests). */
 export function resetLineVerdicts(): void {
-  verdicts = new Map();
+  verdicts.clear();
   loading = null;
 }
 
@@ -125,34 +137,62 @@ async function record(entry: object): Promise<string | null> {
   }
 }
 
+interface Change<V> {
+  key: string;
+  value: V | null;
+  entry: object;
+}
+
 /**
- * Records the writer's verdict on one line; `null` withdraws it. The verdict
- * holds at once, so marks drawn from here on follow it, and the earlier one
- * comes back if the save fails. Resolves to the error, or null once saved.
+ * Holds every change in `store` at once, with one notice, so marks drawn from
+ * here on follow them, then saves each. A change whose save failed goes back
+ * to what it replaced, unless a later change owns the key by then, with one
+ * more notice. Resolves to the first error, or null once all are saved.
  */
-export async function recordLine(line: RatedLine, verdict: LineVerdict | null): Promise<string | null> {
-  const { sentence } = line;
-  const hadVerdict = verdicts.has(sentence);
-  const previous = verdicts.get(sentence) ?? null;
-  verdicts.set(sentence, verdict);
-  verdictsChanged();
-  const error = await record({
-    kind: "line",
-    note: line.note,
-    sentence,
-    place: line.place,
-    size: line.size,
-    listed: line.listed,
-    lens: line.lens && { role: line.lens.role, voted: line.lens.voted, agreeing: line.lens.agreeing },
-    wanted: wanted(verdict),
+async function holdAndSave<V>(store: Map<string, V | null>, changes: readonly Change<V>[]): Promise<string | null> {
+  const earlier = changes.map(({ key }) => ({ had: store.has(key), value: store.get(key) ?? null }));
+  for (const { key, value } of changes) store.set(key, value);
+  feedbackChanged();
+  const errors = await Promise.all(changes.map(({ entry }) => record(entry)));
+  let restored = false;
+  errors.forEach((error, index) => {
+    const { key, value } = changes[index];
+    if (error === null || store.get(key) !== value) return;
+    if (earlier[index].had) store.set(key, earlier[index].value);
+    else store.delete(key);
+    restored = true;
   });
-  // A later rating of the same line owns the verdict now.
-  if (error !== null && verdicts.get(sentence) === verdict) {
-    if (hadVerdict) verdicts.set(sentence, previous);
-    else verdicts.delete(sentence);
-    verdictsChanged();
-  }
-  return error;
+  if (restored) feedbackChanged();
+  return errors.find((error) => error !== null) ?? null;
+}
+
+function lensView(line: RatedLine) {
+  return line.lens && { role: line.lens.role, voted: line.lens.voted, agreeing: line.lens.agreeing };
+}
+
+/**
+ * Records the writer's verdict on each of `lines`; `null` withdraws it. The
+ * verdicts hold at once, and an earlier one comes back if its save fails.
+ * Resolves to the first error, or null once saved.
+ */
+export function recordLines(lines: readonly RatedLine[], verdict: LineVerdict | null): Promise<string | null> {
+  return holdAndSave(
+    verdicts,
+    lines.map((line) => ({
+      key: line.sentence,
+      value: verdict,
+      entry: {
+        kind: "line",
+        note: line.note,
+        sentence: line.sentence,
+        place: line.place,
+        size: line.size,
+        listed: line.listed,
+        lens: lensView(line),
+        wanted: wanted(verdict),
+      },
+    })),
+  );
 }
 
 /** Records the writer's verdict on everything drawn on a note; `null` withdraws it. Resolves to the error, or null once saved. */
@@ -165,4 +205,119 @@ export function recordGeneration(marks: RatedMarks, verdict: LineVerdict | null)
     marked: marks.marked.map(({ sentence, place, role }) => ({ sentence, place, role })),
     wanted: wanted(verdict),
   });
+}
+
+/**
+ * The lens judges a line on three separate axes, and a writer's label belongs
+ * to one: whether the note turns on the line (role), whether it raises a risk,
+ * and what the line is doing (meaning). A line holds one label per family. A
+ * change sets one family's label, or takes it back with `null`.
+ */
+export type LabelChange =
+  | { family: "role"; label: LensModelRole | null }
+  | { family: "risk"; label: "risk" | null }
+  | { family: "meaning"; label: LensLabel | null };
+
+export type LabelFamily = LabelChange["family"];
+
+export const LABEL_FAMILY: Record<WriterLabel, LabelFamily> = {
+  main: "role",
+  cornerstone: "role",
+  key_fact: "role",
+  risk: "risk",
+  claim: "meaning",
+  support: "meaning",
+  reported: "meaning",
+  concluded: "meaning",
+  assumption: "meaning",
+  hedge: "meaning",
+  commitment: "meaning",
+  recommendation: "meaning",
+  question: "meaning",
+  padding: "meaning",
+};
+
+/** The change that gives a line `label`, or with `on` false takes it back. */
+export function labelChange(label: WriterLabel, on: boolean): LabelChange {
+  // LABEL_FAMILY pairs every label with its family, which is what the union asks.
+  return { family: LABEL_FAMILY[label], label: on ? label : null } as LabelChange;
+}
+
+function inFamily(value: unknown, family: LabelFamily): value is WriterLabel {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(LABEL_FAMILY, value)
+    && LABEL_FAMILY[value as WriterLabel] === family;
+}
+
+// The writer's labels by family and exact sentence text, kept like `verdicts`.
+const labels = new Map<string, WriterLabel | null>();
+let loadingLabels: Promise<void> | null = null;
+
+const labelKey = (family: LabelFamily, sentence: string) => `${family}\u0000${sentence}`;
+
+/** The labels standing on each line, as `lens_feedback_labels` sends them: `{ role, risk, meaning }` per sentence. */
+function parseLabels(raw: unknown): [string, WriterLabel][] {
+  if (!raw || typeof raw !== "object") return [];
+  return Object.entries(raw).flatMap(([sentence, line]): [string, WriterLabel][] => {
+    if (!line || typeof line !== "object") return [];
+    const { role, risk, meaning } = line as Record<string, unknown>;
+    const held: [string, WriterLabel][] = [];
+    if (inFamily(role, "role")) held.push([labelKey("role", sentence), role]);
+    if (risk === true) held.push([labelKey("risk", sentence), "risk"]);
+    if (inFamily(meaning, "meaning")) held.push([labelKey("meaning", sentence), meaning]);
+    return held;
+  });
+}
+
+/** Loads the writer's labels once a session. A failed load leaves none. */
+export function loadLineLabels(): Promise<void> {
+  loadingLabels ??= invoke<unknown>("lens_feedback_labels").then(
+    (raw) => {
+      addLoaded(labels, parseLabels(raw));
+      feedbackChanged();
+    },
+    (error: unknown) => {
+      console.warn(`Couldn't read your reading lens labels: ${formatLensError(error)}`);
+    },
+  );
+  return loadingLabels;
+}
+
+const FAMILIES: readonly LabelFamily[] = ["role", "risk", "meaning"];
+
+/** The writer's labels on a line, at most one per family: role, then risk, then meaning. */
+export function labelsFor(sentence: string): WriterLabel[] {
+  return FAMILIES.flatMap((family) => labels.get(labelKey(family, sentence)) ?? []);
+}
+
+/** Forgets the loaded labels (intended for tests). */
+export function resetLineLabels(): void {
+  labels.clear();
+  loadingLabels = null;
+}
+
+/**
+ * Applies `change` to each of `lines`, replacing its label in that family.
+ * Labels draw at once, and an earlier one comes back if its save fails. The
+ * training scripts read them as hand corrections. Resolves to the first
+ * error, or null once saved.
+ */
+export function recordLabels(lines: readonly LabelledLine[], change: LabelChange): Promise<string | null> {
+  return holdAndSave(
+    labels,
+    lines.map((line) => ({
+      key: labelKey(change.family, line.sentence),
+      value: change.label,
+      entry: {
+        kind: "label",
+        note: line.note,
+        sentence: line.sentence,
+        place: line.place,
+        size: line.size,
+        listed: line.listed,
+        lens: lensView(line),
+        meaning: line.meaning,
+        ...change,
+      },
+    })),
+  );
 }

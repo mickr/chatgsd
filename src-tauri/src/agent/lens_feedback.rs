@@ -1,9 +1,9 @@
-//! The writer's verdicts on the reading lens's role marks, appended to
-//! `{APP_DATA}/agent/lens/feedback.jsonl` for the filter's training script
-//! (`evals/reading-lens/distil/roles_filter.py`, which reads these field
-//! names). The file holds the writer's sentences: it is readable by this user
-//! only, never synced, and never sent to the frontend whole. The frontend gets
-//! the latest verdict on each line.
+//! The writer's verdicts on the reading lens's role marks, and the labels they
+//! give lines, appended to `{APP_DATA}/agent/lens/feedback.jsonl` for the
+//! training scripts (`evals/reading-lens/distil/feedback_file.py` reads these
+//! field names). The file holds the writer's sentences: it is readable by this
+//! user only, never synced, and never sent to the frontend whole. The frontend
+//! gets the latest verdict and the latest label on each line.
 use super::lens_filter;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,64 @@ pub struct MarkedLine {
     pub role: DrawnRole,
 }
 
-/// One verdict. `wanted: None` withdraws an earlier one.
+/// A sentence label the lens's labeller can give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LensLabel {
+    Claim,
+    Support,
+    Reported,
+    Concluded,
+    Assumption,
+    Hedge,
+    Commitment,
+    Recommendation,
+    Question,
+    Padding,
+}
+
+/// The one value a risk label can hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskLabel {
+    Risk,
+}
+
+/// The writer's label in one of the lens's three separate judgements of a
+/// line, or `None` to take that family's label back. A line holds at most one
+/// label per family. On the wire it is `"family"` and `"label"`, and a label
+/// filed under another family doesn't parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "family", content = "label", rename_all = "snake_case")]
+pub enum LabelChange {
+    Role(Option<ModelRole>),
+    Risk(Option<RiskLabel>),
+    Meaning(Option<LensLabel>),
+}
+
+/// The labels standing on one line, as the frontend draws them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct LineLabels {
+    pub role: Option<ModelRole>,
+    pub risk: bool,
+    pub meaning: Option<LensLabel>,
+}
+
+impl LineLabels {
+    fn apply(&mut self, change: LabelChange) {
+        match change {
+            LabelChange::Role(role) => self.role = role,
+            LabelChange::Risk(risk) => self.risk = risk.is_some(),
+            LabelChange::Meaning(meaning) => self.meaning = meaning,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One entry. `wanted: None` or `label: None` takes back an earlier one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Entry {
@@ -79,6 +136,20 @@ pub enum Entry {
         marked: Vec<MarkedLine>,
         wanted: Option<bool>,
     },
+    /// The writer's label on one line in one family.
+    Label {
+        note: String,
+        sentence: String,
+        place: usize,
+        size: usize,
+        listed: bool,
+        /// `None` when the lens had no role results for the note.
+        lens: Option<LensView>,
+        /// What the sentence labeller made of the line, `None` when it gave nothing.
+        meaning: Option<LensLabel>,
+        #[serde(flatten)]
+        change: LabelChange,
+    },
 }
 
 /// An entry as the file keeps it: when, from which build, under which filter weights.
@@ -89,14 +160,6 @@ struct Stamped<'a> {
     at: String,
     app: &'a str,
     filter: &'a str,
-}
-
-/// Just enough of an entry to know a line's verdict.
-#[derive(Deserialize)]
-struct Verdict {
-    kind: String,
-    sentence: String,
-    wanted: Option<bool>,
 }
 
 fn check_line(sentence: &str, place: usize, size: usize) -> Result<(), String> {
@@ -112,7 +175,7 @@ fn check_line(sentence: &str, place: usize, size: usize) -> Result<(), String> {
 impl Entry {
     fn checked(self) -> Result<Self, String> {
         match &self {
-            Entry::Line { sentence, place, size, lens, .. } => {
+            Entry::Line { sentence, place, size, lens, .. } | Entry::Label { sentence, place, size, lens, .. } => {
                 check_line(sentence, *place, *size)?;
                 if lens.as_ref().is_some_and(|lens| lens.agreeing > RUNS) {
                     return Err(format!("At most {RUNS} runs can agree on a line."));
@@ -172,28 +235,44 @@ async fn record_in(path: &Path, entry: Entry, at: chrono::DateTime<Utc>) -> Resu
     append(path, &stamped(&entry, at)?).await
 }
 
-/// The latest verdict on each line, by its exact text, across every note: a
-/// later withdrawal removes it, and a line that can't be read is skipped.
-async fn verdicts_in(path: &Path) -> Result<HashMap<String, bool>, String> {
+/// Every entry the file holds that can be read, oldest first. A line the app
+/// was cut off writing is skipped.
+async fn entries_in(path: &Path) -> Result<Vec<Entry>, String> {
     let text = {
         let _guard = LOCK.lock().await;
         match tokio::fs::read_to_string(path).await {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(format!("Couldn't read your ratings: {error}")),
         }
     };
+    Ok(text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+}
+
+/// The latest verdict on each line, by its exact text, across every note: a
+/// later withdrawal removes it.
+async fn verdicts_in(path: &Path) -> Result<HashMap<String, bool>, String> {
     let mut verdicts = HashMap::new();
-    for verdict in text.lines().filter_map(|line| serde_json::from_str::<Verdict>(line).ok()) {
-        if verdict.kind != "line" {
-            continue;
-        }
-        match verdict.wanted {
-            Some(wanted) => verdicts.insert(verdict.sentence, wanted),
-            None => verdicts.remove(&verdict.sentence),
+    for entry in entries_in(path).await? {
+        let Entry::Line { sentence, wanted, .. } = entry else { continue };
+        match wanted {
+            Some(wanted) => verdicts.insert(sentence, wanted),
+            None => verdicts.remove(&sentence),
         };
     }
     Ok(verdicts)
+}
+
+/// The labels standing on each line, by its exact text, across every note:
+/// the latest in each family, a withdrawal leaving that family empty.
+async fn labels_in(path: &Path) -> Result<HashMap<String, LineLabels>, String> {
+    let mut labels: HashMap<String, LineLabels> = HashMap::new();
+    for entry in entries_in(path).await? {
+        let Entry::Label { sentence, change, .. } = entry else { continue };
+        labels.entry(sentence).or_default().apply(change);
+    }
+    labels.retain(|_, line| !line.is_empty());
+    Ok(labels)
 }
 
 #[tauri::command]
@@ -204,6 +283,11 @@ pub async fn lens_feedback_record(app: tauri::AppHandle, entry: Entry) -> Result
 #[tauri::command]
 pub async fn lens_feedback_verdicts(app: tauri::AppHandle) -> Result<HashMap<String, bool>, String> {
     verdicts_in(&path(&app)?).await
+}
+
+#[tauri::command]
+pub async fn lens_feedback_labels(app: tauri::AppHandle) -> Result<HashMap<String, LineLabels>, String> {
+    labels_in(&path(&app)?).await
 }
 
 #[cfg(test)]
@@ -393,5 +477,59 @@ mod tests {
             "lens": { "role": "picked", "voted": null, "agreeing": 0 }, "wanted": true,
         }))
         .is_err(), "the lens never draws a pick");
+    }
+
+    #[tokio::test]
+    async fn labels_stand_per_family_and_a_withdrawal_takes_back_only_its_family() {
+        let folder = Folder::new();
+        let file = folder.file();
+        let label = |sentence: &str, change: LabelChange| Entry::Label {
+            note: "notes/kickoff.md".into(),
+            sentence: sentence.into(),
+            place: 1,
+            size: 9,
+            listed: false,
+            lens: None,
+            meaning: Some(LensLabel::Claim),
+            change,
+        };
+        let timeline = "It's worth noting the timeline.";
+        record_in(&file, label(timeline, LabelChange::Meaning(Some(LensLabel::Claim))), at()).await.unwrap();
+        record_in(&file, label(timeline, LabelChange::Role(Some(ModelRole::Main))), at()).await.unwrap();
+        // A newer label in a family replaces that family's only.
+        record_in(&file, label(timeline, LabelChange::Meaning(Some(LensLabel::Padding))), at()).await.unwrap();
+        record_in(&file, label("Taken back.", LabelChange::Risk(Some(RiskLabel::Risk))), at()).await.unwrap();
+        record_in(&file, label("Taken back.", LabelChange::Risk(None)), at()).await.unwrap();
+        // A thumb is not a label, and a label is not a thumb.
+        record_in(&file, line("Thumbed.", Some(true)), at()).await.unwrap();
+
+        let entries = written(&folder);
+        assert_eq!(entries[2]["kind"], "label");
+        assert_eq!(entries[2]["meaning"], "claim");
+        assert_eq!(entries[2]["family"], "meaning");
+        assert_eq!(entries[2]["label"], "padding");
+        assert_eq!(entries[4]["label"], Value::Null);
+        assert_eq!(
+            labels_in(&file).await.unwrap(),
+            HashMap::from([(
+                timeline.to_owned(),
+                LineLabels { role: Some(ModelRole::Main), risk: false, meaning: Some(LensLabel::Padding) },
+            )])
+        );
+        assert_eq!(verdicts_in(&file).await.unwrap(), HashMap::from([("Thumbed.".to_owned(), true)]));
+    }
+
+    #[test]
+    fn a_label_filed_under_another_family_does_not_parse() {
+        let entry = |family: &str, label: &str| {
+            serde_json::from_value::<Entry>(json!({
+                "kind": "label", "note": "n", "sentence": "s", "place": 0, "size": 1, "listed": false,
+                "lens": null, "meaning": null, "family": family, "label": label,
+            }))
+        };
+        assert!(matches!(entry("role", "main"), Ok(Entry::Label { change: LabelChange::Role(Some(ModelRole::Main)), .. })));
+        assert!(entry("role", "padding").is_err());
+        assert!(entry("risk", "main").is_err());
+        assert!(entry("meaning", "risk").is_err());
     }
 }

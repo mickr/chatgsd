@@ -9,11 +9,15 @@ import { backingMarks } from "../../lib/agent/lens/backing";
 import { curatedMarks } from "../../lib/agent/lens/curate";
 import { blocksInDoc, headingsInDoc, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
 import {
+  labelsFor,
+  loadLineLabels,
   loadLineVerdicts,
-  onLineVerdictsChange,
+  onLineFeedbackChange,
   recordGeneration,
-  recordLine,
+  recordLabels,
+  recordLines,
   verdictFor,
+  type LabelledLine,
   type LineVerdict,
   type MarkedLine,
   type RatedLine,
@@ -26,12 +30,13 @@ import {
   pickVocabulary,
 } from "../../lib/agent/lens/meaning";
 import { noteLines, placeAt, ratedLine, type NoteLines } from "../../lib/agent/lens/roles";
-import type { LensLabel, LensMark, LensRole } from "../../lib/agent/lens/types";
+import type { LensLabel, LensMark, LensRole, WriterLabel } from "../../lib/agent/lens/types";
 import {
   LensSummary,
   type LensCounts,
   type MeaningStatus,
 } from "../agent/lens/LensSummary";
+import { LensSelectionBar } from "../agent/lens/LensSelectionBar";
 import { EyeIcon } from "../icons";
 import { IconButton, Tooltip } from "../ui";
 import { LensGutter } from "./LensGutter";
@@ -66,15 +71,28 @@ interface PopoverState {
   /** The mark clicked, or null for a line with nothing drawn. */
   mark: LensMark | null;
   secondaryMark: LensMark | null;
-  line: RatedLine;
+  line: LabelledLine;
   /** The line's range in the doc the popover opened on. Any edit closes the popover. */
   from: number;
   to: number;
   verdict: LineVerdict | null;
+  /** The writer's labels on the line, at most one per family. */
+  labels: WriterLabel[];
   error: string | null;
   x: number;
   y: number;
 }
+
+/** The bar over the writer's selection, and the lines it rates or labels. */
+interface SelectionState {
+  lines: LabelledLine[];
+  anchor: { top: number; bottom: number; x: number };
+  error: string | null;
+  saved: boolean;
+}
+
+/** How long a selection holds still before the bar offers to label it. */
+const SELECTION_SETTLE_MS = 220;
 
 /** The writer's thumb on the role marks of one roles pass. */
 interface MarksRating {
@@ -185,23 +203,44 @@ function roleMarkWithin(roles: readonly PositionedMark[], from: number, to: numb
   return roles.find((entry) => entry.mark.kind === "role" && entry.from >= from && entry.to <= to)?.mark ?? null;
 }
 
+function writerMarkWithin(marks: readonly PositionedMark[], from: number, to: number): LensMark | null {
+  return marks.find(({ mark, ...range }) => mark.kind !== "backing" && mark.writer && range.from >= from && range.to <= to)?.mark ?? null;
+}
+
+/** The sentence labeller's label on the sentence of `block` starting at `start`, or null. */
+function meaningOf(marks: readonly LensMark[], block: number, start: number): LensLabel | null {
+  for (const mark of marks) {
+    if (mark.kind === "meaning" && mark.block === block && mark.start === start) return mark.label;
+  }
+  return null;
+}
+
+/** The value every item shares, or null when they differ. */
+function shared<T>(values: readonly (T | null)[]): T | null {
+  return values.every((value) => value === values[0]) ? (values[0] ?? null) : null;
+}
+
 /**
- * The popover as the note stands now: the role mark drawn on its line, if any,
- * the writer's verdict, and `line`, which carries what the lens makes of it.
+ * The popover as the note stands now: the writer's label or the role mark
+ * drawn on its line, if any, the writer's verdict and label, and `line`, which
+ * carries what the lens makes of it.
  */
 function describedNow(
   popover: PopoverState,
-  roles: readonly PositionedMark[],
-  line: RatedLine,
+  marks: readonly PositionedMark[],
+  line: LabelledLine,
 ): PopoverState {
+  const followsRoles = popover.mark === null || popover.mark.kind === "role" || Boolean(popover.mark.kind !== "backing" && popover.mark.writer);
   const mark =
-    popover.mark === null || popover.mark.kind === "role"
-      ? roleMarkWithin(roles, popover.from, popover.to)
-      : popover.mark;
+    writerMarkWithin(marks, popover.from, popover.to) ??
+    (followsRoles ? roleMarkWithin(marks, popover.from, popover.to) : popover.mark);
   const verdict = verdictFor(popover.line.sentence);
-  const sameLens = JSON.stringify(line.lens) === JSON.stringify(popover.line.lens);
-  if (mark === popover.mark && verdict === popover.verdict && sameLens) return popover;
-  return { ...popover, mark, verdict, line: sameLens ? popover.line : line };
+  const labels = labelsFor(popover.line.sentence);
+  const sameLabels = labels.join() === popover.labels.join();
+  const sameLens =
+    JSON.stringify(line.lens) === JSON.stringify(popover.line.lens) && line.meaning === popover.line.meaning;
+  if (mark === popover.mark && verdict === popover.verdict && sameLabels && sameLens) return popover;
+  return { ...popover, mark, verdict, labels: sameLabels ? popover.labels : labels, line: sameLens ? popover.line : line };
 }
 
 function visibleBlockIndices(
@@ -321,6 +360,9 @@ function ActiveNoteReadingLens({
   const [meaningStatus, setMeaningStatus] = useState<MeaningStatus>("off");
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const [marksRating, setMarksRating] = useState<MarksRating | null>(null);
+  const [selection, setSelection] = useState<SelectionState | null>(null);
+  // Bumped when a verdict or label changes, so the selection bar shows what its lines now share.
+  const [, setFeedbackTick] = useState(0);
 
   const itemsRef = useRef(conversationItems);
   itemsRef.current = conversationItems;
@@ -346,10 +388,21 @@ function ActiveNoteReadingLens({
     setCounts((previous) => (sameCounts(previous, next) ? previous : next));
   }, [editor]);
 
+  /** `line` at `place` with the sentence labeller's label for it, when the labels are of `doc`. */
+  const labelledLine = useCallback(
+    (doc: PMNode, lines: NoteLines, place: number, line: RatedLine): LabelledLine => {
+      const { block, sentence } = lines.sentences[place];
+      const meaning = docRef.current === doc ? meaningOf(meaningRef.current, block, sentence.start) : null;
+      return { ...line, meaning };
+    },
+    [],
+  );
+
   /**
    * Draws the marks `curatedMarks` keeps of backing and meaning, and the role marks the
    * lens gave, from `lensRoles` when a pass just arrived and otherwise from
-   * those still standing in the plugin, after the writer's verdicts.
+   * those still standing in the plugin, after the writer's labels and verdicts.
+   * A line the writer labelled draws their label and nothing the lens made of it.
    */
   const applyPluginMarks = useCallback(
     (lensRoles?: readonly PositionedMark[]) => {
@@ -358,13 +411,15 @@ function ActiveNoteReadingLens({
       // Role marks are positioned in the doc as it is now, which `blocksRef` can trail by a debounce.
       const blocks = docRef.current === doc ? blocksRef.current : blocksInDoc(doc);
       const roles = drawnRoles(blocks, lensRoles ?? standingLensRoles(editor.state));
-      const positioned = curatedMarks(blocksRef.current, [
-        ...positionMarks(blocksRef.current, [...backingRef.current, ...meaningRef.current]),
-        ...roles.drawn,
-      ]);
+      const lensMarks = positionMarks(blocksRef.current, [...backingRef.current, ...meaningRef.current]).filter(
+        (entry) =>
+          entry.mark.kind === "backing" ||
+          !roles.labelled.some((label) => entry.from < label.to && entry.to > label.from),
+      );
+      const positioned = [...curatedMarks(blocksRef.current, [...lensMarks, ...roles.drawn]), ...roles.labelled];
       setReadingLensMarks(editor, positioned, roles.turnedOff);
       syncCounts();
-      const drawn = readingLensRoleMarks(editor.state);
+      const marks = readingLensKey.getState(editor.state)?.marks ?? [];
       const standing = standingLensRoles(editor.state);
       setPopover((current) => {
         if (!current) return current;
@@ -373,12 +428,12 @@ function ActiveNoteReadingLens({
         const { place, sentence } = current.line;
         const line =
           lines.sentences[place]?.sentence.text === sentence
-            ? ratedLine(noteId, lines, place, roleMarkWithin(standing, current.from, current.to))
+            ? labelledLine(doc, lines, place, ratedLine(noteId, lines, place, roleMarkWithin(standing, current.from, current.to)))
             : current.line;
-        return describedNow(current, drawn, line);
+        return describedNow(current, marks, line);
       });
     },
-    [editor, noteId, syncCounts],
+    [editor, noteId, syncCounts, labelledLine],
   );
 
   const recomputeBacking = useCallback(
@@ -502,8 +557,9 @@ function ActiveNoteReadingLens({
       const from = posFor(blocks[block], sentence.start);
       const to = posFor(blocks[block], sentence.end);
       const standing = roleMarkWithin(standingLensRoles(editor.state), from, to);
-      const line = ratedLine(noteId, lines, place, standing);
+      const line = labelledLine(doc, lines, place, ratedLine(noteId, lines, place, standing));
       const marks = readingLensKey.getState(editor.state)?.marks ?? [];
+      setSelection(null);
       setPopover({
         mark: hit?.mark ?? null,
         secondaryMark: hit?.mark.kind === "role" ? overlappingDetail(marks, hit) : null,
@@ -511,12 +567,13 @@ function ActiveNoteReadingLens({
         from,
         to,
         verdict: verdictFor(line.sentence),
+        labels: labelsFor(line.sentence),
         error: null,
         x: coords.x,
         y: coords.y,
       });
     },
-    [editor, noteId],
+    [editor, noteId, labelledLine],
   );
 
   const handleMarkClick = useCallback(
@@ -535,13 +592,111 @@ function ActiveNoteReadingLens({
   const altClickRef = useRef(handleAltClick);
   altClickRef.current = handleAltClick;
 
-  // The writer's verdicts decide what role marks draw, so read them as the lens opens.
+  // The writer's verdicts and labels decide what draws, so read them as the lens opens.
   useEffect(() => {
     void loadLineVerdicts();
+    void loadLineLabels();
   }, []);
 
-  // Redraw whenever a verdict changes or the saved ones finish loading.
-  useEffect(() => onLineVerdictsChange(() => redraw()), [redraw]);
+  // Redraw whenever a verdict or label changes or the saved ones finish loading.
+  useEffect(
+    () =>
+      onLineFeedbackChange(() => {
+        redraw();
+        setFeedbackTick((tick) => tick + 1);
+      }),
+    [redraw],
+  );
+
+  /** The lines under the writer's selection and where it sits on screen, or null when it holds no prose. */
+  const readSelection = useCallback((): SelectionState | null => {
+    if (editor.isDestroyed || !noteMatches(editor, noteId)) return null;
+    const { from, to, empty } = editor.state.selection;
+    if (empty || !editor.view.hasFocus()) return null;
+    const doc = editor.state.doc;
+    const blocks = docRef.current === doc ? blocksRef.current : blocksInDoc(doc);
+    const lines = noteLines(blocks, headingsInDoc(doc, blocks));
+    const standing = standingLensRoles(editor.state);
+    const picked: LabelledLine[] = [];
+    lines.sentences.forEach(({ block, sentence }, place) => {
+      const start = posFor(blocks[block], sentence.start);
+      const end = posFor(blocks[block], sentence.end);
+      if (start >= to || end <= from) return;
+      picked.push(labelledLine(doc, lines, place, ratedLine(noteId, lines, place, roleMarkWithin(standing, start, end))));
+    });
+    if (!picked.length) return null;
+    const head = editor.view.coordsAtPos(from);
+    const tail = editor.view.coordsAtPos(to);
+    const box = editor.view.dom.getBoundingClientRect();
+    const oneLine = Math.abs(head.top - tail.top) < 2;
+    return {
+      lines: picked,
+      anchor: {
+        top: Math.min(head.top, tail.top),
+        bottom: Math.max(head.bottom, tail.bottom),
+        x: oneLine ? (head.left + tail.left) / 2 : box.left + box.width / 2,
+      },
+      error: null,
+      saved: false,
+    };
+  }, [editor, noteId, labelledLine]);
+
+  // Offer the selection bar once a selection holds still, and never while the writer is still dragging it.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let dragging = false;
+    const settle = (delay: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!dragging) setSelection(readSelection());
+      }, delay);
+    };
+    const onSelectionUpdate = () => {
+      if (editor.state.selection.empty) {
+        clearTimeout(timer);
+        setSelection(null);
+        return;
+      }
+      settle(SELECTION_SETTLE_MS);
+    };
+    const onPointerDown = () => {
+      dragging = true;
+    };
+    const onPointerUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      settle(0);
+    };
+    const onBlur = () => {
+      // A click on the bar keeps focus in the note, so a blur means the writer went elsewhere.
+      clearTimeout(timer);
+      setSelection(null);
+    };
+    const dom = editor.view.dom;
+    editor.on("selectionUpdate", onSelectionUpdate);
+    editor.on("blur", onBlur);
+    dom.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    return () => {
+      clearTimeout(timer);
+      editor.off("selectionUpdate", onSelectionUpdate);
+      editor.off("blur", onBlur);
+      dom.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [editor, readSelection]);
+
+  // The bar follows the selection's place on screen as the note scrolls.
+  useEffect(() => {
+    if (!selection) return;
+    const scrollContainer = scrollContainerRef?.current;
+    const onScroll = () => {
+      const next = readSelection();
+      setSelection((current) => (current && next ? { ...current, anchor: next.anchor } : next));
+    };
+    scrollContainer?.addEventListener("scroll", onScroll, { passive: true });
+    return () => scrollContainer?.removeEventListener("scroll", onScroll);
+  }, [selection !== null, scrollContainerRef, readSelection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Register the ProseMirror plugin while the lens is active; clear and unregister on unmount.
   useEffect(() => {
@@ -575,6 +730,7 @@ function ActiveNoteReadingLens({
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
       if (!transaction.docChanged) return;
       setPopover(null);
+      setSelection(null);
       abortRef.current?.abort();
       abortRef.current = null;
       lastDocChangeAtRef.current = Date.now();
@@ -676,16 +832,32 @@ function ActiveNoteReadingLens({
     onLensRoles: redraw,
   });
 
-  /** Records the writer's verdict on the popover's line. What draws follows through `onLineVerdictsChange`. */
-  const rateLine = useCallback((open: PopoverState, verdict: LineVerdict | null) => {
-    // The popover's line is rebuilt when a roles pass lands, so its place in the doc says whether it is still this one.
-    const showError = (error: string | null) =>
-      setPopover((current) => (current?.from === open.from ? { ...current, error } : current));
-    showError(null);
-    void recordLine(open.line, verdict).then((error) => {
-      if (error !== null) showError(error);
-    });
-  }, []);
+  /** Saves a rating or label of the popover's line. What draws follows through `onLineFeedbackChange`. */
+  const savePopover = useCallback(
+    (open: PopoverState, save: (lines: readonly LabelledLine[]) => Promise<string | null>) => {
+      // The popover's line is rebuilt when a roles pass lands, so its place in the doc says whether it is still this one.
+      const showError = (error: string | null) =>
+        setPopover((current) => (current?.from === open.from ? { ...current, error } : current));
+      showError(null);
+      void save([open.line]).then((error) => {
+        if (error !== null) showError(error);
+      });
+    },
+    [],
+  );
+
+  /** Saves a rating or label of every line under the selection bar, then says whether it all saved. */
+  const saveSelection = useCallback(
+    (save: (lines: readonly LabelledLine[]) => Promise<string | null>) => {
+      if (!selection) return;
+      const { lines } = selection;
+      setSelection((current) => current && { ...current, error: null, saved: false });
+      void save(lines).then((error) => {
+        setSelection((current) => (current?.lines === lines ? { ...current, error, saved: error === null } : current));
+      });
+    },
+    [selection],
+  );
 
   const rateMarks = useCallback(
     (verdict: LineVerdict | null) => {
@@ -697,7 +869,8 @@ function ActiveNoteReadingLens({
         if (entry.mark.kind !== "role") return [];
         const place = placeAtPos(doc, blocks, lines, entry.from);
         if (place < 0) return [];
-        return [{ sentence: lines.sentences[place].sentence.text, place, role: entry.mark.role }];
+        // A line the writer labelled with a role is theirs, as a pick is.
+        return [{ sentence: lines.sentences[place].sentence.text, place, role: entry.mark.writer ? "picked" : entry.mark.role }];
       });
       const previous = marksRating?.pass === rolesPass ? marksRating.verdict : null;
       setMarksRating({ pass: rolesPass, verdict, error: null });
@@ -731,6 +904,13 @@ function ActiveNoteReadingLens({
   );
 
   const argumentMapOpen = Boolean(agent.argumentMap);
+  // What every line under the selection shares, so the bar can show it pressed.
+  const selectionVerdict = selection && shared(selection.lines.map((line) => verdictFor(line.sentence)));
+  const selectionLabels = selection
+    ? labelsFor(selection.lines[0].sentence).filter((label) =>
+        selection.lines.every((line) => labelsFor(line.sentence).includes(label)),
+      )
+    : [];
 
   return (
     <>
@@ -765,13 +945,27 @@ function ActiveNoteReadingLens({
           sentenceText={popover.line.sentence}
           lensMarked={Boolean(popover.line.lens?.role)}
           verdict={popover.verdict}
+          labels={popover.labels}
           error={popover.error}
           x={popover.x}
           y={popover.y}
           canCheck={canCheck}
           onCheck={handleCheck}
-          onRate={(verdict) => rateLine(popover, verdict)}
+          onRate={(verdict) => savePopover(popover, (lines) => recordLines(lines, verdict))}
+          onLabel={(change) => savePopover(popover, (lines) => recordLabels(lines, change))}
           onClose={handleClosePopover}
+        />
+      )}
+      {selection && !popover && (
+        <LensSelectionBar
+          lines={selection.lines.length}
+          verdict={selectionVerdict}
+          labels={selectionLabels}
+          error={selection.error}
+          saved={selection.saved}
+          anchor={selection.anchor}
+          onRate={(verdict) => saveSelection((lines) => recordLines(lines, verdict))}
+          onLabel={(change) => saveSelection((lines) => recordLabels(lines, change))}
         />
       )}
     </>

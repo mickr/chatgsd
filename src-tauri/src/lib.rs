@@ -4037,6 +4037,7 @@ pub fn run() {
             agent::lens::lens_roles,
             agent::lens_feedback::lens_feedback_record,
             agent::lens_feedback::lens_feedback_verdicts,
+            agent::lens_feedback::lens_feedback_labels,
             agent::lens_model::lens_model_status,
             agent::lens_model::lens_model_install,
             agent::lens_model::lens_model_remove,

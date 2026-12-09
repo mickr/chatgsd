@@ -119,7 +119,7 @@ describe("LensSummary states", () => {
       );
     });
     expect(container.textContent).toContain("Sign in with ChatGPT and confirm plan use to find main ideas and risks.");
-    expect(container.querySelector("button")).toBeNull();
+    expect(container.querySelector("button.agent-panel-link")).toBeNull();
   });
 
   it("shows a gateway error once alongside existing counts", () => {
@@ -295,13 +295,13 @@ describe("NoteLensPopover role wording", () => {
   it("describes all three whole-note roles with agreement suffixes and stacks meaning on a second line", () => {
     expect(
       describeMark({ kind: "role", block: 0, start: 0, end: 10, role: "main", certainty: "solid" }),
-    ).toBe("The note's main point · all three passes picked it");
+    ).toBe("Main point · all three passes picked it");
     expect(
       describeMark({ kind: "role", block: 0, start: 0, end: 10, role: "cornerstone", certainty: "dotted" }),
-    ).toBe("A cornerstone: the main point stands on this · two of three passes picked it");
+    ).toBe("Cornerstone · two of three passes picked it");
     expect(
       describeMark({ kind: "role", block: 0, start: 0, end: 10, role: "key_fact", certainty: "solid" }),
-    ).toBe("A key fact for the argument · all three passes picked it");
+    ).toBe("Key fact · all three passes picked it");
 
     act(() => {
       root.render(
@@ -322,12 +322,9 @@ describe("NoteLensPopover role wording", () => {
       );
     });
 
-    const lines = [...container.querySelectorAll('[role="dialog"] p')].map((p) => p.textContent);
-    expect(lines).toEqual([
-      "The note's main point · all three passes picked it",
-      "Claim or judgement · the passes did not all agree",
-      "⌥-click any line to rate it.",
-    ]);
+    const dialog = container.querySelector('[role="dialog"]')!;
+    expect(dialog.getAttribute("aria-label")).toBe("Main point · all three passes picked it");
+    expect(dialog.querySelector(".lens-card-also")?.textContent).toBe("ClaimThe passes did not all agree");
   });
 
   it("words model-settled solid and dotted labels without claiming passes ran", () => {
@@ -340,7 +337,7 @@ describe("NoteLensPopover role wording", () => {
       certainty: "dotted",
       settledBy: "model",
     });
-    expect(dottedModel).toBe("Unstated or unargued assumption · settled by the local model");
+    expect(dottedModel).toBe("Assumption · settled by the local model");
     expect(dottedModel).not.toContain("passes");
 
     const solidModel = describeMark({
@@ -352,7 +349,7 @@ describe("NoteLensPopover role wording", () => {
       certainty: "solid",
       settledBy: "model",
     });
-    expect(solidModel).toBe("Claim or judgement · local model");
+    expect(solidModel).toBe("Claim · local model");
     expect(solidModel).not.toContain("passes");
 
     expect(
@@ -365,7 +362,7 @@ describe("NoteLensPopover role wording", () => {
         certainty: "dotted",
         settledBy: "vote",
       }),
-    ).toBe("Claim or judgement · the passes did not all agree");
+    ).toBe("Claim · the passes did not all agree");
   });
 });
 
@@ -394,7 +391,7 @@ describe("the writer's own marks", () => {
 
   it("describes a pick as the writer's, with no passes behind it, and labels it yours in the margin", () => {
     expect(describeMark({ kind: "role", block: 0, start: 0, end: 4, role: "picked", certainty: "solid" })).toBe(
-      "You marked this line.",
+      "Your pick · you marked this line",
     );
     expect(LENS_GUTTER_WORDS.picked).toBe("yours");
   });

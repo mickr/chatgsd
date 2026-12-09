@@ -396,7 +396,7 @@ describe("LensGutter", () => {
 
     const dialog = uiHost.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain("Hedged or qualified statement · all three passes agreed");
+    expect(dialog?.getAttribute("aria-label")).toBe("Hedge · all three passes agreed");
   });
 
   it("labels a run of lines once and brackets it from its first line to its last", async () => {
@@ -486,7 +486,7 @@ describe("LensGutter", () => {
     });
 
     const dialog = uiHost.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain("Not in anything the agent read from your connected services");
+    expect(dialog?.textContent).toContain("Not in anything the agent read");
     act(() => {
       dialog?.querySelector("button")?.click();
     });

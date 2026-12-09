@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { blocksInDoc, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
-import { loadLineVerdicts, resetLineVerdicts } from "../../lib/agent/lens/feedback";
+import { loadLineLabels, loadLineVerdicts, resetLineLabels, resetLineVerdicts } from "../../lib/agent/lens/feedback";
 import type { LensModelRole } from "../../lib/agent/lens/types";
 import {
   createReadingLensPlugin,
@@ -19,10 +19,12 @@ import {
   type ReadingLensPluginOptions,
 } from "./ReadingLens";
 
-// The writer's saved verdicts, read by `loadLineVerdicts`.
+// The writer's saved verdicts and labels, read by `loadLineVerdicts` and `loadLineLabels`.
 const savedVerdicts = vi.hoisted(() => ({ current: {} as Record<string, boolean> }));
+const savedLabels = vi.hoisted(() => ({ current: {} as Record<string, { role: string | null; risk: boolean; meaning: string | null }> }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: async (command: string) => (command === "lens_feedback_verdicts" ? savedVerdicts.current : undefined),
+  invoke: async (command: string) =>
+    command === "lens_feedback_verdicts" ? savedVerdicts.current : command === "lens_feedback_labels" ? savedLabels.current : undefined,
 }));
 
 const editors: Editor[] = [];
@@ -42,7 +44,9 @@ function createEditor(content: string, handlers?: MarkClickHandler | ReadingLens
 
 beforeEach(() => {
   savedVerdicts.current = {};
+  savedLabels.current = {};
   resetLineVerdicts();
+  resetLineLabels();
 });
 
 afterEach(() => {
@@ -458,7 +462,7 @@ describe("drawnRoles", () => {
   it("draws nothing on an unmarked line with no verdict or a turned-down one", async () => {
     const { blocks } = await noteWith({ [sentences[0]]: false });
 
-    expect(drawnRoles(blocks, [])).toEqual({ drawn: [], turnedOff: [] });
+    expect(drawnRoles(blocks, [])).toEqual({ drawn: [], turnedOff: [], labelled: [] });
   });
 
   it("keeps drawing a lens mark that covers no whole sentence, whatever the verdicts", async () => {
@@ -476,6 +480,37 @@ describe("drawnRoles", () => {
     const { blocks } = await noteWith({ [sentences[0].toLowerCase()]: true, [`${sentences[2]} `]: false });
     const gamma = lensRole(blocks, 1, 0, "key_fact");
 
-    expect(drawnRoles(blocks, [gamma])).toEqual({ drawn: [gamma], turnedOff: [] });
+    expect(drawnRoles(blocks, [gamma])).toEqual({ drawn: [gamma], turnedOff: [], labelled: [] });
+  });
+
+  it("draws a writer's label over the lens's mark of its own family only, and gives that mark back once it is taken off", async () => {
+    // On the lens's main point the writer says padding (meaning) and not a risk is wrong: it is a risk; a key fact elsewhere is theirs.
+    savedLabels.current = {
+      [sentences[0]]: { role: null, risk: true, meaning: "padding" },
+      [sentences[2]]: { role: "key_fact", risk: false, meaning: null },
+    };
+    await loadLineLabels();
+    const { blocks } = await noteWith({});
+    const main = lensRole(blocks, 0, 0, "main");
+    const gamma = lensRole(blocks, 1, 0, "cornerstone");
+    const lensRisk: PositionedMark = { ...main, mark: { kind: "risk", block: 0, start: 0, end: sentences[0].length, certainty: "dotted" } };
+
+    const { drawn, turnedOff, labelled } = drawnRoles(blocks, [main, gamma, lensRisk]);
+
+    expect(labelled.map((entry) => entry.mark)).toEqual([
+      { kind: "meaning", block: 0, start: 0, end: sentences[0].length, label: "padding", certainty: "solid", writer: true },
+    ]);
+    // A meaning label leaves the lens's main point standing; a role label replaces the lens's role; a risk label its risk.
+    expect(drawn.map((entry) => entry.mark)).toEqual([
+      { kind: "risk", block: 0, start: 0, end: sentences[0].length, certainty: "solid", writer: true },
+      main.mark,
+      { kind: "role", block: 1, start: 0, end: sentences[2].length, role: "key_fact", certainty: "solid", writer: true },
+    ]);
+    expect(turnedOff).toEqual([gamma, lensRisk]);
+
+    resetLineLabels();
+    savedLabels.current = {};
+    await loadLineLabels();
+    expect(drawnRoles(blocks, [main, ...turnedOff])).toEqual({ drawn: [main, gamma, lensRisk], turnedOff: [], labelled: [] });
   });
 });

@@ -1,30 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { LineVerdict } from "../../lib/agent/lens/feedback";
-import type { LensLabel, LensMark, LensModelRole, LensRole } from "../../lib/agent/lens/types";
+import type { LabelChange, LineVerdict } from "../../lib/agent/lens/feedback";
+import { guideKey, LENS_GUIDE } from "../../lib/agent/lens/guide";
+import type { LensLabel, LensMark, LensRole, WriterLabel } from "../../lib/agent/lens/types";
+import { LensGlyph } from "../agent/lens/LensGlyph";
+import { LensLabelPicker } from "../agent/lens/LensLabelPicker";
 import { LensThumbs } from "../agent/lens/LensThumbs";
 
-const POPOVER_SPAN = 296;
+const CARD_SPAN = 340;
 const VIEWPORT_MARGIN = 8;
 const BELOW_CLICK = 10;
-
-const MEANING_DESCRIPTIONS: Record<LensLabel, string> = {
-  claim: "Claim or judgement",
-  support: "Supporting fact",
-  reported: "Reported from a source",
-  concluded: "The report's own conclusion",
-  assumption: "Unstated or unargued assumption",
-  hedge: "Hedged or qualified statement",
-  commitment: "Commitment to act",
-  recommendation: "Recommendation",
-  question: "Open question",
-  padding: "Padding or filler",
-};
-
-const ROLE_DESCRIPTIONS: Record<LensModelRole, string> = {
-  main: "The note's main point",
-  cornerstone: "A cornerstone: the main point stands on this",
-  key_fact: "A key fact for the argument",
-};
 
 export const LENS_GUTTER_WORDS: Record<LensLabel | LensRole, string> = {
   main: "main point",
@@ -43,45 +27,59 @@ export const LENS_GUTTER_WORDS: Record<LensLabel | LensRole, string> = {
   padding: "padding",
 };
 
-export function describeMark(mark: LensMark): string {
+/** Why the lens, or the writer, put this mark on the line. */
+function markEvidence(mark: LensMark): string {
   if (mark.kind === "backing") {
-    if (mark.verdict === "missing") {
-      return "Not in anything the agent read from your connected services";
-    }
-    if (mark.verdict === "unknown") {
-      return "Couldn't be checked. A read was cut off at the recording limit.";
-    }
-    return "Found in what the agent read from your connected services";
+    if (mark.verdict === "missing") return "Not in anything the agent read";
+    if (mark.verdict === "unknown") return "A read was cut off at the recording limit";
+    return "Found in what the agent read";
   }
+  if (mark.writer) return "You labelled this line";
   if (mark.kind === "role") {
-    if (mark.role === "picked") return "You marked this line.";
+    if (mark.role === "picked") return "You marked this line";
     // Passes can single a sentence out under different names, so say only that they did.
-    const picked = mark.certainty === "solid" ? "all three passes picked it" : "two of three passes picked it";
-    return `${ROLE_DESCRIPTIONS[mark.role]} · ${picked}`;
+    return mark.certainty === "solid" ? "All three passes picked it" : "Two of three passes picked it";
   }
   if (mark.kind === "risk") {
-    const agreement = mark.certainty === "solid" ? "all three passes agreed" : "two of three passes agreed";
-    return `An unresolved risk or problem worth your attention · ${agreement}`;
+    return mark.certainty === "solid" ? "All three passes agreed" : "Two of three passes agreed";
   }
-  if (mark.run) {
-    return `${MEANING_DESCRIPTIONS[mark.label]} · ${mark.run} lines in a row`;
-  }
+  if (mark.run) return `${mark.run} lines in a row`;
   if (mark.settledBy === "model") {
-    const qualifier =
-      mark.certainty === "solid" ? "local model" : "settled by the local model";
-    return `${MEANING_DESCRIPTIONS[mark.label]} · ${qualifier}`;
+    return mark.certainty === "solid" ? "Local model" : "Settled by the local model";
   }
   // A dotted label can rest on two passes or on one, so say only that they split.
-  const agreement =
-    mark.certainty === "solid" ? "all three passes agreed" : "the passes did not all agree";
-  return `${MEANING_DESCRIPTIONS[mark.label]} · ${agreement}`;
+  return mark.certainty === "solid" ? "All three passes agreed" : "The passes did not all agree";
 }
 
-/** What the popover says first when nothing is drawn where the writer clicked. */
+/** The mark in one line: what it is and why it's there. */
+export function describeMark(mark: LensMark): string {
+  const evidence = markEvidence(mark);
+  return `${LENS_GUIDE[guideKey(mark)].title} · ${evidence[0].toLowerCase()}${evidence.slice(1)}`;
+}
+
+/** How many of the three passes stand behind a role or risk mark, or null when that isn't known. */
+function passesAgreeing(mark: LensMark | null): number | null {
+  if (!mark || mark.kind === "backing" || mark.writer) return null;
+  if (mark.kind === "role" && mark.role === "picked") return null;
+  if (mark.kind === "meaning" && (mark.settledBy === "model" || mark.certainty === "dotted")) return null;
+  return mark.certainty === "solid" ? 3 : 2;
+}
+
+/** What the card says when nothing is drawn where the writer clicked. */
 function unmarkedLine(lensMarked: boolean, verdict: LineVerdict | null): string {
   return lensMarked && verdict === "unwanted"
     ? "You turned off the lens's mark here."
     : "The lens didn't mark this line.";
+}
+
+function Agreement({ passes }: { passes: number }) {
+  return (
+    <span className="lens-card-pips" title={`${passes} of 3 passes`} aria-hidden="true">
+      {[0, 1, 2].map((pip) => (
+        <span key={pip} className="lens-card-pip" data-on={pip < passes || undefined} />
+      ))}
+    </span>
+  );
 }
 
 export function NoteLensPopover({
@@ -90,12 +88,14 @@ export function NoteLensPopover({
   sentenceText,
   lensMarked,
   verdict,
+  labels = [],
   error,
   x,
   y,
   canCheck,
   onCheck,
   onRate,
+  onLabel,
   onClose,
 }: {
   /** The mark clicked, or null for a line with nothing drawn. */
@@ -106,19 +106,23 @@ export function NoteLensPopover({
   lensMarked: boolean;
   /** The writer's verdict on the line. */
   verdict: LineVerdict | null;
-  /** Why the last rating wasn't saved. */
+  /** The writer's labels on the line, at most one per family. */
+  labels?: readonly WriterLabel[];
+  /** Why the last rating or label wasn't saved. */
   error: string | null;
   x: number;
   y: number;
   canCheck: boolean;
   onCheck: (sentenceText: string) => void;
   onRate: (verdict: LineVerdict | null) => void;
+  onLabel?: (change: LabelChange) => void;
   onClose: () => void;
 }) {
   const popoverRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
+  const [picking, setPicking] = useState(false);
 
-  // Keep the whole popover on screen however many lines it holds.
+  // Keep the whole card on screen however much it holds.
   useLayoutEffect(() => {
     const measured = popoverRef.current?.offsetHeight ?? 0;
     if (measured !== height) setHeight(measured);
@@ -143,57 +147,117 @@ export function NoteLensPopover({
 
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 800;
   const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 600;
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(x, viewportWidth - POPOVER_SPAN));
+  const left = Math.max(VIEWPORT_MARGIN, Math.min(x, viewportWidth - CARD_SPAN - VIEWPORT_MARGIN));
   const top = Math.max(
     VIEWPORT_MARGIN,
     Math.min(y + BELOW_CLICK, viewportHeight - height - VIEWPORT_MARGIN),
   );
 
+  const key = mark ? guideKey(mark) : null;
+  const entry = key ? LENS_GUIDE[key] : null;
+  const passes = passesAgreeing(mark);
   const isMissing = mark?.kind === "backing" && mark.verdict === "missing";
+  const isRisk = mark?.kind === "risk" && !mark.writer;
+  const heading = mark ? describeMark(mark) : unmarkedLine(lensMarked, verdict);
 
   return (
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="Reading lens line"
-      className="agent-lens-popover"
+      aria-label={heading}
+      className={`lens-card lens-tone-${entry?.tone ?? "none"}`}
       style={{ left, top }}
     >
-      <p>{mark ? describeMark(mark) : unmarkedLine(lensMarked, verdict)}</p>
-      {secondaryMark && (
-        <p className="agent-lens-popover-secondary">{describeMark(secondaryMark)}</p>
-      )}
-      {isMissing && (
-        <div className="agent-lens-popover-actions">
-          <button
-            type="button"
-            className="agent-panel-link"
-            disabled={!canCheck}
-            onClick={() => {
-              onCheck(sentenceText);
-              onClose();
-            }}
-          >
-            Check it
-          </button>
+      <header className="lens-card-header">
+        <span className="lens-card-glyph">
+          {key ? <LensGlyph kind={key} /> : <span className="lens-card-glyph-dot" />}
+        </span>
+        <div className="lens-card-heading">
+          <h3 className="lens-card-title">{entry?.title ?? "This line"}</h3>
+          <p className="lens-card-status">{mark ? markEvidence(mark) : unmarkedLine(lensMarked, verdict)}</p>
+        </div>
+        {passes !== null && <Agreement passes={passes} />}
+      </header>
+
+      <blockquote className="lens-card-quote">
+        <span className="lens-card-quote-text">{sentenceText}</span>
+      </blockquote>
+
+      {entry && (
+        <div className="lens-card-body">
+          <p className="lens-card-means">{entry.means}</p>
+          <div className="lens-card-ask">
+            <span className="lens-card-ask-label">Next</span>
+            <span>{entry.ask}</span>
+          </div>
         </div>
       )}
-      {mark?.kind !== "risk" && <div className="agent-lens-popover-rating">
-        <LensThumbs
-          verdict={verdict}
-          wantedLabel="This line matters"
-          unwantedLabel="Don't mark this line"
-          onRate={onRate}
-        />
-        {error && (
-          <span className="agent-lens-popover-error" role="status">
-            {error}
+
+      {secondaryMark && (
+        <div className="lens-card-also">
+          <span className={`lens-chip lens-chip-static lens-tone-${LENS_GUIDE[guideKey(secondaryMark)].tone}`}>
+            <LensGlyph kind={guideKey(secondaryMark)} className="lens-chip-glyph" />
+            {LENS_GUIDE[guideKey(secondaryMark)].title}
           </span>
+          <span className="lens-card-also-text">{markEvidence(secondaryMark)}</span>
+        </div>
+      )}
+
+      {isMissing && (
+        <button
+          type="button"
+          className="lens-card-action"
+          disabled={!canCheck}
+          onClick={() => {
+            onCheck(sentenceText);
+            onClose();
+          }}
+        >
+          Check it
+        </button>
+      )}
+
+      <footer className="lens-card-footer">
+        {!isRisk && (
+          <LensThumbs
+            verdict={verdict}
+            wantedLabel="This line matters"
+            unwantedLabel="Don't mark this line"
+            onRate={onRate}
+          />
         )}
-      </div>}
-      <p className="agent-lens-popover-hint">
-        {mark?.kind === "risk" ? "Risk marks are separate from importance ratings." : "⌥-click any line to rate it."}
-      </p>
+        {onLabel && (
+          <button
+            type="button"
+            className="lens-card-relabel"
+            aria-expanded={picking}
+            onClick={() => setPicking((open) => !open)}
+          >
+            {labels.length
+              ? `Labelled ${labels.map((label) => LENS_GUIDE[label].title.toLowerCase()).join(" · ")}`
+              : "Label this line"}
+          </button>
+        )}
+      </footer>
+      {picking && onLabel && (
+        <LensLabelPicker
+          current={labels}
+          onPick={(change) => {
+            onLabel(change);
+            setPicking(false);
+          }}
+        />
+      )}
+      {error && (
+        <div className="lens-card-error" role="status">
+          {error}
+        </div>
+      )}
+      <div className="lens-card-hint">
+        {isRisk
+          ? "Risk marks are separate from importance ratings. Label the line to correct it."
+          : "Labels train the lens. Select lines to label several."}
+      </div>
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadLineVerdicts,
-  onLineVerdictsChange,
+  onLineFeedbackChange,
   recordGeneration,
-  recordLine,
+  recordLines,
   resetLineVerdicts,
   shownRole,
   verdictFor,
@@ -99,8 +99,8 @@ describe("the writer's verdicts", () => {
     );
     const loading = loadLineVerdicts();
 
-    await recordLine(line, null);
-    await recordLine({ ...line, sentence: "Ship it." }, "unwanted");
+    await recordLines([line], null);
+    await recordLines([{ ...line, sentence: "Ship it." }], "unwanted");
     file.resolve({ [line.sentence]: true, "Ship it.": true, "Ana will draft the plan.": false });
     await loading;
 
@@ -110,12 +110,12 @@ describe("the writer's verdicts", () => {
   });
 });
 
-describe("recordLine", () => {
+describe("recordLines", () => {
   it("sends the line as the training script reads it", async () => {
     invoke.mockResolvedValue(undefined);
 
-    await expect(recordLine(line, "unwanted")).resolves.toBeNull();
-    await recordLine({ ...line, lens: null }, null);
+    await expect(recordLines([line], "unwanted")).resolves.toBeNull();
+    await recordLines([{ ...line, lens: null }], null);
 
     expect(invoke.mock.calls).toEqual([
       [
@@ -155,7 +155,7 @@ describe("recordLine", () => {
     const save = deferred();
     invoke.mockReturnValueOnce(save.promise);
 
-    const saving = recordLine(line, "wanted");
+    const saving = recordLines([line], "wanted");
     expect(verdictFor(line.sentence)).toBe("wanted");
 
     save.resolve();
@@ -168,7 +168,7 @@ describe("recordLine", () => {
     await loadLineVerdicts();
     invoke.mockRejectedValueOnce("Couldn't save your rating: disk full");
 
-    const saving = recordLine(line, "unwanted");
+    const saving = recordLines([line], "unwanted");
     expect(verdictFor(line.sentence)).toBe("unwanted");
 
     await expect(saving).resolves.toBe("Couldn't save your rating: disk full");
@@ -178,15 +178,15 @@ describe("recordLine", () => {
   it("forgets a first verdict whose save fails", async () => {
     invoke.mockRejectedValueOnce(new Error("Couldn't save your rating: disk full"));
 
-    await expect(recordLine(line, "wanted")).resolves.toBe("Couldn't save your rating: disk full");
+    await expect(recordLines([line], "wanted")).resolves.toBe("Couldn't save your rating: disk full");
 
     expect(verdictFor(line.sentence)).toBeNull();
   });
 });
 
-describe("onLineVerdictsChange", () => {
+describe("onLineFeedbackChange", () => {
   const unsubscribes: (() => void)[] = [];
-  const listen = (listener: () => void) => unsubscribes.push(onLineVerdictsChange(listener));
+  const listen = (listener: () => void) => unsubscribes.push(onLineFeedbackChange(listener));
 
   afterEach(() => {
     for (const unsubscribe of unsubscribes.splice(0)) unsubscribe();
@@ -214,8 +214,8 @@ describe("onLineVerdictsChange", () => {
     const save = deferred();
     invoke.mockReturnValueOnce(Promise.resolve()).mockReturnValueOnce(save.promise);
 
-    await recordLine(line, "wanted");
-    const withdrawing = recordLine(line, null);
+    await recordLines([line], "wanted");
+    const withdrawing = recordLines([line], null);
     expect(seen).toEqual(["wanted", null]);
 
     save.reject("Couldn't save your rating: disk full");
@@ -223,13 +223,30 @@ describe("onLineVerdictsChange", () => {
     expect(seen).toEqual(["wanted", null, "wanted"]);
   });
 
+  it("tells a listener once for a rating of many lines, and once more when some of their saves fail", async () => {
+    const lines = ["One.", "Two.", "Three."].map((sentence, place) => ({ ...line, sentence, place }));
+    const seen: (LineVerdict | null)[][] = [];
+    listen(() => seen.push(lines.map((each) => verdictFor(each.sentence))));
+    invoke
+      .mockReturnValueOnce(Promise.resolve())
+      .mockReturnValueOnce(Promise.reject("Couldn't save your rating: disk full"))
+      .mockReturnValueOnce(Promise.resolve());
+
+    await expect(recordLines(lines, "wanted")).resolves.toBe("Couldn't save your rating: disk full");
+
+    expect(seen).toEqual([
+      ["wanted", "wanted", "wanted"],
+      ["wanted", null, "wanted"],
+    ]);
+  });
+
   it("stops telling a listener once it unsubscribes", async () => {
     const listener = vi.fn();
-    const unsubscribe = onLineVerdictsChange(listener);
+    const unsubscribe = onLineFeedbackChange(listener);
     invoke.mockResolvedValue(undefined);
 
     unsubscribe();
-    await recordLine(line, "unwanted");
+    await recordLines([line], "unwanted");
 
     expect(listener).not.toHaveBeenCalled();
   });

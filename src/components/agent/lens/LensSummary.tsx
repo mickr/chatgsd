@@ -1,6 +1,8 @@
 import type { LineVerdict } from "../../../lib/agent/lens/feedback";
 import type { RoleEligibility } from "../../../lib/agent/lens/roles";
 import type { LensLabel, LensRole } from "../../../lib/agent/lens/types";
+import { useCallback, useState } from "react";
+import { LensGuide } from "./LensGuide";
 import { LensThumbs } from "./LensThumbs";
 
 export interface LensCounts {
@@ -124,6 +126,8 @@ export function LensSummary({
   rating?: MarksRatingControl;
   onEnableLabels: () => void;
 }) {
+  const [guideOpen, setGuideOpen] = useState(false);
+  const closeGuide = useCallback(() => setGuideOpen(false), []);
   const roleMarks = Object.values(counts.roles ?? {}).reduce((total, count) => total + count, 0);
   // Thumbs with nothing beside them rate nothing the writer can see, so say what the lens found.
   const parts = rating && roleMarks === 0 && !counts.risks ? [NONE_MARKED, ...summaryParts(counts)] : summaryParts(counts);
@@ -185,6 +189,20 @@ export function LensSummary({
           />
         </span>
       )}
+      <button
+        type="button"
+        className="agent-lens-guide-toggle"
+        aria-label="What the labels mean"
+        title="What the labels mean"
+        aria-expanded={guideOpen}
+        onClick={() => setGuideOpen((open) => !open)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 7.25v3.5M8 5.25v.01" />
+        </svg>
+      </button>
+      {guideOpen && <LensGuide onClose={closeGuide} />}
     </div>
   );
 }

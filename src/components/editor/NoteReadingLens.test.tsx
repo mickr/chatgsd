@@ -14,7 +14,7 @@ import TaskItem from "@tiptap/extension-task-item";
 import * as AgentContextModule from "../../context/AgentContext";
 import * as agentService from "../../services/agent";
 import { AgentDocumentProvider } from "../../context/AgentDocumentContext";
-import { resetLineVerdicts } from "../../lib/agent/lens/feedback";
+import { resetLineLabels, resetLineVerdicts } from "../../lib/agent/lens/feedback";
 import { clearMeaningCache } from "../../lib/agent/lens/meaning";
 import { clearRolesCache } from "../../lib/agent/lens/roles";
 import { TooltipProvider } from "../ui";
@@ -134,6 +134,7 @@ beforeEach(() => {
   clearMeaningCache();
   clearRolesCache();
   resetLineVerdicts();
+  resetLineLabels();
   mocks.useRealAgent = false;
   mocks.invoke.mockReset();
   mocks.feedback.mockReset().mockImplementation(async (command: string) =>
@@ -212,7 +213,7 @@ describe("NoteReadingLens", () => {
     const dialog = container.querySelector('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain(
-      "Not in anything the agent read from your connected services",
+      "Not in anything the agent read",
     );
 
     const checkButton = dialog.querySelector("button")!;
@@ -532,11 +533,9 @@ describe("NoteReadingLens", () => {
         Boolean(fn(editor.view, 5, new MouseEvent("mouseup", { button: 0, clientX: 50, clientY: 50 }))),
       );
     });
-    const popoverLines = [...container.querySelectorAll('[role="dialog"] p')].map((p) => p.textContent);
-    expect(popoverLines).toEqual([
-      "The note's main point · all three passes picked it",
-      "⌥-click any line to rate it.",
-    ]);
+    const dialog = container.querySelector('[role="dialog"]')!;
+    expect(dialog.getAttribute("aria-label")).toBe("Main point · all three passes picked it");
+    expect(dialog.querySelector(".lens-card-also")).toBeNull();
 
     scrollEl.remove();
   });
@@ -879,7 +878,7 @@ describe("rating the reading lens", () => {
   const roleMarks = (host: HTMLElement) =>
     [...host.querySelectorAll(".lens-mark[class*='lens-role-']")].map((el) => [el.textContent, el.className]);
 
-  const popoverFirstLine = () => container.querySelector('[role="dialog"] p')?.textContent;
+  const popoverFirstLine = () => container.querySelector('[role="dialog"]')?.getAttribute("aria-label");
   const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   const saved = () =>
     mocks.feedback.mock.calls
@@ -896,12 +895,12 @@ describe("rating the reading lens", () => {
     act(() => button("This line matters").click());
 
     expect(host.querySelector(".lens-role-picked-solid")?.textContent).toBe(draft);
-    expect(popoverFirstLine()).toBe("You marked this line.");
+    expect(popoverFirstLine()).toBe("Your pick · you marked this line");
     expect(button("This line matters").getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector(".agent-lens-summary")?.textContent).toBe("main point found · 1 line you marked");
 
     altClick(editor, decision);
-    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    expect(popoverFirstLine()).toBe("Main point · all three passes picked it");
     act(() => button("Don't mark this line").click());
     expect(host.querySelector(".lens-role-main-solid")).toBeNull();
     expect(popoverFirstLine()).toBe("You turned off the lens's mark here.");
@@ -964,7 +963,7 @@ describe("rating the reading lens", () => {
     await settle();
 
     expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe(decision);
-    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    expect(popoverFirstLine()).toBe("Main point · all three passes picked it");
     expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("false");
     expect(container.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
       "Couldn't save your rating: disk full",
@@ -980,7 +979,7 @@ describe("rating the reading lens", () => {
     expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
     act(() => button("This line matters").click());
     expect(roleMarks(host)).toEqual([[draft, "lens-mark lens-role-picked-solid"]]);
-    expect(popoverFirstLine()).toBe("You marked this line.");
+    expect(popoverFirstLine()).toBe("Your pick · you marked this line");
     expect(container.querySelector(".agent-lens-summary")?.textContent).toContain("1 line you marked");
     expect(button("These are the right lines")).toBeNull();
 
@@ -1064,7 +1063,7 @@ describe("rating the reading lens", () => {
     expect(popoverFirstLine()).toBe("You turned off the lens's mark here.");
     act(() => button("Don't mark this line").click());
     expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
-    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    expect(popoverFirstLine()).toBe("Main point · all three passes picked it");
 
     altClick(editor, room);
     expect(popoverFirstLine()).toBe("The lens didn't mark this line.");
@@ -1127,7 +1126,7 @@ describe("rating the reading lens", () => {
     await settle();
 
     expect(roleMarks(host)).toEqual([[decision, "lens-mark lens-role-main-solid"]]);
-    expect(popoverFirstLine()).toBe("The note's main point · all three passes picked it");
+    expect(popoverFirstLine()).toBe("Main point · all three passes picked it");
     expect(button("Don't mark this line").getAttribute("aria-pressed")).toBe("false");
     expect(container.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
       "Couldn't save your rating: disk full",
@@ -1222,6 +1221,62 @@ describe("rating the reading lens", () => {
     expect(roleCalls()).toHaveLength(1);
 
     scrollEl.remove();
+  });
+
+  it("labels every line under a selection in one family, keeps the lens's other marks, saves each for training, and takes it back", async () => {
+    const { editor, host } = await openLens();
+    // Let the sentence labeller answer, so each saved label carries what it said of the line.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    editor.view.hasFocus = () => true;
+    editor.view.coordsAtPos = () => ({ left: 100, right: 100, top: 200, bottom: 216 });
+    const textOf = (selector: string) => [...host.querySelectorAll(selector)].map((el) => el.textContent).join("");
+
+    await act(async () => {
+      editor.commands.setTextSelection({ from: posOf(editor, decision), to: posOf(editor, draft) });
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    const bar = container.querySelector('[role="toolbar"]')!;
+    expect(bar.getAttribute("aria-label")).toBe("Rate or label these 2 lines");
+
+    const chip = (title: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".lens-picker .lens-chip")].find((el) => el.textContent === title)!;
+    const labelAs = () => [...bar.querySelectorAll("button")].find((el) => el.getAttribute("aria-expanded") !== null)!;
+    act(() => labelAs().click());
+    act(() => chip("Padding").click());
+    await settle();
+
+    // Padding is what the lines do; the decision is still the note's main point.
+    expect(textOf(".lens-padding-solid")).toBe(decision + draft);
+    expect(textOf(".lens-role-main-solid")).toBe(decision);
+    expect(bar.querySelector('[role="status"]')?.textContent).toBe("Saved for training");
+    const line = { kind: "label", note: "note-1", size: 5, listed: true, meaning: "support", family: "meaning", label: "padding" };
+    expect(saved()).toEqual([
+      { ...line, sentence: decision, place: 0, lens: { role: "main", voted: "main", agreeing: 3 } },
+      { ...line, sentence: draft, place: 1, lens: { role: null, voted: "key_fact", agreeing: 2 } },
+    ]);
+
+    // A role label replaces the lens's role on the line.
+    act(() => labelAs().click());
+    act(() => chip("Key fact").click());
+    await settle();
+    expect(textOf(".lens-role-main-solid")).toBe("");
+    expect(textOf(".lens-role-key_fact-solid")).toBe(decision + draft);
+    expect(textOf(".lens-padding-solid")).toBe(decision + draft);
+
+    // Pressing a shared label again takes back that family only, and the lens's main point draws again.
+    act(() => labelAs().click());
+    expect(chip("Padding").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("Key fact").getAttribute("aria-pressed")).toBe("true");
+    act(() => chip("Key fact").click());
+    await settle();
+    expect(textOf(".lens-role-main-solid")).toBe(decision);
+    expect(textOf(".lens-padding-solid")).toBe(decision + draft);
+    expect(saved().slice(4)).toEqual([
+      expect.objectContaining({ sentence: decision, family: "role", label: null }),
+      expect.objectContaining({ sentence: draft, family: "role", label: null }),
+    ]);
   });
 });
 

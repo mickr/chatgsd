@@ -374,6 +374,8 @@ In the app the filter runs on list-shaped notes after the vote. It can drop the 
 
 **The writer's verdicts come back from the app.** A thumb on a line (⌥-click opens it on any line) or on a note's marks as a whole is appended to `{APP_DATA}/agent/lens/feedback.jsonl`, with what the lens drew, what the vote said before the filter, and which version of the weights was running. The file holds the writer's sentences and stays on their Mac. `feedback_file.py` is the one reader of it for the scripts here: the newest thumb on a line or on a set of marks is the one that stands, and a thumb taken back leaves nothing.
 
+**So do the writer's labels.** Selecting lines, or opening a mark's card, lets the writer label a line in each of the lens's three families: a role, a risk, and what the line is doing. A new label replaces only its own family's, so calling a main point a recommendation leaves it a main point. Each label is appended to the same file with what the sentence labeller and the roles call made of the line. `feedback_file.line_labels` reads them, optionally for one family. `train.py --feedback` swaps the teacher's target for the writer's label on those sentences and weighs each five times a teacher sentence (`--feedback-weight`), the hand corrections the first round asked for. A role label newer than the line's thumb also stands as a thumbs-up, so `roles_filter.py` and `weight_tune.py` take it with no change. Risk labels are kept but nothing trains on them yet: the risk prompt is scored against hand-reviewed gold in `../autoresearch/`.
+
 ```sh
 cd ~/.local/share/chatgsd-evals
 FEEDBACK="$HOME/Library/Application Support/ai.chatgsd.desktop/agent/lens/feedback.jsonl"
