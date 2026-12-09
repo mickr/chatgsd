@@ -90,7 +90,6 @@ jobs:
       - name: Test frontend
         run: npm test
 
-      # The same scripts `npm run check` runs locally.
       - name: Repo rules
         run: npm run check:rules
 
