@@ -73,6 +73,16 @@ describe("LensMap", () => {
     expect(finding()?.textContent).toBe(`${sentence}Risk`);
   });
 
+  it("offers a batch Work through risks button in the outline when risks are present", () => {
+    const onWorkThroughRisks = vi.fn();
+    act(() => root.render(<LensMap editor={editor} onOpen={onOpen} onWorkThroughRisks={onWorkThroughRisks} />));
+    drawRisk();
+    const batch = document.querySelector<HTMLButtonElement>(".lens-map-action")!;
+    expect(batch.textContent).toBe("Work through 1 risk");
+    act(() => batch.click());
+    expect(onWorkThroughRisks).toHaveBeenCalledOnce();
+  });
+
   it("scrolls the note to a finding without moving the writer's cursor, and flashes the line", () => {
     render();
     const risk = drawRisk();

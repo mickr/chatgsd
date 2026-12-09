@@ -1,3 +1,4 @@
+import { workThroughRisksLabel } from "../../../lib/agent/lens/actions";
 import type { LineVerdict } from "../../../lib/agent/lens/feedback";
 import { MAX_ROLE_SENTENCES, type RoleEligibility } from "../../../lib/agent/lens/roles";
 import type { LensLabel, LensRole } from "../../../lib/agent/lens/types";
@@ -111,6 +112,8 @@ export function LensSummary({
   rolesLoading = false,
   localReady = false,
   rating,
+  canWorkThroughRisks = true,
+  onWorkThroughRisks,
   onEnableLabels,
 }: {
   counts: LensCounts;
@@ -124,6 +127,8 @@ export function LensSummary({
   localReady?: boolean;
   /** Present when the note has role results to rate. */
   rating?: MarksRatingControl;
+  canWorkThroughRisks?: boolean;
+  onWorkThroughRisks?: () => void;
   onEnableLabels: () => void;
 }) {
   const [guideOpen, setGuideOpen] = useState(false);
@@ -147,6 +152,16 @@ export function LensSummary({
   return (
     <div className="agent-lens-summary" aria-label="Reading lens summary">
       {parts.length > 0 && <span>{parts.join(" · ")}</span>}
+      {(counts.risks ?? 0) > 0 && onWorkThroughRisks && (
+        <button
+          type="button"
+          className="agent-panel-link"
+          disabled={!canWorkThroughRisks}
+          onClick={onWorkThroughRisks}
+        >
+          {workThroughRisksLabel(counts.risks!)}
+        </button>
+      )}
       {showSignedOut && <span>Sign in with ChatGPT and confirm plan use to find main ideas and risks.</span>}
       {showOptIn && (
         <>

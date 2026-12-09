@@ -47,6 +47,9 @@ pub struct LensView {
     /// What the three runs settled on.
     pub voted: Option<ModelRole>,
     pub agreeing: u8,
+    /// How many of the three runs flagged the line as a risk, omitted when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_agreeing: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,11 +75,12 @@ pub enum LensLabel {
     Padding,
 }
 
-/// The one value a risk label can hold.
+/// The writer's risk judgment on a line: confirm/add a risk, or turn a false risk off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RiskLabel {
     Risk,
+    NotRisk,
 }
 
 /// The writer's label in one of the lens's three separate judgements of a
@@ -95,7 +99,7 @@ pub enum LabelChange {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct LineLabels {
     pub role: Option<ModelRole>,
-    pub risk: bool,
+    pub risk: Option<RiskLabel>,
     pub meaning: Option<LensLabel>,
 }
 
@@ -103,7 +107,7 @@ impl LineLabels {
     fn apply(&mut self, change: LabelChange) {
         match change {
             LabelChange::Role(role) => self.role = role,
-            LabelChange::Risk(risk) => self.risk = risk.is_some(),
+            LabelChange::Risk(risk) => self.risk = risk,
             LabelChange::Meaning(meaning) => self.meaning = meaning,
         }
     }
@@ -177,7 +181,9 @@ impl Entry {
         match &self {
             Entry::Line { sentence, place, size, lens, .. } | Entry::Label { sentence, place, size, lens, .. } => {
                 check_line(sentence, *place, *size)?;
-                if lens.as_ref().is_some_and(|lens| lens.agreeing > RUNS) {
+                if lens.as_ref().is_some_and(|lens| {
+                    lens.agreeing > RUNS || lens.risk_agreeing.is_some_and(|risk| risk > RUNS)
+                }) {
                     return Err(format!("At most {RUNS} runs can agree on a line."));
                 }
             }
@@ -322,7 +328,7 @@ mod tests {
             place: 2,
             size: 9,
             listed: true,
-            lens: Some(LensView { role: None, voted: Some(ModelRole::KeyFact), agreeing: 2 }),
+            lens: Some(LensView { role: None, voted: Some(ModelRole::KeyFact), agreeing: 2, risk_agreeing: None }),
             wanted,
         }
     }
@@ -500,6 +506,7 @@ mod tests {
         record_in(&file, label(timeline, LabelChange::Meaning(Some(LensLabel::Padding))), at()).await.unwrap();
         record_in(&file, label("Taken back.", LabelChange::Risk(Some(RiskLabel::Risk))), at()).await.unwrap();
         record_in(&file, label("Taken back.", LabelChange::Risk(None)), at()).await.unwrap();
+        record_in(&file, label("Dismissed risk.", LabelChange::Risk(Some(RiskLabel::NotRisk))), at()).await.unwrap();
         // A thumb is not a label, and a label is not a thumb.
         record_in(&file, line("Thumbed.", Some(true)), at()).await.unwrap();
 
@@ -509,12 +516,19 @@ mod tests {
         assert_eq!(entries[2]["family"], "meaning");
         assert_eq!(entries[2]["label"], "padding");
         assert_eq!(entries[4]["label"], Value::Null);
+        assert_eq!(entries[5]["label"], "not_risk");
         assert_eq!(
             labels_in(&file).await.unwrap(),
-            HashMap::from([(
-                timeline.to_owned(),
-                LineLabels { role: Some(ModelRole::Main), risk: false, meaning: Some(LensLabel::Padding) },
-            )])
+            HashMap::from([
+                (
+                    timeline.to_owned(),
+                    LineLabels { role: Some(ModelRole::Main), risk: None, meaning: Some(LensLabel::Padding) },
+                ),
+                (
+                    "Dismissed risk.".to_owned(),
+                    LineLabels { role: None, risk: Some(RiskLabel::NotRisk), meaning: None },
+                ),
+            ])
         );
         assert_eq!(verdicts_in(&file).await.unwrap(), HashMap::from([("Thumbed.".to_owned(), true)]));
     }
@@ -528,6 +542,7 @@ mod tests {
             }))
         };
         assert!(matches!(entry("role", "main"), Ok(Entry::Label { change: LabelChange::Role(Some(ModelRole::Main)), .. })));
+        assert!(matches!(entry("risk", "not_risk"), Ok(Entry::Label { change: LabelChange::Risk(Some(RiskLabel::NotRisk)), .. })));
         assert!(entry("role", "padding").is_err());
         assert!(entry("risk", "main").is_err());
         assert!(entry("meaning", "risk").is_err());

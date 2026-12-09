@@ -1346,6 +1346,74 @@ it("draws main and risk with ChatGPT alone, preserves headings, and requires pla
   expect(host.querySelector(".lens-role-main-solid")?.textContent).toBe(sentences[0]);
   expect(host.querySelector(".lens-risk-dotted")?.textContent).toBe(sentences[1]);
   expect(container.querySelector(".agent-lens-summary")?.textContent).toContain("main point found · 1 risk");
+
+  // Clicking the risk mark offers risk thumbs that dismiss and restore the risk without saving a role verdict.
+  let riskFrom = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (riskFrom < 0 && node.isText && node.text?.includes(sentences[1])) riskFrom = pos + 3;
+  });
+  act(() => {
+    editor.view.someProp("handleClick", (fn) =>
+      Boolean(fn(editor.view, riskFrom, new MouseEvent("mouseup", { button: 0, clientX: 40, clientY: 40 }))),
+    );
+  });
+  const notRisk = () => container.querySelector<HTMLButtonElement>('button[aria-label="Not a risk"]')!;
+  expect(notRisk().getAttribute("aria-pressed")).toBe("false");
+  await act(async () => {
+    notRisk().click();
+  });
+  expect(host.querySelector(".lens-risk-dotted")).toBeNull();
+  expect(container.querySelector(".agent-lens-summary")?.textContent).not.toContain("risk");
+  expect(container.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe(
+    "You turned off the risk mark here.",
+  );
+  expect(notRisk().getAttribute("aria-pressed")).toBe("true");
+  expect(mocks.feedback.mock.calls.filter(([cmd]) => cmd === "lens_feedback_record").map(([, arg]) => arg)).toEqual([
+    {
+      entry: expect.objectContaining({
+        kind: "label",
+        sentence: sentences[1],
+        family: "risk",
+        label: "not_risk",
+        lens: { role: null, voted: null, agreeing: 0, risk_agreeing: 2 },
+      }),
+    },
+  ]);
+
+  // Pressing Not a risk again withdraws the dismissal and restores the lens's risk mark.
+  await act(async () => {
+    notRisk().click();
+  });
+  expect(host.querySelector(".lens-risk-dotted")?.textContent).toBe(sentences[1]);
+  expect(container.querySelector(".agent-lens-summary")?.textContent).toContain("main point found · 1 risk");
+
+  // Address risk attaches the sentence without moving the writer's cursor and sends an interview prompt to the sidebar.
+  const cursorBefore = editor.state.selection.from;
+  const send = mocks.agent.send as ReturnType<typeof vi.fn>;
+  const focusPanel = mocks.agent.focusPanel as ReturnType<typeof vi.fn>;
+  send.mockClear();
+  focusPanel.mockClear();
+  const addressBtn = [...container.querySelectorAll<HTMLButtonElement>('[role="dialog"] .lens-card-action')].find(
+    (btn) => btn.textContent === "Address risk",
+  )!;
+  act(() => addressBtn.click());
+  expect(editor.state.selection.from).toBe(cursorBefore);
+  expect(focusPanel).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toContain("Response mode: interview.");
+  expect(send.mock.calls[0][0]).toContain(`Address this risk: "${sentences[1]}"`);
+  expect(send.mock.calls[0][3]).toEqual({ openRequest: true });
+
+  // Work through 1 risk in the summary bar sends all standing risks with their section headings.
+  send.mockClear();
+  const batchBtn = [...container.querySelectorAll<HTMLButtonElement>(".agent-lens-summary button")].find((btn) =>
+    btn.textContent?.startsWith("Work through"),
+  )!;
+  expect(batchBtn.textContent).toBe("Work through 1 risk");
+  act(() => batchBtn.click());
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toContain("Work through the open risk in this note:");
+  expect(send.mock.calls[0][0]).toContain(`1. [Current durability] ${sentences[1]}`);
 });
 
 it("finds main ideas with the real agent provider while the panel stays closed", async () => {

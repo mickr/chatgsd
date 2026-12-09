@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  labelsFor,
+  loadLineLabels,
   loadLineVerdicts,
   onLineFeedbackChange,
   recordGeneration,
   recordLines,
+  recordRisk,
+  resetLineLabels,
   resetLineVerdicts,
+  riskVerdictFor,
   shownRole,
   verdictFor,
   type LineVerdict,
@@ -41,6 +46,7 @@ function onFile(verdicts: Record<string, boolean>) {
 beforeEach(() => {
   invoke.mockReset();
   resetLineVerdicts();
+  resetLineLabels();
 });
 
 afterEach(() => {
@@ -283,5 +289,75 @@ describe("recordGeneration", () => {
         wanted: true,
       },
     });
+  });
+});
+
+describe("recordRisk", () => {
+  it("records risk thumbs under the risk label family with risk_agreeing and never touches role verdicts", async () => {
+    invoke.mockImplementation(async (command: string) =>
+      command === "lens_feedback_labels"
+        ? {
+            "Loaded risk.": { role: null, risk: "risk", meaning: null },
+            "Dismissed risk.": { role: "cornerstone", risk: "not_risk", meaning: null },
+          }
+        : undefined,
+    );
+    await loadLineLabels();
+    expect(riskVerdictFor("Loaded risk.")).toBe("wanted");
+    expect(labelsFor("Loaded risk.")).toEqual(["risk"]);
+    expect(riskVerdictFor("Dismissed risk.")).toBe("unwanted");
+    expect(labelsFor("Dismissed risk.")).toEqual(["cornerstone"]);
+
+    invoke.mockReset().mockResolvedValue(undefined);
+    const riskyLine = {
+      ...line,
+      lens: { role: "cornerstone" as const, voted: "cornerstone" as const, agreeing: 3, riskAgreeing: 2 },
+      meaning: null,
+    };
+
+    await expect(recordRisk([riskyLine], "unwanted")).resolves.toBeNull();
+    expect(riskVerdictFor(riskyLine.sentence)).toBe("unwanted");
+    expect(labelsFor(riskyLine.sentence)).toEqual([]);
+    expect(verdictFor(riskyLine.sentence)).toBeNull();
+
+    await expect(recordRisk([riskyLine], null)).resolves.toBeNull();
+    expect(riskVerdictFor(riskyLine.sentence)).toBeNull();
+
+    expect(invoke.mock.calls).toEqual([
+      [
+        "lens_feedback_record",
+        {
+          entry: {
+            kind: "label",
+            note: "notes/kickoff.md",
+            sentence: riskyLine.sentence,
+            place: 1,
+            size: 24,
+            listed: true,
+            lens: { role: "cornerstone", voted: "cornerstone", agreeing: 3, risk_agreeing: 2 },
+            meaning: null,
+            family: "risk",
+            label: "not_risk",
+          },
+        },
+      ],
+      [
+        "lens_feedback_record",
+        {
+          entry: {
+            kind: "label",
+            note: "notes/kickoff.md",
+            sentence: riskyLine.sentence,
+            place: 1,
+            size: 24,
+            listed: true,
+            lens: { role: "cornerstone", voted: "cornerstone", agreeing: 3, risk_agreeing: 2 },
+            meaning: null,
+            family: "risk",
+            label: null,
+          },
+        },
+      ],
+    ]);
   });
 });

@@ -327,30 +327,42 @@ export function placeAt(lines: NoteLines, block: number, offset: number): number
 
 /** What the lens made of a line, as the feedback file keeps it. */
 export function lineLens(item: LensRoled | undefined): LineLens {
+  const riskAgreeing = item?.riskAgreeing ?? 0;
   return {
     role: lensDraws(item)?.role ?? null,
     voted: modelRole(item?.role),
     agreeing: item?.agreeing ?? 0,
+    ...(riskAgreeing > 0 ? { riskAgreeing } : {}),
   };
 }
 
-/** What a lens role mark still standing on a line says of it once the cache no longer holds the note. */
-function standingLens(mark: LensMark | null): LineLens | null {
-  if (mark?.kind !== "role" || mark.role === "picked") return null;
-  const agreeing = mark.certainty === "solid" ? RUNS_PER_VOTE : DOTTED_ROLE_AGREEING;
-  return { role: mark.role, voted: mark.role, agreeing };
+/** What lens role or risk marks still standing on a line say of it once the cache no longer holds the note. */
+function standingLens(mark: LensMark | null, riskMark: LensMark | null = null): LineLens | null {
+  const role: LensModelRole | null = mark?.kind === "role" && mark.role !== "picked" ? mark.role : null;
+  const hasRisk = riskMark?.kind === "risk" && !riskMark.writer;
+  if (!role && !hasRisk) return null;
+  const agreeing = role && mark?.kind === "role" ? (mark.certainty === "solid" ? RUNS_PER_VOTE : DOTTED_ROLE_AGREEING) : 0;
+  const riskAgreeing = hasRisk ? (riskMark.certainty === "solid" ? RUNS_PER_VOTE : DOTTED_ROLE_AGREEING) : 0;
+  return {
+    role,
+    voted: role,
+    agreeing,
+    ...(riskAgreeing > 0 ? { riskAgreeing } : {}),
+  };
 }
 
 /**
  * The line at `place` of the note `lines` describes, ready to rate. The lens's
  * view comes from the cached result while it holds the note, otherwise from
- * `standing`, a role mark the lens gave the line that still stands after edits.
+ * `standing` and `standingRisk`, marks the lens gave the line that still stand
+ * after edits.
  */
 export function ratedLine(
   note: string,
   lines: NoteLines,
   place: number,
   standing: LensMark | null = null,
+  standingRisk: LensMark | null = null,
 ): RatedLine {
   return {
     note,
@@ -358,7 +370,7 @@ export function ratedLine(
     place,
     size: lines.sentences.length,
     listed: lines.listed,
-    lens: lines.results ? lineLens(lines.results[place]) : standingLens(standing),
+    lens: lines.results ? lineLens(lines.results[place]) : standingLens(standing, standingRisk),
   };
 }
 

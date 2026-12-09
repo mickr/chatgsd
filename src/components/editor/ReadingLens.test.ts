@@ -21,7 +21,9 @@ import {
 
 // The writer's saved verdicts and labels, read by `loadLineVerdicts` and `loadLineLabels`.
 const savedVerdicts = vi.hoisted(() => ({ current: {} as Record<string, boolean> }));
-const savedLabels = vi.hoisted(() => ({ current: {} as Record<string, { role: string | null; risk: boolean; meaning: string | null }> }));
+const savedLabels = vi.hoisted(() => ({
+  current: {} as Record<string, { role: string | null; risk: boolean | "risk" | "not_risk" | null; meaning: string | null }>,
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string) =>
     command === "lens_feedback_verdicts" ? savedVerdicts.current : command === "lens_feedback_labels" ? savedLabels.current : undefined,
@@ -512,5 +514,11 @@ describe("drawnRoles", () => {
     savedLabels.current = {};
     await loadLineLabels();
     expect(drawnRoles(blocks, [main, ...turnedOff])).toEqual({ drawn: [main, gamma, lensRisk], turnedOff: [], labelled: [] });
+
+    // A negative risk verdict turns off only the risk mark and keeps the main point drawn.
+    resetLineLabels();
+    savedLabels.current = { [sentences[0]]: { role: null, risk: "not_risk", meaning: null } };
+    await loadLineLabels();
+    expect(drawnRoles(blocks, [main, lensRisk])).toEqual({ drawn: [main], turnedOff: [lensRisk], labelled: [] });
   });
 });

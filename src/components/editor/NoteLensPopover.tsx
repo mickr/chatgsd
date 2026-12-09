@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { LensCardAction } from "../../lib/agent/lens/actions";
 import type { LabelChange, LineVerdict } from "../../lib/agent/lens/feedback";
 import { guideKey, LENS_GUIDE } from "../../lib/agent/lens/guide";
 import type { LensLabel, LensMark, LensRole, WriterLabel } from "../../lib/agent/lens/types";
@@ -66,7 +67,8 @@ function passesAgreeing(mark: LensMark | null): number | null {
 }
 
 /** What the card says when nothing is drawn where the writer clicked. */
-function unmarkedLine(lensMarked: boolean, verdict: LineVerdict | null): string {
+function unmarkedLine(lensMarked: boolean, verdict: LineVerdict | null, turnedOffRisk: boolean): string {
+  if (turnedOffRisk) return "You turned off the risk mark here.";
   return lensMarked && verdict === "unwanted"
     ? "You turned off the lens's mark here."
     : "The lens didn't mark this line.";
@@ -87,14 +89,19 @@ export function NoteLensPopover({
   secondaryMark,
   sentenceText,
   lensMarked,
+  lensRiskMarked = false,
   verdict,
+  riskVerdict = null,
   labels = [],
   error,
   x,
   y,
   canCheck,
   onCheck,
+  actions = [],
+  onAction,
   onRate,
+  onRateRisk,
   onLabel,
   onClose,
 }: {
@@ -104,8 +111,12 @@ export function NoteLensPopover({
   sentenceText: string;
   /** The lens drew a role on this line before the writer's verdict. */
   lensMarked: boolean;
+  /** The lens drew a risk on this line before the writer's risk verdict. */
+  lensRiskMarked?: boolean;
   /** The writer's verdict on the line. */
   verdict: LineVerdict | null;
+  /** The writer's risk verdict on the line, independent of structural importance. */
+  riskVerdict?: LineVerdict | null;
   /** The writer's labels on the line, at most one per family. */
   labels?: readonly WriterLabel[];
   /** Why the last rating or label wasn't saved. */
@@ -114,7 +125,10 @@ export function NoteLensPopover({
   y: number;
   canCheck: boolean;
   onCheck: (sentenceText: string) => void;
+  actions?: readonly LensCardAction[];
+  onAction?: (action: LensCardAction) => void;
   onRate: (verdict: LineVerdict | null) => void;
+  onRateRisk?: (verdict: LineVerdict | null) => void;
   onLabel?: (change: LabelChange) => void;
   onClose: () => void;
 }) {
@@ -157,8 +171,14 @@ export function NoteLensPopover({
   const entry = key ? LENS_GUIDE[key] : null;
   const passes = passesAgreeing(mark);
   const isMissing = mark?.kind === "backing" && mark.verdict === "missing";
-  const isRisk = mark?.kind === "risk" && !mark.writer;
-  const heading = mark ? describeMark(mark) : unmarkedLine(lensMarked, verdict);
+  const turnedOffRisk = mark === null && !lensMarked && lensRiskMarked && riskVerdict === "unwanted";
+  const isRiskCard = mark?.kind === "risk" || turnedOffRisk;
+  const showTurnedOffSecondaryRisk = !secondaryMark && !isRiskCard && lensRiskMarked && riskVerdict === "unwanted";
+  const secondaryKey = secondaryMark ? guideKey(secondaryMark) : showTurnedOffSecondaryRisk ? "risk" : null;
+  const showSecondaryRiskThumbs =
+    Boolean(onRateRisk) && (secondaryMark?.kind === "risk" || showTurnedOffSecondaryRisk);
+  const unmarked = unmarkedLine(lensMarked, verdict, turnedOffRisk);
+  const heading = mark ? describeMark(mark) : unmarked;
 
   return (
     <div
@@ -174,7 +194,7 @@ export function NoteLensPopover({
         </span>
         <div className="lens-card-heading">
           <h3 className="lens-card-title">{entry?.title ?? "This line"}</h3>
-          <p className="lens-card-status">{mark ? markEvidence(mark) : unmarkedLine(lensMarked, verdict)}</p>
+          <p className="lens-card-status">{mark ? markEvidence(mark) : unmarked}</p>
         </div>
         {passes !== null && <Agreement passes={passes} />}
       </header>
@@ -193,17 +213,27 @@ export function NoteLensPopover({
         </div>
       )}
 
-      {secondaryMark && (
+      {secondaryKey && (
         <div className="lens-card-also">
-          <span className={`lens-chip lens-chip-static lens-tone-${LENS_GUIDE[guideKey(secondaryMark)].tone}`}>
-            <LensGlyph kind={guideKey(secondaryMark)} className="lens-chip-glyph" />
-            {LENS_GUIDE[guideKey(secondaryMark)].title}
+          <span className={`lens-chip lens-chip-static lens-tone-${LENS_GUIDE[secondaryKey].tone}`}>
+            <LensGlyph kind={secondaryKey} className="lens-chip-glyph" />
+            {LENS_GUIDE[secondaryKey].title}
           </span>
-          <span className="lens-card-also-text">{markEvidence(secondaryMark)}</span>
+          <span className="lens-card-also-text">
+            {secondaryMark ? markEvidence(secondaryMark) : "You turned off the risk mark"}
+          </span>
+          {showSecondaryRiskThumbs && onRateRisk && (
+            <LensThumbs
+              verdict={riskVerdict}
+              wantedLabel="This is a risk"
+              unwantedLabel="Not a risk"
+              onRate={onRateRisk}
+            />
+          )}
         </div>
       )}
 
-      {isMissing && (
+      {isMissing ? (
         <button
           type="button"
           className="lens-card-action"
@@ -215,10 +245,42 @@ export function NoteLensPopover({
         >
           Check it
         </button>
+      ) : (
+        actions.length > 0 &&
+        onAction && (
+          <div className="lens-card-actions">
+            {actions.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                className={
+                  action.variant === "secondary"
+                    ? "lens-card-action lens-card-action-secondary"
+                    : "lens-card-action"
+                }
+                disabled={!canCheck}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onAction(action);
+                  onClose();
+                }}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        )
       )}
 
       <footer className="lens-card-footer">
-        {!isRisk && (
+        {isRiskCard ? (
+          <LensThumbs
+            verdict={riskVerdict}
+            wantedLabel="This is a risk"
+            unwantedLabel="Not a risk"
+            onRate={onRateRisk ?? onRate}
+          />
+        ) : (
           <LensThumbs
             verdict={verdict}
             wantedLabel="This line matters"
@@ -254,9 +316,7 @@ export function NoteLensPopover({
         </div>
       )}
       <div className="lens-card-hint">
-        {isRisk
-          ? "Risk marks are separate from importance ratings. Label the line to correct it."
-          : "Labels train the lens. Select lines to label several."}
+        Labels train the lens. Select lines to label several.
       </div>
     </div>
   );

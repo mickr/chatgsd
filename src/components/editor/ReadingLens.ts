@@ -3,7 +3,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { blockFromTextblock, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
-import { LABEL_FAMILY, labelsFor, shownRole, verdictFor } from "../../lib/agent/lens/feedback";
+import { LABEL_FAMILY, labelsFor, riskVerdictFor, shownRole, verdictFor } from "../../lib/agent/lens/feedback";
 import type { LensMark, PositionedMark, WriterLabel } from "../../lib/agent/lens/types";
 
 export type { PositionedMark };
@@ -226,6 +226,9 @@ export function drawnRoles(
         (entry.mark.kind === "meaning" ? labelled : drawn).push(entry);
         if (LABEL_FAMILY[label] === "role") roleLabelled = true;
         if (LABEL_FAMILY[label] === "risk") riskLabelled.push({ from, to });
+      }
+      if (riskVerdictFor(sentence.text) === "unwanted") {
+        riskLabelled.push({ from, to });
       }
       if (roleLabelled) {
         if (lensMark) turnedOff.push(lensMark);

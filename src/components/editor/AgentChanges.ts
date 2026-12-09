@@ -426,7 +426,10 @@ interface AttachedSelection {
   /** The editor has focus, so the browser paints a live selection itself. */
   focused: boolean;
 }
-type AttachedMeta = { focused: boolean } | { clear: true };
+type AttachedMeta =
+  | { focused: boolean }
+  | { clear: true }
+  | { attach: { from: number; to: number } };
 const attachedSelectionKey = new PluginKey<AttachedSelection>("attachedSelection");
 const attachedSelection = new Plugin<AttachedSelection>({
   key: attachedSelectionKey,
@@ -436,6 +439,12 @@ const attachedSelection = new Plugin<AttachedSelection>({
       const meta = tr.getMeta(attachedSelectionKey) as AttachedMeta | undefined;
       const focused = meta && "focused" in meta ? meta.focused : previous.focused;
       if (meta && "clear" in meta) return { range: null, focused };
+      if (meta && "attach" in meta) {
+        const size = state.doc.content.size;
+        const from = Math.max(0, Math.min(meta.attach.from, size));
+        const to = Math.max(0, Math.min(meta.attach.to, size));
+        return from < to ? { range: { from, to }, focused } : { range: null, focused };
+      }
       const { from, to, empty } = state.selection;
       let range = tr.selectionSet
         ? empty ? null : { from, to }
@@ -517,6 +526,13 @@ const attachedSelection = new Plugin<AttachedSelection>({
 
 export function attachedRange(editor: Editor) {
   return attachedSelectionKey.getState(editor.state)?.range ?? null;
+}
+
+/** Pins `range` as the panel's attached selection without moving the writer's cursor or focus. */
+export function attachRange(editor: Editor, range: { from: number; to: number }): void {
+  editor.view.dispatch(
+    editor.state.tr.setMeta(attachedSelectionKey, { attach: range }).setMeta("addToHistory", false),
+  );
 }
 
 /** Detaches the selection, collapsing a live one so it doesn't re-attach. */

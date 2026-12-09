@@ -23,6 +23,8 @@ export interface LineLens {
   /** What the three runs settled on. */
   voted: LensModelRole | null;
   agreeing: number;
+  /** How many of the three runs flagged the line as a risk, omitted when none did. */
+  riskAgreeing?: number;
 }
 
 /** A line as the roles call sees the note. */
@@ -167,7 +169,9 @@ async function holdAndSave<V>(store: Map<string, V | null>, changes: readonly Ch
 }
 
 function lensView(line: RatedLine) {
-  return line.lens && { role: line.lens.role, voted: line.lens.voted, agreeing: line.lens.agreeing };
+  if (!line.lens) return null;
+  const { role, voted, agreeing, riskAgreeing } = line.lens;
+  return riskAgreeing ? { role, voted, agreeing, risk_agreeing: riskAgreeing } : { role, voted, agreeing };
 }
 
 /**
@@ -213,9 +217,11 @@ export function recordGeneration(marks: RatedMarks, verdict: LineVerdict | null)
  * and what the line is doing (meaning). A line holds one label per family. A
  * change sets one family's label, or takes it back with `null`.
  */
+export type RiskChoice = "risk" | "not_risk";
+
 export type LabelChange =
   | { family: "role"; label: LensModelRole | null }
-  | { family: "risk"; label: "risk" | null }
+  | { family: "risk"; label: RiskChoice | null }
   | { family: "meaning"; label: LensLabel | null };
 
 export type LabelFamily = LabelChange["family"];
@@ -243,26 +249,37 @@ export function labelChange(label: WriterLabel, on: boolean): LabelChange {
   return { family: LABEL_FAMILY[label], label: on ? label : null } as LabelChange;
 }
 
+/** The change that records a risk verdict (`"wanted"` -> `"risk"`, `"unwanted"` -> `"not_risk"`, `null` -> withdrawn). */
+export function riskLabelChange(verdict: LineVerdict | null): LabelChange {
+  return {
+    family: "risk",
+    label: verdict === "wanted" ? "risk" : verdict === "unwanted" ? "not_risk" : null,
+  };
+}
+
 function inFamily(value: unknown, family: LabelFamily): value is WriterLabel {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(LABEL_FAMILY, value)
     && LABEL_FAMILY[value as WriterLabel] === family;
 }
 
+type StoredLabel = WriterLabel | "not_risk";
+
 // The writer's labels by family and exact sentence text, kept like `verdicts`.
-const labels = new Map<string, WriterLabel | null>();
+const labels = new Map<string, StoredLabel | null>();
 let loadingLabels: Promise<void> | null = null;
 
 const labelKey = (family: LabelFamily, sentence: string) => `${family}\u0000${sentence}`;
 
 /** The labels standing on each line, as `lens_feedback_labels` sends them: `{ role, risk, meaning }` per sentence. */
-function parseLabels(raw: unknown): [string, WriterLabel][] {
+function parseLabels(raw: unknown): [string, StoredLabel][] {
   if (!raw || typeof raw !== "object") return [];
-  return Object.entries(raw).flatMap(([sentence, line]): [string, WriterLabel][] => {
+  return Object.entries(raw).flatMap(([sentence, line]): [string, StoredLabel][] => {
     if (!line || typeof line !== "object") return [];
     const { role, risk, meaning } = line as Record<string, unknown>;
-    const held: [string, WriterLabel][] = [];
+    const held: [string, StoredLabel][] = [];
     if (inFamily(role, "role")) held.push([labelKey("role", sentence), role]);
-    if (risk === true) held.push([labelKey("risk", sentence), "risk"]);
+    if (risk === true || risk === "risk") held.push([labelKey("risk", sentence), "risk"]);
+    else if (risk === "not_risk") held.push([labelKey("risk", sentence), "not_risk"]);
     if (inFamily(meaning, "meaning")) held.push([labelKey("meaning", sentence), meaning]);
     return held;
   });
@@ -284,15 +301,31 @@ export function loadLineLabels(): Promise<void> {
 
 const FAMILIES: readonly LabelFamily[] = ["role", "risk", "meaning"];
 
-/** The writer's labels on a line, at most one per family: role, then risk, then meaning. */
+/** The writer's positive labels on a line, at most one per family: role, then risk, then meaning. */
 export function labelsFor(sentence: string): WriterLabel[] {
-  return FAMILIES.flatMap((family) => labels.get(labelKey(family, sentence)) ?? []);
+  return FAMILIES.flatMap((family) => {
+    const held = labels.get(labelKey(family, sentence));
+    return held && held !== "not_risk" ? [held] : [];
+  });
+}
+
+/** The writer's risk verdict on a line (`"wanted"` for `"risk"`, `"unwanted"` for `"not_risk"`, or `null`). */
+export function riskVerdictFor(sentence: string): LineVerdict | null {
+  const held = labels.get(labelKey("risk", sentence));
+  if (held === "risk") return "wanted";
+  if (held === "not_risk") return "unwanted";
+  return null;
 }
 
 /** Forgets the loaded labels (intended for tests). */
 export function resetLineLabels(): void {
   labels.clear();
   loadingLabels = null;
+}
+
+/** Records the writer's risk verdict on each of `lines`, separate from structural role importance ratings. */
+export function recordRisk(lines: readonly LabelledLine[], verdict: LineVerdict | null): Promise<string | null> {
+  return recordLabels(lines, riskLabelChange(verdict));
 }
 
 /**

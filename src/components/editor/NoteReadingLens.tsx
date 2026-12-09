@@ -5,6 +5,14 @@ import type { Transaction } from "@tiptap/pm/state";
 import { useAgent, type AgentContextValue, type TranscriptItem } from "../../context/AgentContext";
 import { DEFAULT_LENS_LABELLER, type LensLabeller } from "../../services/agent";
 import { SOURCE_READS } from "../../lib/agent/citations";
+import { inlineAgentPrompt } from "../../lib/agent/inlineDecision";
+import {
+  cardActions,
+  leavesModeOpen,
+  risksInMap,
+  workThroughRisksInstruction,
+  type LensCardAction,
+} from "../../lib/agent/lens/actions";
 import { backingMarks } from "../../lib/agent/lens/backing";
 import { curatedMarks } from "../../lib/agent/lens/curate";
 import { blocksInDoc, headingsInDoc, offsetFor, posFor, type DocLensBlock } from "../../lib/agent/lens/docBlocks";
@@ -16,6 +24,8 @@ import {
   recordGeneration,
   recordLabels,
   recordLines,
+  recordRisk,
+  riskVerdictFor,
   verdictFor,
   type LabelledLine,
   type LineVerdict,
@@ -29,7 +39,7 @@ import {
   MIN_REPLY_SENTENCES,
   pickVocabulary,
 } from "../../lib/agent/lens/meaning";
-import type { MapFinding } from "../../lib/agent/lens/map";
+import { lensMap, type MapFinding } from "../../lib/agent/lens/map";
 import { noteLines, placeAt, ratedLine, type NoteLines } from "../../lib/agent/lens/roles";
 import type { LensLabel, LensMark, LensRole, WriterLabel } from "../../lib/agent/lens/types";
 import {
@@ -40,6 +50,7 @@ import {
 import { LensSelectionBar } from "../agent/lens/LensSelectionBar";
 import { EyeIcon } from "../icons";
 import { IconButton, Tooltip } from "../ui";
+import { attachRange, detachSelection } from "./AgentChanges";
 import { LensGutter } from "./LensGutter";
 import { LensMap } from "./LensMap";
 import { NoteLensPopover } from "./NoteLensPopover";
@@ -73,11 +84,18 @@ interface PopoverState {
   /** The mark clicked, or null for a line with nothing drawn. */
   mark: LensMark | null;
   secondaryMark: LensMark | null;
+  /** Whether the popover was opened directly on a risk mark (drawn or turned off). */
+  openedOnRisk: boolean;
   line: LabelledLine;
   /** The line's range in the doc the popover opened on. Any edit closes the popover. */
   from: number;
   to: number;
+  /** The full range and text an action targets (covers a multi-line gutter run when clicked). */
+  actionFrom: number;
+  actionTo: number;
+  actionText: string;
   verdict: LineVerdict | null;
+  riskVerdict: LineVerdict | null;
   /** The writer's labels on the line, at most one per family. */
   labels: WriterLabel[];
   error: string | null;
@@ -191,11 +209,11 @@ function placeAtPos(
   return block < 0 ? -1 : placeAt(lines, block, offsetFor(blocks[block], pos));
 }
 
-/** The highest-ranked risk or meaning mark overlapping a role mark. */
-function overlappingDetail(marks: readonly PositionedMark[], hit: PositionedMark): LensMark | null {
+/** The highest-ranked risk or meaning mark overlapping `[from, to]`. */
+function overlappingDetail(marks: readonly PositionedMark[], from: number, to: number): LensMark | null {
   let best: PositionedMark | null = null;
   for (const entry of marks) {
-    if ((entry.mark.kind !== "meaning" && entry.mark.kind !== "risk") || entry.from >= hit.to || entry.to <= hit.from) continue;
+    if ((entry.mark.kind !== "meaning" && entry.mark.kind !== "risk") || entry.from >= to || entry.to <= from) continue;
     if (!best || markRank(entry.mark) > markRank(best.mark)) best = entry;
   }
   return best?.mark ?? null;
@@ -205,8 +223,19 @@ function roleMarkWithin(roles: readonly PositionedMark[], from: number, to: numb
   return roles.find((entry) => entry.mark.kind === "role" && entry.from >= from && entry.to <= to)?.mark ?? null;
 }
 
+function riskMarkWithin(marks: readonly PositionedMark[], from: number, to: number): LensMark | null {
+  return marks.find((entry) => entry.mark.kind === "risk" && entry.from >= from && entry.to <= to)?.mark ?? null;
+}
+
 function writerMarkWithin(marks: readonly PositionedMark[], from: number, to: number): LensMark | null {
   return marks.find(({ mark, ...range }) => mark.kind !== "backing" && mark.writer && range.from >= from && range.to <= to)?.mark ?? null;
+}
+
+function nonRiskWriterMarkWithin(marks: readonly PositionedMark[], from: number, to: number): LensMark | null {
+  return marks.find(
+    ({ mark, ...range }) =>
+      mark.kind !== "backing" && mark.kind !== "risk" && mark.writer && range.from >= from && range.to <= to,
+  )?.mark ?? null;
 }
 
 /** The sentence labeller's label on the sentence of `block` starting at `start`, or null. */
@@ -232,17 +261,45 @@ function describedNow(
   marks: readonly PositionedMark[],
   line: LabelledLine,
 ): PopoverState {
-  const followsRoles = popover.mark === null || popover.mark.kind === "role" || Boolean(popover.mark.kind !== "backing" && popover.mark.writer);
-  const mark =
-    writerMarkWithin(marks, popover.from, popover.to) ??
-    (followsRoles ? roleMarkWithin(marks, popover.from, popover.to) : popover.mark);
+  let mark: LensMark | null;
+  if (popover.openedOnRisk) {
+    mark = riskMarkWithin(marks, popover.from, popover.to) ?? writerMarkWithin(marks, popover.from, popover.to);
+  } else {
+    const followsRoles =
+      popover.mark === null ||
+      popover.mark.kind === "role" ||
+      Boolean(popover.mark.kind !== "backing" && popover.mark.writer);
+    mark =
+      nonRiskWriterMarkWithin(marks, popover.from, popover.to) ??
+      (followsRoles ? roleMarkWithin(marks, popover.from, popover.to) : popover.mark) ??
+      writerMarkWithin(marks, popover.from, popover.to);
+  }
+  const secondaryMark = mark?.kind === "role" ? overlappingDetail(marks, popover.from, popover.to) : null;
   const verdict = verdictFor(popover.line.sentence);
+  const riskVerdict = riskVerdictFor(popover.line.sentence);
   const labels = labelsFor(popover.line.sentence);
   const sameLabels = labels.join() === popover.labels.join();
   const sameLens =
     JSON.stringify(line.lens) === JSON.stringify(popover.line.lens) && line.meaning === popover.line.meaning;
-  if (mark === popover.mark && verdict === popover.verdict && sameLabels && sameLens) return popover;
-  return { ...popover, mark, verdict, labels: sameLabels ? popover.labels : labels, line: sameLens ? popover.line : line };
+  if (
+    mark === popover.mark &&
+    secondaryMark === popover.secondaryMark &&
+    verdict === popover.verdict &&
+    riskVerdict === popover.riskVerdict &&
+    sameLabels &&
+    sameLens
+  ) {
+    return popover;
+  }
+  return {
+    ...popover,
+    mark,
+    secondaryMark,
+    verdict,
+    riskVerdict,
+    labels: sameLabels ? popover.labels : labels,
+    line: sameLens ? popover.line : line,
+  };
 }
 
 function visibleBlockIndices(
@@ -353,8 +410,9 @@ function ActiveNoteReadingLens({
   const canLabel = canLabelMeaning({ labelsAllowed, engineRoomReady, labeller, modelInstalled });
   const canLabelRoles = labelsAllowed && rolesReady;
   const localReady = labeller === "local" && modelInstalled;
+  const writerRun = Boolean(agent.conversation?.runId) && !agent.companionChecking;
   const canCheck =
-    !agent.conversation?.runId &&
+    !writerRun &&
     !agent.pendingQuestion &&
     typeof agent.send === "function";
 
@@ -430,7 +488,18 @@ function ActiveNoteReadingLens({
         const { place, sentence } = current.line;
         const line =
           lines.sentences[place]?.sentence.text === sentence
-            ? labelledLine(doc, lines, place, ratedLine(noteId, lines, place, roleMarkWithin(standing, current.from, current.to)))
+            ? labelledLine(
+                doc,
+                lines,
+                place,
+                ratedLine(
+                  noteId,
+                  lines,
+                  place,
+                  roleMarkWithin(standing, current.from, current.to),
+                  riskMarkWithin(standing, current.from, current.to),
+                ),
+              )
             : current.line;
         return describedNow(current, marks, line);
       });
@@ -558,17 +627,32 @@ function ActiveNoteReadingLens({
       const { block, sentence } = lines.sentences[place];
       const from = posFor(blocks[block], sentence.start);
       const to = posFor(blocks[block], sentence.end);
-      const standing = roleMarkWithin(standingLensRoles(editor.state), from, to);
-      const line = labelledLine(doc, lines, place, ratedLine(noteId, lines, place, standing));
+      const standingMarks = standingLensRoles(editor.state);
+      const standing = roleMarkWithin(standingMarks, from, to);
+      const standingRisk = riskMarkWithin(standingMarks, from, to);
+      const line = labelledLine(doc, lines, place, ratedLine(noteId, lines, place, standing, standingRisk));
       const marks = readingLensKey.getState(editor.state)?.marks ?? [];
+      const riskVerdict = riskVerdictFor(line.sentence);
+      const openedOnRisk =
+        hit?.mark.kind === "risk" ||
+        (hit === null && !standing && Boolean(standingRisk) && riskVerdict === "unwanted");
+      const isMultiLineRun = hit?.mark.kind === "meaning" && (hit.mark.run ?? 0) > 1;
+      const actionFrom = isMultiLineRun ? hit.from : from;
+      const actionTo = isMultiLineRun ? hit.to : to;
+      const actionText = isMultiLineRun ? doc.textBetween(actionFrom, actionTo, " ") : line.sentence;
       setSelection(null);
       setPopover({
         mark: hit?.mark ?? null,
-        secondaryMark: hit?.mark.kind === "role" ? overlappingDetail(marks, hit) : null,
+        secondaryMark: hit?.mark.kind === "role" ? overlappingDetail(marks, hit.from, hit.to) : null,
+        openedOnRisk,
         line,
         from,
         to,
+        actionFrom,
+        actionTo,
+        actionText,
         verdict: verdictFor(line.sentence),
+        riskVerdict,
         labels: labelsFor(line.sentence),
         error: null,
         x: coords.x,
@@ -624,7 +708,14 @@ function ActiveNoteReadingLens({
       const start = posFor(blocks[block], sentence.start);
       const end = posFor(blocks[block], sentence.end);
       if (start >= to || end <= from) return;
-      picked.push(labelledLine(doc, lines, place, ratedLine(noteId, lines, place, roleMarkWithin(standing, start, end))));
+      picked.push(
+        labelledLine(
+          doc,
+          lines,
+          place,
+          ratedLine(noteId, lines, place, roleMarkWithin(standing, start, end), riskMarkWithin(standing, start, end)),
+        ),
+      );
     });
     if (!picked.length) return null;
     const head = editor.view.coordsAtPos(from);
@@ -918,6 +1009,32 @@ function ActiveNoteReadingLens({
     [agent],
   );
 
+  const handleCardAction = useCallback(
+    (target: PopoverState, action: LensCardAction) => {
+      if (editor.isDestroyed) return;
+      if (action.attachSelection === false) {
+        detachSelection(editor);
+      } else {
+        attachRange(editor, { from: target.actionFrom, to: target.actionTo });
+      }
+      const prompt = inlineAgentPrompt(editor, action.instruction, action.mode);
+      if (!agent.open) agent.focusPanel?.();
+      void agent.send(prompt, undefined, "coedit", { openRequest: leavesModeOpen(action.mode) });
+    },
+    [agent, editor],
+  );
+
+  const handleWorkThroughRisks = useCallback(() => {
+    if (editor.isDestroyed) return;
+    const risks = risksInMap(lensMap(editor.state.doc, readingLensRoleMarks(editor.state)));
+    if (!risks.length) return;
+    setPopover(null);
+    detachSelection(editor);
+    const prompt = inlineAgentPrompt(editor, workThroughRisksInstruction(risks));
+    if (!agent.open) agent.focusPanel?.();
+    void agent.send(prompt, undefined, "coedit", { openRequest: true });
+  }, [agent, editor]);
+
   const argumentMapOpen = Boolean(agent.argumentMap);
   // What every line under the selection shares, so the bar can show it pressed.
   const selectionVerdict = selection && shared(selection.lines.map((line) => verdictFor(line.sentence)));
@@ -944,6 +1061,8 @@ function ActiveNoteReadingLens({
         rolesReady={rolesReady}
         rolesLoading={canLabelRoles && roleEligibility === "ok" && rolesPass === null && !rolesError}
         localReady={localReady}
+        canWorkThroughRisks={canCheck}
+        onWorkThroughRisks={handleWorkThroughRisks}
         onEnableLabels={handleEnableLabels}
       />
       {!argumentMapOpen && (
@@ -953,7 +1072,13 @@ function ActiveNoteReadingLens({
             scrollContainerRef={scrollContainerRef}
             onMarkClick={handleMarkClick}
           />
-          <LensMap editor={editor} scrollContainerRef={scrollContainerRef} onOpen={handleMapOpen} />
+          <LensMap
+            editor={editor}
+            scrollContainerRef={scrollContainerRef}
+            onOpen={handleMapOpen}
+            canAct={canCheck}
+            onWorkThroughRisks={handleWorkThroughRisks}
+          />
         </>
       )}
       {popover && (
@@ -962,14 +1087,24 @@ function ActiveNoteReadingLens({
           secondaryMark={popover.secondaryMark}
           sentenceText={popover.line.sentence}
           lensMarked={Boolean(popover.line.lens?.role)}
+          lensRiskMarked={(popover.line.lens?.riskAgreeing ?? 0) >= 2}
           verdict={popover.verdict}
+          riskVerdict={popover.riskVerdict}
           labels={popover.labels}
           error={popover.error}
           x={popover.x}
           y={popover.y}
           canCheck={canCheck}
           onCheck={handleCheck}
+          actions={cardActions({
+            mark: popover.mark,
+            secondaryMark: popover.secondaryMark,
+            passageText: popover.actionText,
+            place: popover.line.place,
+          })}
+          onAction={(action) => handleCardAction(popover, action)}
           onRate={(verdict) => savePopover(popover, (lines) => recordLines(lines, verdict))}
+          onRateRisk={(verdict) => savePopover(popover, (lines) => recordRisk(lines, verdict))}
           onLabel={(change) => savePopover(popover, (lines) => recordLabels(lines, change))}
           onClose={handleClosePopover}
         />

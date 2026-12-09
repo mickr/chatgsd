@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
+import { workThroughRisksLabel } from "../../lib/agent/lens/actions";
 import { LENS_GUIDE } from "../../lib/agent/lens/guide";
 import { lensMap, type MapFinding, type MapSection } from "../../lib/agent/lens/map";
 import { LensGlyph } from "../agent/lens/LensGlyph";
@@ -101,10 +102,14 @@ export function LensMap({
   editor,
   scrollContainerRef,
   onOpen,
+  canAct = true,
+  onWorkThroughRisks,
 }: {
   editor: Editor;
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   onOpen?: (finding: MapFinding) => void;
+  canAct?: boolean;
+  onWorkThroughRisks?: () => void;
 }) {
   const [sections, setSections] = useState<MapSection[]>([]);
   const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -144,6 +149,7 @@ export function LensMap({
   useEffect(() => () => cancelPendingOpenRef.current?.(), []);
 
   const findings = sections.flatMap((section) => section.findings);
+  const riskCount = findings.filter((finding) => finding.kinds.includes("risk")).length;
   const width = RAIL_WIDTH + (collapsed ? 0 : OUTLINE_WIDTH + GAP);
 
   useLayoutEffect(() => {
@@ -255,6 +261,18 @@ export function LensMap({
         <aside className="lens-map" aria-label="Map of the note" style={{ width, right: WINDOW_MARGIN }}>
           {!collapsed && (
             <nav className="lens-map-outline" aria-label="Outline" style={{ width: OUTLINE_WIDTH }}>
+              {riskCount > 0 && onWorkThroughRisks && (
+                <button
+                  type="button"
+                  className="lens-map-action lens-tone-caution"
+                  disabled={!canAct}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={onWorkThroughRisks}
+                >
+                  <LensGlyph kind="risk" />
+                  <span>{workThroughRisksLabel(riskCount)}</span>
+                </button>
+              )}
               <ol className="lens-map-list">
                 {sections.map(({ heading, findings: under }) => (
                   <li key={heading ? `h:${heading.pos}` : "top"} className="lens-map-section">
