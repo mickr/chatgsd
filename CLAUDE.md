@@ -10,13 +10,14 @@ ChatGSD is a markdown notes app you co-edit with ChatGPT, forked from [Scratch](
 npm run dev          # Start Vite dev server only
 npm run build        # Build frontend (tsc + vite)
 npm test             # Frontend unit tests (Vitest, jsdom)
+npm run check        # Everything CI runs: build, tests, repo rules, clippy
 npm run tauri dev    # Run full app in development mode
 npm run tauri build  # Build production app
 ```
 
 ## CI
 
-Runs on every push to `main` and on PRs. Validates frontend build (`tsc` + Vite), frontend unit tests (`npm test`), and Rust compilation (`cargo check` + `cargo clippy`) on an Ubuntu runner.
+Runs on every push to `main` and on PRs, on an Ubuntu runner: frontend build (`tsc` + Vite), frontend unit tests, repo rules (`scripts/check-rules.mjs`), and `cargo clippy -D warnings`. `npm run check` runs the same scripts locally; run it before pushing.
 
 ## Key Patterns
 

@@ -1,0 +1,13 @@
+{
+  "theme-color": {
+    "src/App.css": 55,
+    "src/components/agent/ArgumentMapOverlay.css": 7,
+    "src/components/agent/ContextCenter.css": 2,
+    "src/components/agent/ModelPicker.css": 33,
+    "src/components/agent/SentimentMeter.css": 1,
+    "src/components/agent/WritingOfferCard.css": 11,
+    "src/components/agent/ui/ExternalSource.css": 26,
+    "src/components/agent/ui/NoteView.css": 20
+  },
+  "markdown-serialize": {}
+}

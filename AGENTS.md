@@ -43,3 +43,22 @@ responses. Judge whether the agent feels present, fast, and helpful, whether its
 clearly identifies the relevant passage, and whether the writer can keep working
 without interruption. Screenshots and isolated fixtures alone cannot establish
 how the movement feels.
+
+## Rules and what enforces them
+
+When the operator corrects an agent, fix the mistake and add its rule here. A
+rule with nothing enforcing it that is broken again gets an enforcer in the same
+change. `npm run check` runs every check CI runs.
+
+| Rule | Enforced by |
+| --- | --- |
+| Colours come from theme tokens (`--color-*` in `src/App.css`, set per preset by `ThemeContext.tsx`), never literals. Shadows may use black. | `npm run check:rules` (`theme-color`): fails when a CSS file adds a literal colour beyond `scripts/check-rules.baseline.json` |
+| Markdown leaves a doc only through `serializeDocument` or `serializeMarkdownJson` (`src/lib/agent/documentTools.ts`). | `npm run check:rules` (`markdown-serialize`) |
+| Reading lens colours are defined once at `:root`/`.dark`, so a new lens surface inherits them. | Architecture: no per-surface selector list to extend |
+| Run what CI runs before pushing; clippy is `-D warnings`. | `npm run check` is the same scripts CI runs |
+| Commit only your own lines; other agents share this worktree. | The harness's selective `commit` tool. The repo can't see authorship. |
+
+An exception sits on the offending line as
+`/* rule-exception: <rule> | <reason> | expires YYYY-MM-DD | approved by <name> */`;
+an expired or incomplete one fails. Lower a baseline with
+`node scripts/check-rules.mjs --update` after a cleanup, never to admit new code.

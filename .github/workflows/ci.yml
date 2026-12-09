@@ -90,10 +90,9 @@ jobs:
       - name: Test frontend
         run: npm test
 
-      - name: Cargo check
-        working-directory: src-tauri
-        run: cargo check
+      # The same scripts `npm run check` runs locally.
+      - name: Repo rules
+        run: npm run check:rules
 
       - name: Cargo clippy
-        working-directory: src-tauri
-        run: cargo clippy -- -D warnings
+        run: npm run check:rust

@@ -8,6 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "check:rules": "node scripts/check-rules.mjs",
+    "check:rust": "cd src-tauri && cargo clippy -- -D warnings",
+    "check": "npm run build && npm test && npm run check:rules && npm run check:rust",
     "tauri": "tauri"
   },
   "dependencies": {
