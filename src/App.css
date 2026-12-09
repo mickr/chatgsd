@@ -1708,12 +1708,9 @@ table.not-prose th {
 /* Reading lens marks in the note editor (ProseMirror inline decorations) and left-margin gutter.
    Shared custom properties keep underline, role tint, and gutter label colours in lockstep.
    Order sets cascade precedence when marks overlap:
-   meaning underlines and role background tints layer together, beneath backing found < unknown < missing. */
-.ProseMirror,
-.lens-gutter,
-.lens-card,
-.lens-selection-bar,
-.lens-guide {
+   meaning underlines and role background tints layer together, beneath backing found < unknown < missing.
+   Defined at the root so every lens surface (marks, gutter, cards, guide, selection bar) inherits them. */
+:root {
   --lens-color-fact: var(--color-syntax-number);
   --lens-color-claim: var(--color-syntax-function);
   --lens-color-action: var(--color-syntax-type);
@@ -1733,11 +1730,7 @@ table.not-prose th {
   --lens-role-tint-key-fact-dotted: 4.5%;
   --lens-role-tint-picked: 9%;
 }
-.dark .ProseMirror,
-.dark .lens-gutter,
-.dark .lens-card,
-.dark .lens-selection-bar,
-.dark .lens-guide {
+.dark {
   --lens-color-role-main: #f5b841;
   --lens-color-role-cornerstone: #4fd1c5;
   --lens-color-role-key-fact: #8bb4e0;
