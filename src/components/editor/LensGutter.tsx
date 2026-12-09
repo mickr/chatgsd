@@ -87,7 +87,8 @@ interface LineBucket {
   hasUnknown: boolean;
 }
 
-function pageZoom(): number {
+/** The interface zoom on the root (ThemeContext). Client rects are zoomed; scroll offsets and styles aren't. */
+export function pageZoom(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
 }
 

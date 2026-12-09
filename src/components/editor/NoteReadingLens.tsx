@@ -29,6 +29,7 @@ import {
   MIN_REPLY_SENTENCES,
   pickVocabulary,
 } from "../../lib/agent/lens/meaning";
+import type { MapFinding } from "../../lib/agent/lens/map";
 import { noteLines, placeAt, ratedLine, type NoteLines } from "../../lib/agent/lens/roles";
 import type { LensLabel, LensMark, LensRole, WriterLabel } from "../../lib/agent/lens/types";
 import {
@@ -40,6 +41,7 @@ import { LensSelectionBar } from "../agent/lens/LensSelectionBar";
 import { EyeIcon } from "../icons";
 import { IconButton, Tooltip } from "../ui";
 import { LensGutter } from "./LensGutter";
+import { LensMap } from "./LensMap";
 import { NoteLensPopover } from "./NoteLensPopover";
 import {
   createReadingLensPlugin,
@@ -894,6 +896,19 @@ function ActiveNoteReadingLens({
 
   const handleClosePopover = useCallback(() => setPopover(null), []);
 
+  const handleMapOpen = useCallback(
+    (finding: MapFinding) => {
+      if (editor.isDestroyed) return;
+      const hit = readingLensRoleMarks(editor.state)
+        .filter((entry) => entry.from === finding.from && entry.to === finding.to)
+        .sort((a, b) => markRank(b.mark) - markRank(a.mark))[0];
+      if (!hit) return;
+      const { left, bottom } = editor.view.coordsAtPos(finding.from);
+      openPopover(finding.from, hit, { x: left, y: bottom });
+    },
+    [editor, openPopover],
+  );
+
   const handleCheck = useCallback(
     (sentenceText: string) => {
       const message = `Check this against a source: ${sentenceText}`;
@@ -932,11 +947,14 @@ function ActiveNoteReadingLens({
         onEnableLabels={handleEnableLabels}
       />
       {!argumentMapOpen && (
-        <LensGutter
-          editor={editor}
-          scrollContainerRef={scrollContainerRef}
-          onMarkClick={handleMarkClick}
-        />
+        <>
+          <LensGutter
+            editor={editor}
+            scrollContainerRef={scrollContainerRef}
+            onMarkClick={handleMarkClick}
+          />
+          <LensMap editor={editor} scrollContainerRef={scrollContainerRef} onOpen={handleMapOpen} />
+        </>
       )}
       {popover && (
         <NoteLensPopover
