@@ -5,8 +5,12 @@ import { formatLensError, inTurn, resetGatewayQueue } from "./queue";
 import type { LensBlock, LensHeading, LensMark, LensModelRole, LensSentence } from "./types";
 
 export const MIN_ROLE_SENTENCES = 5;
-export const MAX_ROLE_SENTENCES = 150;
+export const ROLE_WINDOW_SENTENCES = 400;
+export const MAX_ROLE_SENTENCES = 2400;
+const MIN_HEADING_WINDOW = 200;
+const MIN_TAIL_SENTENCES = 40;
 const MAX_CACHE_ENTRIES = 64;
+const MAX_WINDOW_CACHE_ENTRIES = 128;
 /** The importance filter applies to notes that are mostly list lines. */
 const NOTES_LIST_SHARE = 0.5;
 
@@ -36,6 +40,12 @@ export interface IndexedSentence {
   sentence: LensSentence;
 }
 
+export interface RoleWindow {
+  start: number;
+  end: number;
+  headings: readonly LensHeading[];
+}
+
 /** A note as the roles call sees it. */
 export interface NoteLines {
   /** Every sentence in the order the call sends them: a line's place is its index here. */
@@ -47,10 +57,14 @@ export interface NoteLines {
 }
 
 const cache = new Map<string, LensRoled[]>();
+const windowCache = new Map<string, LensRoled[]>();
+
+const EMPTY_ROLED: LensRoled = { role: null, agreeing: 0, dropped: false, riskAgreeing: 0 };
 
 /** Clears the session whole-note role cache (intended for tests). */
 export function clearRolesCache(): void {
   cache.clear();
+  windowCache.clear();
   resetGatewayQueue();
 }
 
@@ -86,14 +100,155 @@ function cacheKey(sentences: readonly string[], notes: boolean, headings: readon
   return JSON.stringify([notes, headings, sentences]);
 }
 
-function remember(key: string, results: LensRoled[]): void {
-  if (cache.has(key)) {
-    cache.delete(key);
-  } else if (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+function windowCacheKey(
+  sentences: readonly string[],
+  notes: boolean,
+  headings: readonly LensHeading[],
+  offset: number,
+  size: number,
+): string {
+  return JSON.stringify([notes, notes ? [offset, size] : null, headings, sentences]);
+}
+
+function rememberIn(store: Map<string, LensRoled[]>, limit: number, key: string, results: LensRoled[]): void {
+  if (store.has(key)) {
+    store.delete(key);
+  } else if (store.size >= limit) {
+    const oldest = store.keys().next().value;
+    if (oldest !== undefined) store.delete(oldest);
   }
-  cache.set(key, results);
+  store.set(key, results);
+}
+
+function normalizeWindowResults(results: readonly LensRoled[] | undefined, length: number): LensRoled[] {
+  return Array.from({ length }, (_, i) => results?.[i] ?? EMPTY_ROLED);
+}
+
+function headingsForWindow(
+  headings: readonly LensHeading[],
+  start: number,
+  end: number,
+  isLast: boolean,
+): readonly LensHeading[] {
+  if (start === 0 && isLast) return headings;
+
+  const ancestors: LensHeading[] = [];
+  for (const heading of headings) {
+    if (heading.before >= start) break;
+    while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= heading.level) {
+      ancestors.pop();
+    }
+    ancestors.push(heading);
+  }
+  for (const heading of headings) {
+    if (heading.before < start) continue;
+    if (heading.before > start) break;
+    while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= heading.level) {
+      ancestors.pop();
+    }
+  }
+
+  const inside: LensHeading[] = [];
+  for (const heading of headings) {
+    if (heading.before < start) continue;
+    if (isLast ? heading.before > end : heading.before >= end) break;
+    inside.push({ before: heading.before - start, level: heading.level, text: heading.text });
+  }
+
+  return [
+    ...ancestors.map((heading) => ({ before: 0, level: heading.level, text: heading.text })),
+    ...inside,
+  ];
+}
+
+/**
+ * Splits a note's sentence range into windows of at most `ROLE_WINDOW_SENTENCES`.
+ * Notes up to `ROLE_WINDOW_SENTENCES` stay in one whole-note window; longer notes
+ * snap cuts to the outermost section heading in `[start + 200, maxEnd]` and carry
+ * active parent headings into the next window for structural context.
+ */
+export function roleWindows(sentenceCount: number, headings: readonly LensHeading[] = []): RoleWindow[] {
+  if (sentenceCount <= ROLE_WINDOW_SENTENCES) {
+    return [{ start: 0, end: sentenceCount, headings }];
+  }
+
+  const ranges: Array<{ start: number; end: number }> = [];
+  let start = 0;
+  while (sentenceCount - start > ROLE_WINDOW_SENTENCES) {
+    const remaining = sentenceCount - start;
+    const maxEnd = start + Math.min(ROLE_WINDOW_SENTENCES, remaining - MIN_TAIL_SENTENCES);
+    const minEnd = start + Math.min(MIN_HEADING_WINDOW, maxEnd - start);
+
+    const levelByCut = new Map<number, number>();
+    for (const heading of headings) {
+      if (heading.before < minEnd) continue;
+      if (heading.before > maxEnd) break;
+      const existing = levelByCut.get(heading.before);
+      if (existing === undefined || heading.level < existing) {
+        levelByCut.set(heading.before, heading.level);
+      }
+    }
+
+    let cut: number | null = null;
+    let bestLevel = Infinity;
+    for (const [before, level] of levelByCut) {
+      if (level < bestLevel || (level === bestLevel && (cut === null || before > cut))) {
+        bestLevel = level;
+        cut = before;
+      }
+    }
+
+    const end = cut ?? maxEnd;
+    ranges.push({ start, end });
+    start = end;
+  }
+  ranges.push({ start, end: sentenceCount });
+
+  return ranges.map((range, index) => ({
+    start: range.start,
+    end: range.end,
+    headings: headingsForWindow(headings, range.start, range.end, index === ranges.length - 1),
+  }));
+}
+
+function reconcileWindowRoles(results: readonly LensRoled[]): LensRoled[] {
+  let bestIndex = -1;
+  let bestAgreeing = -1;
+  for (let i = 0; i < results.length; i++) {
+    const item = results[i];
+    if (!item.dropped && item.role === "main" && item.agreeing > bestAgreeing) {
+      bestAgreeing = item.agreeing;
+      bestIndex = i;
+    }
+  }
+  return results.map((item, i) =>
+    !item.dropped && item.role === "main" && i !== bestIndex
+      ? { ...item, role: "cornerstone" }
+      : item,
+  );
+}
+
+function resolveCachedRoles(
+  texts: readonly string[],
+  notes: boolean,
+  headings: readonly LensHeading[],
+): LensRoled[] | null {
+  const key = cacheKey(texts, notes, headings);
+  const existing = cache.get(key);
+  if (existing) return existing;
+
+  const windows = roleWindows(texts.length, headings);
+  const parts: LensRoled[][] = [];
+  for (const window of windows) {
+    const slice = texts.slice(window.start, window.end);
+    const cached = windowCache.get(windowCacheKey(slice, notes, window.headings, window.start, texts.length));
+    if (!cached) return null;
+    parts.push(cached);
+  }
+
+  const combined = windows.length === 1 ? parts[0] : reconcileWindowRoles(parts.flat());
+  rememberIn(cache, MAX_CACHE_ENTRIES, key, combined);
+  return combined;
 }
 
 function marksFromRoles(
@@ -103,12 +258,13 @@ function marksFromRoles(
   const marks: LensMark[] = [];
   for (let i = 0; i < entries.length; i++) {
     const { block, sentence } = entries[i];
-    const drawn = lensDraws(results[i]);
+    const item = results[i];
+    const drawn = lensDraws(item);
     if (drawn) marks.push({ kind: "role", block, start: sentence.start, end: sentence.end, ...drawn });
-    if (results[i].riskAgreeing >= 2) {
+    if ((item?.riskAgreeing ?? 0) >= 2) {
       marks.push({
         kind: "risk", block, start: sentence.start, end: sentence.end,
-        certainty: results[i].riskAgreeing === 3 ? "solid" : "dotted",
+        certainty: item.riskAgreeing === 3 ? "solid" : "dotted",
       });
     }
   }
@@ -130,14 +286,18 @@ export function roleEligibility(blocks: readonly LensBlock[]): RoleEligibility {
 export function hasCachedRoles(blocks: readonly LensBlock[], headings: readonly LensHeading[] = []): boolean {
   if (roleEligibility(blocks) !== "ok") return false;
   const texts = collectSentences(blocks).map((entry) => entry.sentence.text);
-  return cache.has(cacheKey(texts, isListNote(blocks), headings));
+  return resolveCachedRoles(texts, isListNote(blocks), headings) !== null;
 }
 
 /** Builds the lens's role marks synchronously from a cached whole-note result without calling the backend. */
 export function cachedRoleMarks(blocks: readonly LensBlock[], headings: readonly LensHeading[] = []): LensMark[] {
   const entries = collectSentences(blocks);
   if (entries.length < MIN_ROLE_SENTENCES || entries.length > MAX_ROLE_SENTENCES) return [];
-  const cached = cache.get(cacheKey(entries.map((entry) => entry.sentence.text), isListNote(blocks), headings));
+  const cached = resolveCachedRoles(
+    entries.map((entry) => entry.sentence.text),
+    isListNote(blocks),
+    headings,
+  );
   if (!cached) return [];
   return marksFromRoles(entries, cached);
 }
@@ -148,7 +308,7 @@ export function noteLines(blocks: readonly LensBlock[], headings: readonly LensH
   const listed = isListNote(blocks);
   const results =
     roleEligibility(blocks) === "ok"
-      ? cache.get(cacheKey(sentences.map((entry) => entry.sentence.text), listed, headings)) ?? null
+      ? resolveCachedRoles(sentences.map((entry) => entry.sentence.text), listed, headings)
       : null;
   return { sentences, listed, results };
 }
@@ -203,11 +363,12 @@ export function ratedLine(
 }
 
 /**
- * Labels whole-note structural roles (main point, cornerstone, key fact) in one
- * gateway call through the shared one-at-a-time queue, cached for the session
- * by the exact list of sentences and whether the note is mostly list lines.
- * Notes outside 5..150 sentences are not sent. The marks are the lens's own,
- * before the writer's verdicts.
+ * Labels whole-note structural roles (main point, cornerstone, key fact) and
+ * risks through the shared one-at-a-time queue. Notes up to
+ * `ROLE_WINDOW_SENTENCES` go in one call; longer notes up to
+ * `MAX_ROLE_SENTENCES` run across section-aligned windows cached independently,
+ * keeping one main point across the note and demoting other section mains to
+ * cornerstones. The marks are the lens's own, before the writer's verdicts.
  */
 export async function labelRoles(
   blocks: readonly LensBlock[],
@@ -218,21 +379,33 @@ export async function labelRoles(
   const texts = entries.map((entry) => entry.sentence.text);
   const notes = isListNote(blocks);
   const headings = options?.headings ?? [];
-  const key = cacheKey(texts, notes, headings);
 
-  const existing = cache.get(key);
+  const existing = resolveCachedRoles(texts, notes, headings);
   if (existing) return marksFromRoles(entries, existing);
   if (options?.signal?.aborted) return [];
 
+  const windows = roleWindows(texts.length, headings);
   let errorMessage: string | null = null;
-  try {
-    await inTurn(async () => {
-      if (options?.signal?.aborted || cache.has(key)) return;
-      const results = await invoke<LensRoled[]>("lens_roles", { sentences: texts, headings, notes });
-      remember(key, results);
-    });
-  } catch (error) {
-    errorMessage = formatLensError(error);
+  for (const window of windows) {
+    if (options?.signal?.aborted) return [];
+    const slice = texts.slice(window.start, window.end);
+    const wKey = windowCacheKey(slice, notes, window.headings, window.start, texts.length);
+    if (windowCache.has(wKey)) continue;
+
+    try {
+      await inTurn(async () => {
+        if (options?.signal?.aborted || windowCache.has(wKey)) return;
+        const payload =
+          windows.length === 1
+            ? { sentences: slice, headings: window.headings, notes }
+            : { sentences: slice, headings: window.headings, notes, offset: window.start, size: texts.length };
+        const results = await invoke<LensRoled[]>("lens_roles", payload);
+        rememberIn(windowCache, MAX_WINDOW_CACHE_ENTRIES, wKey, normalizeWindowResults(results, slice.length));
+      });
+    } catch (error) {
+      errorMessage = formatLensError(error);
+      break;
+    }
   }
 
   if (options?.signal?.aborted) return [];
@@ -241,6 +414,6 @@ export async function labelRoles(
     return [];
   }
 
-  const cached = cache.get(key);
+  const cached = resolveCachedRoles(texts, notes, headings);
   return cached ? marksFromRoles(entries, cached) : [];
 }

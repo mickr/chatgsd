@@ -267,7 +267,7 @@ describe("LensSummary states", () => {
     });
     expect(container.textContent).toContain("2 claims");
     expect(container.textContent).toContain(
-      "Too long to find main ideas and risks (over 150 sentences).",
+      "Too long to find main ideas and risks (over 2,400 sentences).",
     );
   });
 

@@ -1,4 +1,4 @@
-use super::{filter_roles, parse_roles_reply, vote_roles, LensRoled, PROMPT_ROLES};
+use super::{filter_roles_at, parse_roles_reply, vote_roles, LensRoled, PROMPT_ROLES};
 use crate::agent::codex::classifier;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 const SYSTEM: &str = include_str!("../../../../evals/reading-lens/autoresearch/main-risk-prompt.txt");
+const MAX_INPUT_SENTENCE_UTF16: usize = 8_000;
+const MAX_VISIBLE_SENTENCE_UTF16: usize = 2_400;
+const MAX_HEADINGS: usize = 1_000;
 const SPACE: &str = r"[\t\n\r\x0b\x0c \u{00a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("{SPACE}+")).unwrap());
 static CITATIONS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"{SPACE}*\[[0-9]+\]")).unwrap());
@@ -25,15 +28,32 @@ pub struct Reading {
     pub risk_agreeing: u8,
 }
 
-fn visible(sentences: &[String]) -> Result<Vec<String>, String> {
-    if sentences.iter().any(|s| s.encode_utf16().count() > 600) {
-        return Err("A sentence is too long for main-idea and risk classification (over 600 characters).".into());
+fn clip_utf16(text: &str, max_units: usize) -> &str {
+    let mut units = 0;
+    for (idx, ch) in text.char_indices() {
+        let next = units + ch.len_utf16();
+        if next > max_units {
+            return text[..idx].trim_end();
+        }
+        units = next;
     }
-    Ok(sentences.iter().map(|s| CITATIONS.replace_all(s, "").trim().to_owned()).collect())
+    text
+}
+
+fn visible(sentences: &[String]) -> Result<Vec<String>, String> {
+    if sentences.iter().any(|s| s.encode_utf16().count() > MAX_INPUT_SENTENCE_UTF16) {
+        return Err(format!(
+            "A sentence is too long for main-idea and risk classification (over {MAX_INPUT_SENTENCE_UTF16} characters)."
+        ));
+    }
+    Ok(sentences
+        .iter()
+        .map(|s| clip_utf16(CITATIONS.replace_all(s, "").trim(), MAX_VISIBLE_SENTENCE_UTF16).to_owned())
+        .collect())
 }
 
 fn document(sentences: &[String], headings: &[Heading]) -> Result<String, String> {
-    if headings.len() > 500 || headings.iter().any(|h| h.before > sentences.len() || !(1..=6).contains(&h.level) || h.text.len() > 2400)
+    if headings.len() > MAX_HEADINGS || headings.iter().any(|h| h.before > sentences.len() || !(1..=6).contains(&h.level) || h.text.len() > 2400)
         || headings.windows(2).any(|pair| pair[0].before > pair[1].before) {
         return Err("The note's heading context is invalid or too large.".into());
     }
@@ -76,13 +96,20 @@ fn parse(reply: &str, sentences: &[String]) -> Option<(Vec<Option<String>>, Vec<
     Some((roles, risks))
 }
 
-fn settle(replies: &[String; 3], sentences: &[String], visible: &[String], notes: bool) -> Result<Vec<Reading>, String> {
+fn settle_at(
+    replies: &[String; 3],
+    sentences: &[String],
+    visible: &[String],
+    offset: usize,
+    size: usize,
+    notes: bool,
+) -> Result<Vec<Reading>, String> {
     let parsed: Vec<_> = replies.iter().map(|reply| parse(reply, visible)
         .ok_or_else(|| "The classifier returned unreadable main ideas or risk checks.".to_owned()))
         .collect::<Result<_, _>>()?;
     let roles: Vec<_> = parsed.iter().map(|(roles, _)| roles.clone()).collect();
     // The evaluated filter uses an unnamed reader, including list-shaped documents.
-    let mut voted = filter_roles(vote_roles(&roles, sentences.len()), sentences, notes, "");
+    let mut voted = filter_roles_at(vote_roles(&roles, sentences.len()), sentences, offset, size, notes, "");
     let best = voted.iter().enumerate().filter(|(_, r)| !r.dropped && r.role.as_deref() == Some("main"))
         .max_by(|(a, left), (b, right)| left.agreeing.cmp(&right.agreeing).then_with(|| b.cmp(a)))
         .map(|(i, _)| i);
@@ -98,7 +125,19 @@ fn settle(replies: &[String; 3], sentences: &[String], visible: &[String], notes
     }).collect())
 }
 
-pub(super) async fn run(app: &tauri::AppHandle, sentences: &[String], headings: &[Heading], notes: bool) -> Result<Vec<Reading>, String> {
+#[cfg(test)]
+fn settle(replies: &[String; 3], sentences: &[String], visible: &[String], notes: bool) -> Result<Vec<Reading>, String> {
+    settle_at(replies, sentences, visible, 0, sentences.len(), notes)
+}
+
+pub(super) async fn run(
+    app: &tauri::AppHandle,
+    sentences: &[String],
+    headings: &[Heading],
+    notes: bool,
+    offset: usize,
+    size: usize,
+) -> Result<Vec<Reading>, String> {
     let visible = visible(sentences)?;
     let document = document(&visible, headings)?;
     let (a, b, c) = tokio::try_join!(
@@ -106,7 +145,7 @@ pub(super) async fn run(app: &tauri::AppHandle, sentences: &[String], headings: 
         classifier::complete(app, SYSTEM.trim(), &document),
         classifier::complete(app, SYSTEM.trim(), &document),
     )?;
-    settle(&[a, b, c], sentences, &visible, notes)
+    settle_at(&[a, b, c], sentences, &visible, offset, size, notes)
 }
 
 #[cfg(test)]
@@ -119,7 +158,10 @@ mod tests {
         let headings = [Heading { before: 0, level: 2, text: "Chosen\tapproach".into() }, Heading { before: 1, level: 2, text: "Remaining questions".into() }];
         assert_eq!(document(&sentences, &headings).unwrap(), "Document:\n## Chosen approach\n1. The service keeps\na second copy of each record.\n## Remaining questions");
         assert!(document(&sentences, &[Heading { before: 2, level: 1, text: "Outside".into() }]).is_err());
-        assert!(visible(&["x".repeat(601)]).is_err());
+        assert_eq!(visible(&["x".repeat(900)]).unwrap()[0].len(), 900);
+        assert_eq!(visible(&["x".repeat(3_000)]).unwrap()[0].len(), MAX_VISIBLE_SENTENCE_UTF16);
+        assert!(visible(&["😀".repeat(2_000)]).unwrap()[0].encode_utf16().count() <= MAX_VISIBLE_SENTENCE_UTF16);
+        assert!(visible(&["x".repeat(MAX_INPUT_SENTENCE_UTF16 + 1)]).is_err());
     }
 
     #[test]

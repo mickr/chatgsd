@@ -10,7 +10,8 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 const MAX_SENTENCES: usize = 12;
-const MAX_ROLE_SENTENCES: usize = 150;
+pub(super) const MAX_ROLE_SENTENCES: usize = 2_400;
+const MAX_ROLE_WINDOW_SENTENCES: usize = 400;
 const MAX_MAIN_SENTENCES: usize = 2;
 const MAX_SENTENCE_CHARS: usize = 600;
 const CONTEXT_SENTENCES: usize = 4;
@@ -504,16 +505,28 @@ fn vote_roles(runs: &[Vec<Option<String>>], count: usize) -> Vec<LensRoled> {
 }
 
 /// On notes from a meeting, marks each line the vote gave a role that the
-/// filter turns down. Prose notes are never filtered.
-fn filter_roles(mut roled: Vec<LensRoled>, sentences: &[String], notes: bool, reader: &str) -> Vec<LensRoled> {
+/// filter turns down, using the line's place in the whole note (`offset + i` of
+/// `size`). Prose notes are never filtered.
+fn filter_roles_at(
+    mut roled: Vec<LensRoled>,
+    sentences: &[String],
+    offset: usize,
+    size: usize,
+    notes: bool,
+    reader: &str,
+) -> Vec<LensRoled> {
     if !notes {
         return roled;
     }
-    let size = sentences.len();
-    for (place, (line, sentence)) in roled.iter_mut().zip(sentences).enumerate() {
-        line.dropped = line.role.is_some() && !lens_filter::keeps(sentence, place, size, reader);
+    for (i, (line, sentence)) in roled.iter_mut().zip(sentences).enumerate() {
+        line.dropped = line.role.is_some() && !lens_filter::keeps(sentence, offset + i, size, reader);
     }
     roled
+}
+
+#[cfg(test)]
+fn filter_roles(roled: Vec<LensRoled>, sentences: &[String], notes: bool, reader: &str) -> Vec<LensRoled> {
+    filter_roles_at(roled, sentences, 0, sentences.len(), notes, reader)
 }
 
 enum PassOutcome {
@@ -623,12 +636,20 @@ fn validate_request(
     Ok((vocabulary, labeller))
 }
 
-fn validate_roles_request(sentences: &[String]) -> Result<(), String> {
-    if sentences.len() > MAX_ROLE_SENTENCES {
+fn validate_roles_request(sentences: &[String], offset: usize, size: usize) -> Result<(), String> {
+    if sentences.len() > MAX_ROLE_WINDOW_SENTENCES {
         return Err(format!(
-            "Too many sentences for whole-note roles (got {}, max {MAX_ROLE_SENTENCES}).",
+            "Too many sentences for one whole-note roles pass (got {}, max {MAX_ROLE_WINDOW_SENTENCES}).",
             sentences.len()
         ));
+    }
+    if size > MAX_ROLE_SENTENCES {
+        return Err(format!(
+            "Too many sentences for whole-note roles (got {size}, max {MAX_ROLE_SENTENCES}).",
+        ));
+    }
+    if offset.checked_add(sentences.len()).is_none_or(|end| end > size) {
+        return Err("The role window exceeds the note's sentence count.".into());
     }
     Ok(())
 }
@@ -735,12 +756,16 @@ pub async fn lens_roles(
     sentences: Vec<String>,
     headings: Vec<reading::Heading>,
     notes: bool,
+    offset: Option<usize>,
+    size: Option<usize>,
 ) -> Result<Vec<reading::Reading>, String> {
-    validate_roles_request(&sentences)?;
+    let offset = offset.unwrap_or(0);
+    let size = size.unwrap_or_else(|| offset.saturating_add(sentences.len()));
+    validate_roles_request(&sentences, offset, size)?;
     if sentences.is_empty() {
         return Ok(Vec::new());
     }
-    reading::run(&app, &sentences, &headings, notes).await
+    reading::run(&app, &sentences, &headings, notes, offset, size).await
 }
 
 #[cfg(test)]
@@ -1276,9 +1301,28 @@ mod tests {
     }
 
     #[test]
-    fn roles_rejects_over_150_sentences() {
-        let too_many: Vec<String> = (0..151).map(|i| format!("Sentence number {i} here.")).collect();
-        assert!(validate_roles_request(&too_many).is_err());
-        assert!(validate_roles_request(&too_many[..150]).is_ok());
+    fn roles_validates_window_and_whole_note_bounds_and_global_filter_offsets() {
+        let sentences: Vec<String> = (0..401).map(|i| format!("Sentence number {i} here.")).collect();
+        assert!(validate_roles_request(&sentences[..400], 0, 400).is_ok());
+        assert!(validate_roles_request(&sentences[..400], 400, 2_400).is_ok());
+        assert!(validate_roles_request(&sentences, 0, 401).is_err(), "window over 400 rejected");
+        assert!(validate_roles_request(&sentences[..400], 0, 2_401).is_err(), "note over 2,400 rejected");
+        assert!(validate_roles_request(&sentences[..200], 300, 400).is_err(), "window past note end rejected");
+
+        let parsed: Value = serde_json::from_str(include_str!("lens_filter.json")).unwrap();
+        let all: Vec<String> = parsed["parity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|case| case["sentence"].as_str().unwrap().to_owned())
+            .collect();
+        let voted: Vec<LensRoled> = (0..all.len())
+            .map(|_| LensRoled { role: Some("key_fact".into()), agreeing: 2, dropped: false })
+            .collect();
+        let whole = filter_roles(voted.clone(), &all, true, "Sam Okafor");
+        let split = 12;
+        let mut windowed = filter_roles_at(voted[..split].to_vec(), &all[..split], 0, all.len(), true, "Sam Okafor");
+        windowed.extend(filter_roles_at(voted[split..].to_vec(), &all[split..], split, all.len(), true, "Sam Okafor"));
+        assert_eq!(windowed, whole, "windowed filtering with global offset and size matches whole-note filtering");
     }
 }

@@ -14,8 +14,8 @@ use tauri::Manager;
 const FILE: &str = "feedback.jsonl";
 /// Longer than any line the writer could mean to rate, short enough to keep the file small.
 const MAX_SENTENCE_CHARS: usize = 4_000;
-/// The lens reads notes of at most 150 sentences, so no rating covers more.
-const MAX_MARKED_LINES: usize = 150;
+/// The lens reads notes of at most `MAX_ROLE_SENTENCES` sentences, so no rating covers more.
+const MAX_MARKED_LINES: usize = super::lens::MAX_ROLE_SENTENCES;
 const RUNS: u8 = 3;
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

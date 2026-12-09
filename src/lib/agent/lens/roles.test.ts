@@ -7,10 +7,13 @@ import {
   hasCachedRoles,
   clearRolesCache,
   labelRoles,
+  MAX_ROLE_SENTENCES,
   noteLines,
   placeAt,
   ratedLine,
+  ROLE_WINDOW_SENTENCES,
   roleEligibility,
+  roleWindows,
   type LensRoled,
 } from "./roles";
 import type { LensBlock, LensMark, LensRole } from "./types";
@@ -46,11 +49,13 @@ beforeEach(() => {
 });
 
 describe("roleEligibility", () => {
-  it("accepts 5 to 150 sentences and rejects too_short and too_long", () => {
+  it("accepts 5 to MAX_ROLE_SENTENCES sentences and rejects too_short and too_long", () => {
     expect(roleEligibility([blockWithSentences(4, "Short")])).toBe("too_short");
     expect(roleEligibility([blockWithSentences(5, "Min")])).toBe("ok");
-    expect(roleEligibility([blockWithSentences(150, "Max")])).toBe("ok");
-    expect(roleEligibility([blockWithSentences(151, "Over")])).toBe("too_long");
+    expect(roleEligibility([blockWithSentences(151, "MediumLong")])).toBe("ok");
+    expect(roleEligibility([blockWithSentences(ROLE_WINDOW_SENTENCES, "OneWindow")])).toBe("ok");
+    expect(roleEligibility([blockWithSentences(MAX_ROLE_SENTENCES, "Max")])).toBe("ok");
+    expect(roleEligibility([blockWithSentences(MAX_ROLE_SENTENCES + 1, "Over")])).toBe("too_long");
   });
 });
 
@@ -121,11 +126,145 @@ describe("labelRoles", () => {
 
   it("never calls invoke for too_short or too_long notes", async () => {
     const shortMarks = await labelRoles([blockWithSentences(4, "Short")]);
-    const longMarks = await labelRoles([blockWithSentences(151, "Long")]);
+    const longMarks = await labelRoles([blockWithSentences(MAX_ROLE_SENTENCES + 1, "Long")]);
 
     expect(shortMarks).toEqual([]);
     expect(longMarks).toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("classifies 200-sentence notes in one whole-note call and windows notes over 400 sentences by section", async () => {
+    const medium = [blockWithSentences(200, "Medium")];
+    invoke.mockImplementationOnce(async (_cmd, args: { sentences: string[] }) =>
+      args.sentences.map((_, i) => ({
+        role: i === 4 ? "main" : null,
+        agreeing: i === 4 ? 3 : 0,
+        dropped: false,
+        riskAgreeing: i === 180 ? 3 : 0,
+      })),
+    );
+    const mediumMarks = await labelRoles(medium);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(mediumMarks).toHaveLength(2);
+
+    invoke.mockReset();
+    clearRolesCache();
+
+    const headings = [
+      { before: 0, level: 1, text: "Report" },
+      { before: 0, level: 2, text: "Background" },
+      { before: 120, level: 3, text: "Details" },
+      { before: 310, level: 2, text: "Findings" },
+      { before: 390, level: 3, text: "Subfinding" },
+      { before: 460, level: 2, text: "Conclusion" },
+    ];
+    expect(roleWindows(600, headings)).toEqual([
+      {
+        start: 0,
+        end: 310,
+        headings: [
+          { before: 0, level: 1, text: "Report" },
+          { before: 0, level: 2, text: "Background" },
+          { before: 120, level: 3, text: "Details" },
+        ],
+      },
+      {
+        start: 310,
+        end: 600,
+        headings: [
+          { before: 0, level: 1, text: "Report" },
+          { before: 0, level: 2, text: "Findings" },
+          { before: 80, level: 3, text: "Subfinding" },
+          { before: 150, level: 2, text: "Conclusion" },
+        ],
+      },
+    ]);
+
+    const part1 = blockWithSentences(310, "PartOne");
+    const part2 = blockWithSentences(290, "PartTwo");
+    invoke
+      .mockImplementationOnce(async (_cmd, args: { sentences: string[]; offset: number; size: number }) => {
+        expect(args.offset).toBe(0);
+        expect(args.size).toBe(600);
+        return args.sentences.map((_, i) => ({
+          role: i === 2 ? "main" : null,
+          agreeing: i === 2 ? 2 : 0,
+          dropped: false,
+          riskAgreeing: 0,
+        }));
+      })
+      .mockImplementationOnce(async (_cmd, args: { sentences: string[]; offset: number; size: number }) => {
+        expect(args.offset).toBe(310);
+        expect(args.size).toBe(600);
+        return args.sentences.map((_, i) => ({
+          role: i === 150 ? "main" : null,
+          agreeing: i === 150 ? 3 : 0,
+          dropped: false,
+          riskAgreeing: i === 10 ? 2 : 0,
+        }));
+      });
+
+    const longMarks = await labelRoles([part1, part2], { headings });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    // The 3/3 main in window 2 wins whole-note main; window 1's 2/3 main becomes a cornerstone.
+    expect(longMarks).toEqual([
+      {
+        kind: "role",
+        block: 0,
+        start: part1.sentences[2].start,
+        end: part1.sentences[2].end,
+        role: "cornerstone",
+        certainty: "dotted",
+      },
+      {
+        kind: "risk",
+        block: 1,
+        start: part2.sentences[10].start,
+        end: part2.sentences[10].end,
+        certainty: "dotted",
+      },
+      {
+        kind: "role",
+        block: 1,
+        start: part2.sentences[150].start,
+        end: part2.sentences[150].end,
+        role: "main",
+        certainty: "solid",
+      },
+    ]);
+
+    // Editing only the second section reuses window 1 from cache and re-runs only window 2.
+    const editedPart2 = blockWithSentences(295, "EditedTwo");
+    invoke.mockImplementationOnce(async (_cmd, args: { sentences: string[]; offset: number; size: number }) => {
+      expect(args.offset).toBe(310);
+      expect(args.size).toBe(605);
+      return args.sentences.map(() => ({ role: null, agreeing: 0, dropped: false, riskAgreeing: 0 }));
+    });
+    const afterEditMarks = await labelRoles([part1, editedPart2], { headings });
+    expect(invoke).toHaveBeenCalledTimes(3);
+    // With no main in window 2 now, window 1's cached main stands as the note's main point.
+    expect(afterEditMarks).toEqual([
+      {
+        kind: "role",
+        block: 0,
+        start: part1.sentences[2].start,
+        end: part1.sentences[2].end,
+        role: "main",
+        certainty: "dotted",
+      },
+    ]);
+
+    // Aborting during window 1 stops before launching window 2.
+    clearRolesCache();
+    invoke.mockReset();
+    const controller = new AbortController();
+    invoke.mockImplementationOnce(async (_cmd, args: { sentences: string[] }) => {
+      controller.abort();
+      return args.sentences.map(() => ({ role: null, agreeing: 0, dropped: false, riskAgreeing: 0 }));
+    });
+    const abortedMarks = await labelRoles([part1, part2], { headings, signal: controller.signal });
+    expect(abortedMarks).toEqual([]);
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it("shares the one-at-a-time queue with sentence labelling", async () => {

@@ -669,19 +669,48 @@ describe("NoteReadingLens", () => {
     );
   });
 
-  it("skips lens_roles and shows the too_long notice once for notes over 150 sentences", async () => {
+  it("runs lens_roles on notes over 150 sentences and only shows too_long above 2,400 sentences", async () => {
     vi.useFakeTimers();
-    const markdown = Array.from(
-      { length: 151 },
+    const mediumMarkdown = Array.from(
+      { length: 180 },
       (_, i) => `Long note sentence ${i + 1} carries one detail.`,
     ).join(" ");
-    const { editor } = openNote(markdown);
+    const { editor: mediumEditor } = openNote(mediumMarkdown, "note-180");
 
-    mocks.invoke.mockResolvedValue([]);
+    mocks.invoke.mockImplementation(async (cmd: string, args?: { sentences?: string[] }) => {
+      if (cmd === "lens_roles") {
+        return (args?.sentences ?? []).map((_, i) => ({
+          role: i === 0 ? "main" : null,
+          agreeing: i === 0 ? 3 : 0,
+          dropped: false,
+          riskAgreeing: i === 2 ? 3 : 0,
+        }));
+      }
+      return [];
+    });
     mocks.agent = makeAgent({ readingLens: true, lensLabels: true });
 
     await act(async () => {
-      root.render(<NoteReadingLens editor={editor} noteId="note-1" />);
+      root.render(<NoteReadingLens editor={mediumEditor} noteId="note-180" />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_roles")).toHaveLength(1);
+    const mediumSummary = container.querySelector(".agent-lens-summary")?.textContent ?? "";
+    expect(mediumSummary).toContain("main point found · 1 risk");
+    expect(mediumSummary).not.toContain("Too long to find main ideas and risks");
+
+    mocks.invoke.mockClear();
+    const hugeMarkdown = Array.from(
+      { length: 2401 },
+      (_, i) => `Huge note sentence ${i + 1} carries one detail.`,
+    ).join(" ");
+    const { editor: hugeEditor } = openNote(hugeMarkdown, "note-2401");
+
+    await act(async () => {
+      root.render(<NoteReadingLens editor={hugeEditor} noteId="note-2401" />);
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
@@ -689,7 +718,7 @@ describe("NoteReadingLens", () => {
 
     expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_roles")).toHaveLength(0);
     const summaryText = container.querySelector(".agent-lens-summary")?.textContent ?? "";
-    expect(summaryText.match(/Too long to find main ideas and risks \(over 150 sentences\)\./g)).toHaveLength(
+    expect(summaryText.match(/Too long to find main ideas and risks \(over 2,400 sentences\)\./g)).toHaveLength(
       1,
     );
   });

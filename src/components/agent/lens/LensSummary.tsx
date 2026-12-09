@@ -1,5 +1,5 @@
 import type { LineVerdict } from "../../../lib/agent/lens/feedback";
-import type { RoleEligibility } from "../../../lib/agent/lens/roles";
+import { MAX_ROLE_SENTENCES, type RoleEligibility } from "../../../lib/agent/lens/roles";
 import type { LensLabel, LensRole } from "../../../lib/agent/lens/types";
 import { useCallback, useState } from "react";
 import { LensGuide } from "./LensGuide";
@@ -169,7 +169,9 @@ export function LensSummary({
       )}
       {showLoading && <span>Labelling sentences…</span>}
       {rolesLoading && <span>Finding main ideas and risks…</span>}
-      {showTooLong && <span>Too long to find main ideas and risks (over 150 sentences).</span>}
+      {showTooLong && (
+        <span>Too long to find main ideas and risks (over {MAX_ROLE_SENTENCES.toLocaleString("en-US")} sentences).</span>
+      )}
       {error && (
         <span className="agent-lens-summary-error" role="status">
           {error}
