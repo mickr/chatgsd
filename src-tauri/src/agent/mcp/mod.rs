@@ -198,6 +198,8 @@ struct Status {
     detail: Option<String>,
 }
 
+type AskingLock = Arc<tokio::sync::Mutex<()>>;
+
 #[derive(Default)]
 pub struct McpState {
     sessions: tokio::sync::Mutex<HashMap<String, client::Session>>,
@@ -208,6 +210,8 @@ pub struct McpState {
     status: Mutex<HashMap<String, Status>>,
     /// Sign-ins in progress, by server, so a new one or Cancel can end them.
     logins: Mutex<HashMap<String, Arc<Notify>>>,
+    /// One lock per server and tool, so its calls ask the user one at a time.
+    asking: Mutex<HashMap<(String, String), AskingLock>>,
 }
 
 impl McpState {
@@ -218,6 +222,11 @@ impl McpState {
     fn status(&self, id: &str) -> Status {
         self.status.lock().expect("mcp status mutex").get(id).cloned()
             .unwrap_or(Status { connection: Connection::Disconnected, detail: None })
+    }
+
+    fn asking(&self, server: &str, tool: &str) -> AskingLock {
+        self.asking.lock().expect("mcp asking mutex")
+            .entry((server.to_owned(), tool.to_owned())).or_default().clone()
     }
 
     async fn forget(&self, id: &str) {
@@ -1195,45 +1204,126 @@ struct Presentation<'a> {
     confirm: Option<&'a str>,
 }
 
-/// Asks the user whether this call may run. "Always allow" also saves that
-/// choice for the tool. The panel lays out the exact arguments, under the
+/// The person a call asks before it runs, as the app reaches them.
+trait Asker {
+    /// Whether the run that made the call still goes on.
+    fn live(&self) -> bool;
+    /// Puts an `mcp_approval` question to the user and waits for their answer.
+    async fn ask(&self, question: Value) -> ToolOutput;
+    /// Tells the settings that a standing choice changed.
+    async fn announce(&self);
+}
+
+/// The agent panel of the window that runs `run_id`.
+struct Panel<'a> {
+    app: &'a tauri::AppHandle,
+    run_id: &'a str,
+}
+
+impl Asker for Panel<'_> {
+    fn live(&self) -> bool {
+        self.app.state::<AgentState>().context(self.run_id).is_some()
+    }
+
+    async fn ask(&self, question: Value) -> ToolOutput {
+        self.app.state::<AgentState>().bridge.execute(self.app, self.run_id, "mcp_approval", question, None).await
+    }
+
+    async fn announce(&self) {
+        announce(self.app).await;
+    }
+}
+
+/// Asks the user whether this call may run: `Ok(true)` for "Always allow",
+/// which the caller saves. The panel lays out the exact arguments, under the
 /// agent's preview when it gave one.
-async fn approved(app: &tauri::AppHandle, run_id: &str, server: &ServerConfig, tool: &Tool, arguments: &Value, shown: Presentation<'_>) -> Result<(), ToolOutput> {
+async fn approved(user: &impl Asker, server: &ServerConfig, tool: &Tool, arguments: &Value, shown: Presentation<'_>) -> Result<bool, ToolOutput> {
     let confirm = confirm_label(shown.confirm);
     // The tool's own name, not the title the server chose for it: the name
     // is what the user's standing choices are kept by.
-    let answer = app.state::<AgentState>().bridge.execute(app, run_id, "mcp_approval", json!({
+    let answer = user.ask(json!({
         "question": format!("Allow {} to run {}?", server.name, tool.name),
         "options": [confirm, ALWAYS_ALLOW, DENY],
         "form": null,
         "call": {"server": server.name, "tool": tool.name, "arguments": arguments},
         "preview": shown.preview,
-    }), None).await;
+    })).await;
     if !answer.ok {
         return Err(answer);
     }
     let choice = answer.text.strip_prefix("The user answered: ").unwrap_or(&answer.text).trim();
     match choice {
-        once if once == confirm => Ok(()),
-        ALWAYS_ALLOW => {
-            let saved = match store::root(app) {
-                Ok(root) => store::update(&root, |store| {
-                    store.server_mut(&server.id)?.policies.insert(tool.name.clone(), Policy::Allow);
-                    Ok(())
-                }).await,
-                Err(error) => Err(error),
-            };
-            // The call was approved either way; only the standing choice is lost.
-            if saved.is_ok() {
-                announce(app).await;
-            }
-            Ok(())
-        }
+        once if once == confirm => Ok(false),
+        ALWAYS_ALLOW => Ok(true),
         DENY => Err(ToolOutput::error("The user didn't allow this call. Don't retry it; continue without it or ask what they'd prefer.")),
         other => Err(ToolOutput::error(format!(
             "The user didn't allow this call and answered: {other}\nDon't retry it unchanged."
         ))),
     }
+}
+
+/// Whether two snapshots of a service reach the same endpoint the same way.
+fn same_endpoint(a: &ServerConfig, b: &ServerConfig) -> bool {
+    a.url == b.url && a.local == b.local && a.launch == b.launch && a.client_id == b.client_id && a.callback_port == b.callback_port
+}
+
+/// The service a call was cleared against, as `store` has it now, if the call
+/// may still run on it: still on, still reached the same way, still offering
+/// the tool, and not turned off for it.
+fn current<'a>(store: &'a store::Store, cleared: &ServerConfig, name: &str) -> Result<&'a ServerConfig, ToolOutput> {
+    let server = store.servers.iter()
+        .find(|server| server.id == cleared.id && server.enabled && same_endpoint(server, cleared))
+        .ok_or_else(|| ToolOutput::error(format!(
+            "The user turned {} off or changed it while this call waited, so it didn't run.", cleared.name
+        )))?;
+    if server.policy(find_tool(server, name)?) == Policy::Off {
+        return Err(ToolOutput::error(format!("The user turned {name} off for {}.", server.name)));
+    }
+    Ok(server)
+}
+
+/// The service this call may run on, as it is now. Calls to a tool that asks
+/// first take turns, and the service is checked again after the wait and
+/// after the answer: meanwhile the user may have chosen "Always allow",
+/// changed or turned off the service, or stopped the run.
+async fn admitted(state: &McpState, root: &Path, user: &impl Asker, wanted: &str, name: &str, args: &Value, arguments: &Value) -> Result<ServerConfig, ToolOutput> {
+    let reread = || async { store::read(root).await.map_err(ToolOutput::error) };
+    let store = reread().await?;
+    let found = find_server(&store, wanted)?;
+    let asked = current(&store, found, name)?;
+    if asked.policy(find_tool(asked, name)?) == Policy::Allow {
+        return Ok(asked.clone());
+    }
+    let asking = state.asking(&asked.id, name);
+    let _turn = asking.lock().await;
+    if !user.live() {
+        return Err(ToolOutput::error("This agent run has ended"));
+    }
+    let store_after_wait = reread().await?;
+    let waited = current(&store_after_wait, asked, name)?;
+    let tool = find_tool(waited, name)?;
+    if waited.policy(tool) == Policy::Allow {
+        return Ok(waited.clone());
+    }
+    let shown = Presentation {
+        preview: args.get("preview").filter(|preview| preview.is_object()),
+        confirm: args.get("confirm").and_then(Value::as_str),
+    };
+    let always = approved(user, waited, tool, arguments, shown).await?;
+    if always {
+        // Saved only for the service the user was shown. The call was
+        // approved either way; a failed save loses only the standing choice.
+        let saved = store::update(root, |store| {
+            current(store, waited, name).map_err(|refusal| refusal.text)?;
+            store.server_mut(&waited.id)?.policies.insert(name.to_owned(), Policy::Allow);
+            Ok(())
+        }).await;
+        if saved.is_ok() {
+            user.announce().await;
+        }
+    }
+    let store_after_answer = reread().await?;
+    Ok(current(&store_after_answer, waited, name)?.clone())
 }
 
 /// `mcp_call`: runs one tool on a connected service.
@@ -1250,33 +1340,17 @@ pub async fn call(app: &tauri::AppHandle, run_id: &str, args: &Value) -> ToolOut
         Ok(root) => root,
         Err(error) => return ToolOutput::error(error),
     };
-    let store = match store::read(&root).await {
-        Ok(store) => store,
-        Err(error) => return ToolOutput::error(error),
-    };
-    let server = match find_server(&store, wanted) {
-        Ok(server) => server,
-        Err(error) => return error,
-    };
-    let Some(tool) = server.tools.iter().find(|tool| tool.name == name) else {
-        return ToolOutput::error(format!(
-            "{} has no tool called {name:?}. Call mcp_tools with server {:?} to see its tools.", server.name, server.key()
-        ));
-    };
-    match server.policy(tool) {
-        Policy::Off => return ToolOutput::error(format!("The user turned {name} off for {}.", server.name)),
-        Policy::Ask => {
-            let shown = Presentation {
-                preview: args.get("preview").filter(|preview| preview.is_object()),
-                confirm: args.get("confirm").and_then(Value::as_str),
-            };
-            if let Err(refusal) = approved(app, run_id, server, tool, &arguments, shown).await {
-                return refusal;
-            }
-        }
-        Policy::Allow => {}
+    let panel = Panel { app, run_id };
+    match admitted(&app.state::<McpState>(), &root, &panel, wanted, name, args, &arguments).await {
+        Ok(server) => run(app, &root, &server, name, &arguments, MAX_RESULT_CHARS).await,
+        Err(refusal) => refusal,
     }
-    run(app, &root, server, name, &arguments, MAX_RESULT_CHARS).await
+}
+
+fn find_tool<'a>(server: &'a ServerConfig, name: &str) -> Result<&'a Tool, ToolOutput> {
+    server.tools.iter().find(|tool| tool.name == name).ok_or_else(|| ToolOutput::error(format!(
+        "{} has no tool called {name:?}. Call mcp_tools with server {:?} to see its tools.", server.name, server.key()
+    )))
 }
 
 /// Calls the tool and keeps the server's shown connection in step with what the call found.
@@ -1445,6 +1519,31 @@ mod unit {
         assert!(missing.text.contains("Available: issue-tracker"), "{}", missing.text);
         let none = find_server(&store::Store::default(), "wiki").err().unwrap();
         assert!(none.text.contains("no services connected"));
+    }
+
+    #[test]
+    fn a_cleared_call_runs_only_on_the_service_the_user_was_shown() {
+        let shown = server("Tracker", vec![tool("create", false)]);
+        let now = |change: fn(&mut ServerConfig)| {
+            let mut server = shown.clone();
+            change(&mut server);
+            store::Store { servers: vec![server], ..Default::default() }
+        };
+        assert!(current(&now(|_| {}), &shown, "create").is_ok());
+        assert!(current(&now(|server| server.name = "Tracker (Work)".into()), &shown, "create").is_ok(), "a renamed service is still the one shown");
+        let refused = [
+            now(|server| server.url = "https://elsewhere.example.com/mcp".into()),
+            now(|server| server.local = true),
+            now(|server| server.client_id = Some("other-app".into())),
+            now(|server| server.callback_port = Some(4321)),
+            now(|server| server.enabled = false),
+            now(|server| server.tools.clear()),
+            now(|server| { server.policies.insert("create".into(), Policy::Off); }),
+            store::Store::default(),
+        ];
+        for store in &refused {
+            assert!(current(store, &shown, "create").is_err());
+        }
     }
 
     #[test]

@@ -573,6 +573,32 @@ describe("AgentProvider ask_user", () => {
     expect(current.pendingQuestion).toBeNull();
   });
 
+  it("asks parallel MCP approvals one after another, oldest first", async () => {
+    const approval = (tool: string) => ({
+      question: `Allow Tracker to run ${tool}?`,
+      options: ["Allow once", "Always allow", "Don't allow"],
+      form: null,
+      call: { server: "Tracker", tool, arguments: {} },
+      preview: null,
+    });
+    await startRunAndAsk(approval("create_issue"), "mcp_approval");
+    act(() =>
+      mocks.toolHandler?.({ requestId: "q2", runId: "run-1", name: "mcp_approval", args: approval("add_label") }),
+    );
+    await settle();
+
+    expect(current.pendingQuestion).toMatchObject({ requestId: "q1" });
+    await act(async () => {
+      await current.answerQuestion("Allow once");
+    });
+    expect(current.pendingQuestion).toMatchObject({ requestId: "q2" });
+    await act(async () => {
+      await current.answerQuestion("Always allow");
+    });
+    expect(agent.toolRespond).toHaveBeenCalledWith("q2", true, "The user answered: Always allow");
+    expect(current.pendingQuestion).toBeNull();
+  });
+
   it("returns form answers as JSON and keeps a valid form spec", async () => {
     await startRunAndAsk({
       question: "A few details",
