@@ -21,6 +21,7 @@ mod agent;
 mod semantic;
 mod legacy_data;
 mod menu;
+mod speech;
 
 // Note metadata for list display
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4051,6 +4052,9 @@ pub fn run() {
             get_cli_status,
             set_title_bar_theme,
             restart_app,
+            speech::speech_voices,
+            speech::speech_render,
+            speech::speech_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -29,6 +29,7 @@ import { AgentChanges, ScratchDocument, setChangeMeta } from "./AgentChanges";
 import { ArgumentMap } from "./ArgumentMap";
 import { Checklist } from "./Checklist";
 import { AgentFollow } from "./AgentFollow";
+import { ListenPlayer, ListenToggle } from "./ListenPlayer";
 import {
   clearDocumentHistory,
   minimalDocumentDiff,
@@ -582,6 +583,8 @@ export function Editor({
   const sourceContentRef = useRef(sourceContent);
   sourceContentRef.current = sourceContent;
   const changingSourceRef = useRef(false);
+  const [listenOpen, setListenOpen] = useState(false);
+  const listening = listenOpen && !sourceMode && !!currentNote;
   const sourceModeTransitionRef = useRef<{
     topBlockIndex: number;
     cursorBlockIndex: number;
@@ -1563,9 +1566,10 @@ export function Editor({
       });
       return;
     }
-    // Reset source mode when genuinely switching notes (renames return early above)
+    // Reset source mode and close the player when genuinely switching notes (renames return early above)
     if (!isSameNote) {
       setSourceMode(false);
+      setListenOpen(false);
     }
     // Cmd+R remains an explicit force reload.
     const isManualReload = reloadVersion !== lastReloadVersionRef.current;
@@ -2219,6 +2223,19 @@ export function Editor({
     return () => window.removeEventListener("toggle-source-mode", handler);
   }, [toggleSourceMode]);
 
+  // The player reads the formatted note; source mode closes it rather than leaving it to resume later.
+  useEffect(() => {
+    if (sourceMode) setListenOpen(false);
+  }, [sourceMode]);
+
+  useEffect(() => {
+    const handler = () => {
+      if (!sourceModeRef.current) setListenOpen((open) => !open);
+    };
+    window.addEventListener("toggle-listen", handler);
+    return () => window.removeEventListener("toggle-listen", handler);
+  }, []);
+
   // Flush pending and in-flight saves before an update-triggered app restart
   useEffect(() => {
     const handler = (event: Event) => {
@@ -2440,6 +2457,9 @@ export function Editor({
             </Tooltip>
           )}
           {currentNote && !sourceMode && <ReadingLensToggle />}
+          {currentNote && !sourceMode && (
+            <ListenToggle open={listenOpen} onToggle={() => setListenOpen((open) => !open)} />
+          )}
           {currentNote && (
             <Tooltip
               content={
@@ -2571,7 +2591,7 @@ export function Editor({
         <div
           data-editor-scroll
           ref={scrollContainerRef}
-          className="absolute inset-0 overflow-y-auto overflow-x-hidden"
+          className={`absolute inset-x-0 top-0 ${listening ? "bottom-14" : "bottom-0"} overflow-y-auto overflow-x-hidden`}
           dir={textDirection}
         >
           {sourceMode ? (
@@ -2814,6 +2834,14 @@ export function Editor({
             </>
           )}
         </div>
+        {listening && editor && currentNote && (
+          <ListenPlayer
+            editor={editor}
+            title={currentNote.title}
+            scrollContainerRef={scrollContainerRef}
+            onClose={() => setListenOpen(false)}
+          />
+        )}
       </div>
     </div>
   );

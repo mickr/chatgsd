@@ -1,0 +1,75 @@
+/* Read-aloud player: the spoken sentence and word, and the dock under the note. */
+
+.listen-sentence {
+  background-color: color-mix(in srgb, var(--color-selection) 35%, transparent);
+  border-radius: 2px;
+}
+
+.listen-word {
+  background-color: var(--color-selection);
+  border-radius: 2px;
+}
+
+.listen-dock {
+  animation: listen-dock-in 180ms ease-out;
+}
+
+@keyframes listen-dock-in {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.listen-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.listen-chip:hover,
+.listen-chip:focus-visible {
+  background-color: var(--color-bg-muted);
+  color: var(--color-text);
+  outline: none;
+}
+
+/* Played, rendered and not-yet-rendered audio, left to right. */
+.listen-scrubber {
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--color-text) var(--played),
+    var(--color-text-muted) var(--played) var(--buffered),
+    var(--color-bg-emphasis) var(--buffered)
+  );
+}
+
+.listen-scrubber::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: var(--color-text);
+}
+
+.listen-scrubber:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .listen-dock {
+    animation: none;
+  }
+}
