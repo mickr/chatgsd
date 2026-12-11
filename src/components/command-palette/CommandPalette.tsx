@@ -50,6 +50,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   KeyboardIcon,
+  HeadphonesIcon,
 } from "../icons";
 import { semanticSearch, type SemanticMatch } from "../../services/semantic";
 import { openFile } from "../../services/projects";
@@ -377,6 +378,16 @@ export function CommandPalette({
         icon: <MarkdownIcon className="w-4.5 h-4.5 stroke-[1.5]" />,
         action: () => {
           window.dispatchEvent(new CustomEvent("toggle-source-mode"));
+          onClose();
+        },
+      },
+      {
+        id: "toggle-listen",
+        label: "Listen to Note",
+        shortcut: `${mod} ${shift} L`,
+        icon: <HeadphonesIcon className="w-4.5 h-4.5 stroke-[1.5]" />,
+        action: () => {
+          window.dispatchEvent(new CustomEvent("toggle-listen"));
           onClose();
         },
       },

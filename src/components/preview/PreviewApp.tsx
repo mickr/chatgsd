@@ -129,6 +129,13 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
         return;
       }
 
+      // Cmd+Shift+L: Listen to the note
+      if (modKey && e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("toggle-listen"));
+        return;
+      }
+
       // Cmd+Shift+P: Print
       if (modKey && e.shiftKey && e.key.toLowerCase() === "p") {
         e.preventDefault();

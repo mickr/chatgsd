@@ -3,9 +3,10 @@
 //! paths, so projects apply in every notes folder and are never synced with
 //! one. The sidebar browses them, and the agent reads their markdown through
 //! `list_projects`, `search_projects`, `read_notes` and `find_in_note`.
-//! Nothing here writes to a linked folder.
+//! The sidebar can create a note or add markdown files in a linked folder;
+//! nothing else here writes to one.
 
-use super::{tools::ToolOutput, webdav, workspace};
+use super::{tools::ToolOutput, workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -35,8 +36,6 @@ static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub struct Folder {
     pub label: String,
     pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote: Option<webdav::RemoteConfig>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -53,8 +52,6 @@ pub struct FolderView {
     path: String,
     /// The folder was moved, deleted, or is on a disconnected drive.
     missing: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    remote: Option<webdav::RemoteFolderView>,
 }
 
 #[derive(Clone, Serialize)]
@@ -77,7 +74,6 @@ fn views(projects: &[Project]) -> Vec<ProjectView> {
                     label: folder.label.clone(),
                     path: folder.path.clone(),
                     missing: !Path::new(&folder.path).is_dir(),
-                    remote: folder.remote.as_ref().map(webdav::view_for),
                 })
                 .collect(),
         })
@@ -217,23 +213,11 @@ pub async fn projects_rename(app: tauri::AppHandle, id: String, name: String) ->
 /// Forgets the project. Its folders and their files are left as they are.
 #[tauri::command]
 pub async fn projects_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let mut removed_remotes = Vec::new();
     update(&app, |projects| {
-        if let Some(project) = projects.iter().find(|project| project.id == id) {
-            for folder in &project.folders {
-                if let Some(remote) = &folder.remote {
-                    removed_remotes.push(remote.id.clone());
-                }
-            }
-        }
         projects.retain(|project| project.id != id);
         Ok(())
     })
-    .await?;
-    for remote_id in removed_remotes {
-        webdav::cleanup_remote(&app, &remote_id).await;
-    }
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -251,186 +235,21 @@ pub async fn projects_add_folder(app: tauri::AppHandle, id: String, path: String
             return Err("This folder is already in the project".into());
         }
         let label = unique_label(&project.folders, &canonical);
-        project.folders.push(Folder {
-            label,
-            path,
-            remote: None,
-        });
+        project.folders.push(Folder { label, path });
         Ok(())
     })
     .await
 }
 
-fn unique_label_from_name(folders: &[Folder], raw_base: &str) -> String {
-    let base = raw_base
-        .trim()
-        .replace(['/', '\\'], "-")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>();
-    let base = if base.is_empty() {
-        "WebDAV".to_owned()
-    } else {
-        base
-    };
-    let taken = |label: &str| {
-        folders
-            .iter()
-            .any(|folder| folder.label.to_lowercase() == label.to_lowercase())
-    };
-    if !taken(&base) {
-        return base;
-    }
-    (2..)
-        .map(|number| format!("{base}-{number}"))
-        .find(|label| !taken(label))
-        .expect("an unused number exists")
-}
-
-/// Connects a WebDAV folder (e.g. Engine Room's `/dav/docs`), mirrors it into
-/// a managed local folder inside the project, signs in via OAuth if required,
-/// and runs the initial pull.
-#[tauri::command]
-pub async fn projects_add_webdav_folder(
-    app: tauri::AppHandle,
-    id: String,
-    url: String,
-    label: Option<String>,
-) -> Result<(), String> {
-    let (normalized_url, local) = webdav::normalize_url(&url).await?;
-    let remote_id = uuid::Uuid::new_v4().to_string();
-    let mirror_dir = webdav::create_mirror_dir(&app, &remote_id).await?;
-    let mirror_path = mirror_dir.to_string_lossy().into_owned();
-
-    let remote = webdav::RemoteConfig {
-        id: remote_id,
-        url: normalized_url.to_string(),
-        local,
-    };
-    let desired_label = label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| webdav::default_label_for(&normalized_url));
-
-    update(&app, |projects| {
-        let project = project_mut(projects, &id)?;
-        if project
-            .folders
-            .iter()
-            .any(|f| f.remote.as_ref().is_some_and(|r| r.url == remote.url))
-        {
-            return Err("This WebDAV folder is already in the project".into());
-        }
-        let unique = unique_label_from_name(&project.folders, &desired_label);
-        project.folders.push(Folder {
-            label: unique,
-            path: mirror_path,
-            remote: Some(remote.clone()),
-        });
-        Ok(())
-    })
-    .await?;
-
-    webdav::authorize_and_sync(&app, &remote, &mirror_dir).await
-}
-
-#[tauri::command]
-pub async fn projects_sync_webdav_folder(
-    app: tauri::AppHandle,
-    id: String,
-    label: String,
-) -> Result<(), String> {
-    let folder = load_project_folder(&app, &id, &label).await?;
-    let remote = folder
-        .remote
-        .ok_or_else(|| "This folder is not synced via WebDAV".to_owned())?;
-    webdav::sync_remote(&app, &remote, Path::new(&folder.path)).await
-}
-
-#[tauri::command]
-pub async fn projects_authorize_webdav_folder(
-    app: tauri::AppHandle,
-    id: String,
-    label: String,
-) -> Result<(), String> {
-    let folder = load_project_folder(&app, &id, &label).await?;
-    let remote = folder
-        .remote
-        .ok_or_else(|| "This folder is not synced via WebDAV".to_owned())?;
-    webdav::authorize_and_sync(&app, &remote, Path::new(&folder.path)).await
-}
-
-async fn load_project_folder(app: &tauri::AppHandle, id: &str, label: &str) -> Result<Folder, String> {
-    let projects = read(app).await?;
-    projects
-        .iter()
-        .find(|project| project.id == id)
-        .and_then(|project| project.folders.iter().find(|folder| folder.label == label))
-        .cloned()
-        .ok_or_else(|| "This folder is no longer in the project".to_owned())
-}
-
-pub(crate) async fn emit_changed(app: &tauri::AppHandle) {
-    if let Ok(projects) = read(app).await {
-        announce(app, &projects);
-    }
-}
-
-pub(crate) async fn find_webdav_for_path(
-    app: &tauri::AppHandle,
-    canonical: &Path,
-) -> Option<(webdav::RemoteConfig, PathBuf)> {
-    let projects = read(app).await.ok()?;
-    for project in projects {
-        for folder in project.folders {
-            let Some(remote) = folder.remote else {
-                continue;
-            };
-            let folder_path = PathBuf::from(&folder.path);
-            if canonical.starts_with(&folder_path) {
-                return Some((remote, folder_path));
-            }
-        }
-    }
-    None
-}
-
-pub(crate) async fn all_webdav_folders(
-    app: &tauri::AppHandle,
-) -> Vec<(webdav::RemoteConfig, PathBuf)> {
-    let Ok(projects) = read(app).await else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for project in projects {
-        for folder in project.folders {
-            if let Some(remote) = folder.remote {
-                out.push((remote, PathBuf::from(folder.path)));
-            }
-        }
-    }
-    out
-}
-
 /// Unlinks the folder. The folder and its files are left as they are.
 #[tauri::command]
 pub async fn projects_remove_folder(app: tauri::AppHandle, id: String, label: String) -> Result<(), String> {
-    let mut removed_remote_id = None;
     update(&app, |projects| {
         let project = project_mut(projects, &id)?;
-        if let Some(folder) = project.folders.iter().find(|f| f.label == label) {
-            removed_remote_id = folder.remote.as_ref().map(|r| r.id.clone());
-        }
         project.folders.retain(|folder| folder.label != label);
         Ok(())
     })
-    .await?;
-    if let Some(remote_id) = removed_remote_id {
-        webdav::cleanup_remote(&app, &remote_id).await;
-    }
-    Ok(())
+    .await
 }
 
 #[derive(Serialize)]
@@ -441,10 +260,17 @@ pub struct FileView {
     modified: i64,
 }
 
-/// The markdown files in one linked folder, for the sidebar's tree and the
-/// folder's details.
+#[derive(Serialize)]
+pub struct ContentsView {
+    files: Vec<FileView>,
+    /// Subfolder paths relative to the linked folder, empty ones included.
+    folders: Vec<String>,
+}
+
+/// The markdown files and subfolders in one linked folder, for the sidebar's
+/// tree and the folder's details.
 #[tauri::command]
-pub async fn projects_folder_files(app: tauri::AppHandle, id: String, label: String) -> Result<Vec<FileView>, String> {
+pub async fn projects_folder_contents(app: tauri::AppHandle, id: String, label: String) -> Result<ContentsView, String> {
     let projects = read(&app).await?;
     let folder = projects
         .iter()
@@ -454,8 +280,11 @@ pub async fn projects_folder_files(app: tauri::AppHandle, id: String, label: Str
         .ok_or_else(|| "This folder was removed from the project".to_owned())?;
     let ignored = ignored_dirs(&app);
     blocking(move || {
-        let files = walk(&root_of(&folder)?, &ignored);
-        Ok(files.into_iter().map(|file| FileView { id: file.id, modified: file.modified }).collect())
+        let scanned = scan(&root_of(&folder)?, &ignored, true);
+        Ok(ContentsView {
+            files: scanned.files.into_iter().map(|file| FileView { id: file.id, modified: file.modified }).collect(),
+            folders: scanned.folders,
+        })
     })
     .await
 }
@@ -479,6 +308,156 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + 
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|error| format!("Cannot read the project: {error}"))?
+}
+
+/// Where the sidebar writes in a linked folder: the canonical directory
+/// `folder` (relative, "" for the linked folder itself) names under `root`,
+/// which must be canonical. Refuses anything `walk` wouldn't show, so the new
+/// file appears in the tree, and anything that leaves the folder.
+fn target_dir(root: &Path, folder: &str, ignored: &[String]) -> Result<PathBuf, String> {
+    use std::path::Component;
+    if folder.contains('\\') {
+        return Err("Folder paths can't contain backslashes.".into());
+    }
+    let mut depth = 0;
+    for component in Path::new(folder).components() {
+        let Component::Normal(name) = component else {
+            return Err("That folder isn't inside the linked folder.".into());
+        };
+        let name = name.to_str().ok_or("That folder's name can't be read.")?;
+        if name.starts_with('.') || crate::EXCLUDED_DIRS.contains(&name) || ignored.iter().any(|dir| dir == name) {
+            return Err(format!("The folder {name:?} is hidden from projects, so notes can't be added there."));
+        }
+        depth += 1;
+    }
+    if depth >= MAX_DEPTH {
+        return Err("That folder is nested too deeply to show in the project.".into());
+    }
+    let dir = std::fs::canonicalize(root.join(folder))
+        .ok()
+        .filter(|dir| dir.is_dir())
+        .ok_or_else(|| format!("The folder {folder:?} can't be found in the linked folder."))?;
+    if dir.starts_with(root) {
+        Ok(dir)
+    } else {
+        Err("That folder is outside the linked folder.".into())
+    }
+}
+
+/// Creates `<stem>.md` in `dir`, or `<stem>-2.md`, `<stem>-3.md`… if taken,
+/// never overwriting a file. `contents` gets the stem actually used.
+fn write_unique<B: AsRef<[u8]>>(dir: &Path, stem: &str, contents: impl Fn(&str) -> B) -> Result<PathBuf, String> {
+    use std::io::Write;
+    let mut name = stem.to_owned();
+    let mut counter = 2;
+    loop {
+        let path = dir.join(format!("{name}.md"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(contents(&name).as_ref()) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("Couldn't write {name}.md: {error}"));
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                name = format!("{stem}-{counter}");
+                counter += 1;
+            }
+            Err(error) => return Err(format!("Couldn't create {name}.md: {error}")),
+        }
+    }
+}
+
+/// The `project:` address of a linked folder and the folder itself.
+async fn addressed_folder(app: &tauri::AppHandle, id: &str, label: &str) -> Result<(String, Folder), String> {
+    let projects = read(app).await?;
+    projects
+        .iter()
+        .find(|project| project.id == id)
+        .and_then(|project| {
+            let folder = project.folders.iter().find(|folder| folder.label == label)?;
+            Some((address(project, folder), folder.clone()))
+        })
+        .ok_or_else(|| "This folder is no longer in the project".to_owned())
+}
+
+/// Has the next search look at the folders again.
+fn written(app: &tauri::AppHandle) {
+    app.state::<crate::AppState>().semantic.invalidate();
+}
+
+/// `folder`: path relative to the linked folder, "" for the linked folder itself.
+/// Returns the new file's `project:` ID.
+#[tauri::command]
+pub async fn projects_create_note(
+    app: tauri::AppHandle,
+    id: String,
+    label: String,
+    folder: String,
+) -> Result<String, String> {
+    let (address, linked) = addressed_folder(&app, &id, &label).await?;
+    let ignored = ignored_dirs(&app);
+    let template = {
+        let state = app.state::<crate::AppState>();
+        let settings = state.settings.read().expect("settings read lock");
+        settings.default_note_name.clone().unwrap_or_else(|| "Untitled".into())
+    };
+    let stem = crate::sanitize_filename(&crate::expand_note_name_template(&template)).replace("{counter}", "1");
+    let rel = blocking(move || {
+        let root = root_of(&linked)?;
+        let dir = target_dir(&root, &folder, &ignored)?;
+        let path = write_unique(&dir, &stem, |name| format!("# {}\n\n", crate::extract_title_from_id(name)))?;
+        crate::id_from_abs_path(&root, &path, &ignored).ok_or_else(|| "The new note isn't visible in the project.".to_owned())
+    })
+    .await?;
+    written(&app);
+    Ok(format!("{address}/{rel}"))
+}
+
+/// Copies each .md/.markdown source into the folder; returns the new
+/// `project:` IDs in input order. Stops at the first failure; files already
+/// copied stay.
+#[tauri::command]
+pub async fn projects_add_files(
+    app: tauri::AppHandle,
+    id: String,
+    label: String,
+    folder: String,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let (address, linked) = addressed_folder(&app, &id, &label).await?;
+    let ignored = ignored_dirs(&app);
+    let (copied, result) = blocking(move || {
+        let mut rels = Vec::with_capacity(paths.len());
+        let result = copy_into(&linked, &folder, &paths, &ignored, &mut rels);
+        let copied = !rels.is_empty();
+        Ok((copied, result.map(|()| rels.into_iter().map(|rel| format!("{address}/{rel}")).collect())))
+    })
+    .await?;
+    if copied {
+        written(&app);
+    }
+    result
+}
+
+/// Copies `paths` into `folder` of the linked folder, adding each new file's
+/// ID relative to the linked folder to `rels` as it lands.
+fn copy_into(linked: &Folder, folder: &str, paths: &[String], ignored: &[String], rels: &mut Vec<String>) -> Result<(), String> {
+    let root = root_of(linked)?;
+    let dir = target_dir(&root, folder, ignored)?;
+    for source in paths {
+        let canonical = crate::validate_preview_path(source, false)?;
+        if !canonical.is_file() {
+            return Err(format!("{source} is not a file."));
+        }
+        let bytes = std::fs::read(&canonical).map_err(|error| format!("Couldn't read {source}: {error}"))?;
+        let stem = crate::sanitize_filename(canonical.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Untitled"));
+        let path = write_unique(&dir, &stem, |_| &bytes[..])?;
+        rels.push(crate::id_from_abs_path(&root, &path, ignored).ok_or("The copied file isn't visible in the project.")?);
+    }
+    Ok(())
 }
 
 fn ignored_dirs(app: &tauri::AppHandle) -> Vec<String> {
@@ -514,25 +493,52 @@ fn visible(entry: &walkdir::DirEntry, ignored: &[String]) -> bool {
 
 /// The markdown files under `root`, which must be canonical, ordered by ID.
 fn walk(root: &Path, ignored: &[String]) -> Vec<Found> {
-    let mut files: Vec<Found> = walkdir::WalkDir::new(root)
+    scan(root, ignored, false).files
+}
+
+/// What the sidebar shows of a linked folder.
+struct Scanned {
+    files: Vec<Found>,
+    /// Visible subfolders that can hold a note, relative with `/`, sorted;
+    /// empty ones included so a first note can go in them.
+    folders: Vec<String>,
+}
+
+/// One pass over `root`, which must be canonical: its markdown files ordered
+/// by ID and, when `with_folders`, the subfolders `target_dir` accepts.
+fn scan(root: &Path, ignored: &[String], with_folders: bool) -> Scanned {
+    let mut scanned = Scanned { files: Vec::new(), folders: Vec::new() };
+    let entries = walkdir::WalkDir::new(root)
         .max_depth(MAX_DEPTH)
         .into_iter()
         .filter_entry(|entry| visible(entry, ignored))
-        .flatten()
-        .filter(|entry| entry.file_type().is_file())
-        .filter_map(|entry| {
-            let id = crate::id_from_abs_path(root, entry.path(), ignored)?;
+        .flatten();
+    for entry in entries {
+        if entry.file_type().is_file() {
+            if scanned.files.len() == MAX_FILES_PER_FOLDER {
+                break;
+            }
+            let Some(id) = crate::id_from_abs_path(root, entry.path(), ignored) else { continue };
             let modified = entry.metadata().map(|metadata| workspace::modified_secs(&metadata)).unwrap_or(0);
-            Some(Found {
-                id,
-                path: entry.into_path(),
-                modified,
-            })
-        })
-        .take(MAX_FILES_PER_FOLDER)
-        .collect();
-    files.sort_by(|a, b| a.id.cmp(&b.id));
-    files
+            scanned.files.push(Found { id, path: entry.into_path(), modified });
+        } else if with_folders
+            && entry.file_type().is_dir()
+            && (1..MAX_DEPTH).contains(&entry.depth())
+            && scanned.folders.len() < MAX_FILES_PER_FOLDER
+        {
+            let parts: Option<Vec<&str>> = entry
+                .path()
+                .strip_prefix(root)
+                .ok()
+                .and_then(|rel| rel.components().map(|part| part.as_os_str().to_str()).collect());
+            if let Some(parts) = parts {
+                scanned.folders.push(parts.join("/"));
+            }
+        }
+    }
+    scanned.files.sort_by(|a, b| a.id.cmp(&b.id));
+    scanned.folders.sort();
+    scanned
 }
 
 /// A markdown file in a linked folder, for the semantic index.
@@ -1079,7 +1085,6 @@ mod tests {
         Folder {
             label: label.into(),
             path: path.to_string_lossy().into_owned(),
-            remote: None,
         }
     }
 
@@ -1176,6 +1181,23 @@ mod tests {
         assert_eq!(counts.get("a"), Some(&3));
         assert_eq!(counts.get("a/b"), Some(&2));
         assert_eq!(counts.len(), 2);
+    }
+
+    #[test]
+    fn an_empty_subfolder_is_listed_and_takes_its_first_note() {
+        let root = linked_folder();
+        std::fs::create_dir_all(root.join("guides/drafts")).unwrap();
+        let before = scan(&root, &ignored(), true);
+        let dir = target_dir(&root, "guides/drafts", &ignored()).unwrap();
+        let note = write_unique(&dir, "Untitled", |_| "# Untitled\n\n").unwrap();
+        let id = crate::id_from_abs_path(&root, &note, &ignored());
+        let after: Vec<String> = walk(&root, &ignored()).into_iter().map(|file| file.id).collect();
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+
+        assert_eq!(before.folders, ["guides", "guides/drafts", "guides/setup"]);
+        assert_eq!(before.files.len(), 3);
+        assert_eq!(id.as_deref(), Some("guides/drafts/Untitled"));
+        assert!(after.contains(&"guides/drafts/Untitled".to_owned()));
     }
 
     #[test]
@@ -1304,5 +1326,51 @@ mod tests {
 
         assert_eq!(id.as_deref(), Some("project:Docs/handbook/guides/style"));
         assert_eq!(missing, None);
+    }
+
+    #[test]
+    fn writes_only_into_visible_folders_inside_the_linked_folder() {
+        let root = linked_folder();
+        let base = root.parent().unwrap().to_path_buf();
+        let top = target_dir(&root, "", &ignored());
+        let nested = target_dir(&root, "guides/setup", &ignored());
+        let parent = target_dir(&root, "..", &ignored());
+        let climbing = target_dir(&root, "guides/../..", &ignored());
+        let current = target_dir(&root, "./guides", &ignored());
+        let absolute = target_dir(&root, base.to_str().unwrap(), &ignored());
+        let hidden = target_dir(&root, ".hidden", &ignored());
+        let ignored_dir = target_dir(&root, "node_modules/pkg", &ignored());
+        let absent = target_dir(&root, "guides/nope", &ignored());
+        #[cfg(unix)]
+        let linked_out = {
+            std::fs::create_dir(base.join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink(base.join("elsewhere"), root.join("guides/away")).unwrap();
+            target_dir(&root, "guides/away", &ignored())
+        };
+        std::fs::remove_dir_all(&base).unwrap();
+
+        assert_eq!(top.unwrap(), root);
+        assert_eq!(nested.unwrap(), root.join("guides/setup"));
+        for refused in [parent, climbing, current, absolute, hidden, ignored_dir, absent] {
+            assert!(refused.is_err());
+        }
+        #[cfg(unix)]
+        assert!(linked_out.unwrap_err().contains("outside"));
+    }
+
+    #[test]
+    fn new_files_take_the_next_free_name_without_overwriting() {
+        let root = linked_folder();
+        let title = |name: &str| format!("# {}\n\n", crate::extract_title_from_id(name));
+        let first = write_unique(&root, "Plan", title).unwrap();
+        let second = write_unique(&root, "Plan", title).unwrap();
+        let first_text = std::fs::read_to_string(&first).unwrap();
+        let second_text = std::fs::read_to_string(&second).unwrap();
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+
+        assert_eq!(first, root.join("Plan.md"));
+        assert_eq!(second, root.join("Plan-2.md"));
+        assert_eq!(first_text, "# Plan\n\n");
+        assert_eq!(second_text, "# Plan 2\n\n");
     }
 }

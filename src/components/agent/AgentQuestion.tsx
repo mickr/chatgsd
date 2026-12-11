@@ -11,11 +11,12 @@ import { AgentSpec } from "./ui/AgentSpec";
  */
 export const AgentQuestion = memo(function AgentQuestion({
   item,
-  pending,
+  status,
   onAnswer,
 }: {
   item: QuestionItem;
-  pending: boolean;
+  /** Taking an answer now, waiting behind an earlier question, or closed. */
+  status: "pending" | "queued" | "closed";
   onAnswer: (answer: QuestionAnswer) => void;
 }) {
   const store = useMemo(
@@ -40,12 +41,12 @@ export const AgentQuestion = memo(function AgentQuestion({
   return (
     <section
       className="agent-panel-question"
-      data-pending={pending}
+      data-pending={status === "pending"}
       aria-label="Question from ChatGPT"
     >
       <p className="text-xs font-medium leading-relaxed whitespace-pre-wrap break-words">{item.question}</p>
       {item.preview &&
-        (pending && item.answer === null ? (
+        (status === "pending" && item.answer === null ? (
           <AgentSpec spec={item.preview} />
         ) : (
           <details className="text-[11px] text-text-muted">
@@ -59,8 +60,8 @@ export const AgentQuestion = memo(function AgentQuestion({
         <p className="text-xs text-text-muted">
           You answered: <span className="text-text">{item.answer}</span>
         </p>
-      ) : !pending ? (
-        <p className="text-xs text-text-muted">Not answered.</p>
+      ) : status !== "pending" ? (
+        <p className="text-xs text-text-muted">{status === "queued" ? "Next, after the question above." : "Not answered."}</p>
       ) : item.form && store ? (
         <>
           <AgentSpec spec={item.form} store={store} />

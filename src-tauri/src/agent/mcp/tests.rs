@@ -368,6 +368,82 @@ async fn a_pasted_token_is_sent_as_is_and_a_wrong_one_asks_for_sign_in() {
     assert!(matches!(connect_in(&state, &home.0, &id).await, Err(Failure::NeedsAuth)));
 }
 
+/// Stands in for the user at the panel: holds each question until released,
+/// then gives `answer`.
+struct Person {
+    asked: Mutex<Vec<Value>>,
+    release: Notify,
+    answer: &'static str,
+}
+
+impl Person {
+    fn answering(answer: &'static str) -> Self {
+        Self { asked: Mutex::default(), release: Notify::new(), answer }
+    }
+}
+
+impl Asker for Person {
+    fn live(&self) -> bool {
+        true
+    }
+
+    async fn ask(&self, question: Value) -> ToolOutput {
+        self.asked.lock().unwrap().push(question);
+        self.release.notified().await;
+        ToolOutput::ok(format!("The user answered: {}", self.answer))
+    }
+
+    async fn announce(&self) {}
+}
+
+#[tokio::test]
+async fn always_allow_on_the_first_of_a_burst_lets_the_queued_calls_run_without_asking() {
+    let fixture = serve();
+    fixture.fixture.lock().unwrap().valid.push("pasted-token".into());
+    let (home, id) = Home::with_server(&format!("{}/mcp", fixture.base), true).await;
+    store::update(&home.0, |store| {
+        store.credentials.entry(id.clone()).or_default().token = Some("pasted-token".into());
+        Ok(())
+    }).await.unwrap();
+    let state = McpState::default();
+    connect_in(&state, &home.0, &id).await.unwrap();
+
+    let user = Person::answering(ALWAYS_ALLOW);
+    let (state_ref, root, user_ref) = (&state, &home.0, &user);
+    let call = move |text: &'static str| async move {
+        let arguments = json!({"text": text});
+        let server = admitted(state_ref, root, user_ref, "fixture-tracker", "create_issue", &json!({}), &arguments)
+            .await.map_err(|refusal| refusal.text)?;
+        invoke(state_ref, root, &server, "create_issue", &arguments).await.map_err(|failure| format!("{failure:?}"))
+    };
+    let answer = async {
+        // The first call's question stays open until the second call waits behind it:
+        // the map, both calls and this probe each hold the tool's lock.
+        let lock = state.asking(&id, "create_issue");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while Arc::strong_count(&lock) < 4 || user.asked.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the second call never queued");
+        user.release.notify_one();
+    };
+    let (first, second, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(call("first"), call("second"), answer)
+    }).await.expect("a queued call asked again, and nobody answered it");
+    assert_eq!(text(&first.unwrap()), "\"create_issue\" saw \"first\"");
+    assert_eq!(text(&second.unwrap()), "\"create_issue\" saw \"second\"");
+    assert_eq!(user.asked.lock().unwrap().len(), 1, "the queued call didn't ask again");
+    assert_eq!(home.server(&id).await.policies.get("create_issue"), Some(&Policy::Allow));
+
+    // The choice is saved: after a restart, the tool runs without asking.
+    let nobody = Person::answering(DENY);
+    let later = tokio::time::timeout(Duration::from_secs(10), admitted(
+        &McpState::default(), &home.0, &nobody, "fixture-tracker", "create_issue", &json!({}), &json!({"text": "later"}),
+    )).await.expect("a saved choice still asked");
+    assert!(later.is_ok());
+    assert!(nobody.asked.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_server_saved_as_public_cannot_reach_this_machine() {
     let fixture = serve();

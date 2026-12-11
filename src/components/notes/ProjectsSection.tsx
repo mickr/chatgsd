@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
 import * as projectsService from "../../services/projects";
-import type { Project, ProjectFile, ProjectFolder } from "../../services/projects";
+import type { FolderContents, Project, ProjectFolder } from "../../services/projects";
 import { errorMessage } from "../../services/agent";
 import {
   buildProjectTree,
@@ -16,6 +16,7 @@ import {
 import { formatDate } from "../../lib/utils";
 import { IconButton } from "../ui";
 import {
+  AddNoteIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FolderIcon,
@@ -25,6 +26,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   TrashIcon,
+  UploadIcon,
 } from "../icons";
 import { FolderNameDialog } from "./FolderNameDialog";
 
@@ -46,8 +48,8 @@ const rowClass =
   "flex items-center gap-1.5 py-1.5 cursor-pointer rounded-md select-none transition-colors hover:bg-bg-muted";
 const chevronClass = "w-4 h-4 stroke-[1.6] text-text-muted/60 shrink-0";
 
-/** A linked folder's files, or why they couldn't be read; absent while loading. */
-type FolderFiles = ProjectFile[] | { error: string };
+/** A linked folder's files and subfolders, or why they couldn't be read; absent while loading. */
+type FolderFiles = FolderContents | { error: string };
 
 const folderKey = (project: Project, folder: ProjectFolder) =>
   `${project.id}|${folder.path}`;
@@ -58,6 +60,14 @@ function loadToggled(): Set<string> {
     return saved ? new Set(JSON.parse(saved)) : new Set();
   } catch {
     return new Set();
+  }
+}
+
+function saveToggled(toggled: Set<string>) {
+  try {
+    localStorage.setItem(TOGGLED_KEY, JSON.stringify([...toggled]));
+  } catch {
+    // Ignore localStorage errors
   }
 }
 
@@ -185,6 +195,55 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
+interface AddToFolderProps {
+  /** The target folder, relative to the linked folder; "" for the linked folder itself. */
+  folder: string;
+  disabled?: boolean;
+  onNewNote: (folder: string) => void;
+  onAddFiles: (folder: string) => void;
+}
+
+/** The menu items that put markdown into a folder. */
+function AddToFolderItems({ folder, disabled, onNewNote, onAddFiles }: AddToFolderProps) {
+  return (
+    <>
+      <ContextMenu.Item
+        className={menuItemClass}
+        onSelect={() => onNewNote(folder)}
+        disabled={disabled}
+      >
+        <AddNoteIcon className="w-4 h-4 stroke-[1.6]" />
+        New Note
+      </ContextMenu.Item>
+      <ContextMenu.Item
+        className={menuItemClass}
+        onSelect={() => onAddFiles(folder)}
+        disabled={disabled}
+      >
+        <UploadIcon className="w-4 h-4 stroke-[1.6]" />
+        Add Markdown Files…
+      </ContextMenu.Item>
+    </>
+  );
+}
+
+/** The hover button that creates a note in a folder. */
+function NewNoteButton({ folder, onNewNote }: Pick<AddToFolderProps, "folder" | "onNewNote">) {
+  return (
+    <IconButton
+      size="xs"
+      title="New Note"
+      className="opacity-0 group-hover:opacity-100"
+      onClick={(event) => {
+        event.stopPropagation();
+        onNewNote(folder);
+      }}
+    >
+      <AddNoteIcon className="w-4 h-4 stroke-[1.6]" />
+    </IconButton>
+  );
+}
+
 interface TreeProps {
   node: ProjectTreeNode;
   depth: number;
@@ -193,10 +252,21 @@ interface TreeProps {
   toggled: Set<string>;
   onToggle: (key: string) => void;
   onOpenFile: (file: string) => void;
+  onNewNote: (folder: string) => void;
+  onAddFiles: (folder: string) => void;
 }
 
 /** The subfolders and markdown files directly inside one folder. */
-function TreeContents({ node, depth, scope, toggled, onToggle, onOpenFile }: TreeProps) {
+function TreeContents({
+  node,
+  depth,
+  scope,
+  toggled,
+  onToggle,
+  onOpenFile,
+  onNewNote,
+  onAddFiles,
+}: TreeProps) {
   const indent = { paddingLeft: `${depth * 12 + 8}px`, paddingRight: "8px" };
   return (
     <>
@@ -205,16 +275,30 @@ function TreeContents({ node, depth, scope, toggled, onToggle, onOpenFile }: Tre
         const expanded = toggled.has(key);
         return (
           <div key={child.path} className="flex flex-col gap-0.5">
-            <div
-              className={rowClass}
-              style={indent}
-              onClick={() => onToggle(key)}
-              role="button"
-              tabIndex={-1}
-            >
-              <Chevron open={expanded} />
-              <span className="text-sm text-text-muted truncate">{child.name}</span>
-            </div>
+            <ContextMenu.Root>
+              <ContextMenu.Trigger asChild>
+                <div
+                  className={`${rowClass} group`}
+                  style={indent}
+                  onClick={() => onToggle(key)}
+                  role="button"
+                  tabIndex={-1}
+                >
+                  <Chevron open={expanded} />
+                  <span className="text-sm text-text-muted truncate flex-1">{child.name}</span>
+                  <NewNoteButton folder={child.path} onNewNote={onNewNote} />
+                </div>
+              </ContextMenu.Trigger>
+              <ContextMenu.Portal>
+                <ContextMenu.Content className={menuContentClass}>
+                  <AddToFolderItems
+                    folder={child.path}
+                    onNewNote={onNewNote}
+                    onAddFiles={onAddFiles}
+                  />
+                </ContextMenu.Content>
+              </ContextMenu.Portal>
+            </ContextMenu.Root>
             {expanded && (
               <TreeContents
                 node={child}
@@ -223,6 +307,8 @@ function TreeContents({ node, depth, scope, toggled, onToggle, onOpenFile }: Tre
                 toggled={toggled}
                 onToggle={onToggle}
                 onOpenFile={onOpenFile}
+                onNewNote={onNewNote}
+                onAddFiles={onAddFiles}
               />
             )}
           </div>
@@ -248,22 +334,11 @@ function TreeContents({ node, depth, scope, toggled, onToggle, onOpenFile }: Tre
 
 /** Where the folder lives and what it holds, under its name. */
 function folderDetail(folder: ProjectFolder, files: FolderFiles | undefined): string {
-  if (folder.remote) {
-    const { status, detail, lastSynced } = folder.remote;
-    if (status === "syncing") return detail ?? "Syncing…";
-    if (status === "needs_auth") return detail ?? "Sign-in needed";
-    if (status === "conflict") return detail ?? "Sync conflict";
-    if (status === "error") return detail ?? "Sync error";
-    const syncedPart = lastSynced ? `Synced ${formatDate(lastSynced)}` : "WebDAV";
-    if (!files) return `${syncedPart} · Reading…`;
-    if (!Array.isArray(files)) return `${syncedPart} · ${files.error}`;
-    return syncedPart;
-  }
   const place = shortPath(folder.path);
   if (folder.missing) return `Not found · ${place}`;
   if (!files) return `Reading… · ${place}`;
-  if (!Array.isArray(files)) return files.error;
-  const changed = latestChange(files);
+  if ("error" in files) return files.error;
+  const changed = latestChange(files.files);
   return changed === null
     ? `No markdown files · ${place}`
     : `Changed ${formatDate(changed)} · ${place}`;
@@ -276,6 +351,7 @@ interface LinkedFolderProps {
   toggled: Set<string>;
   onToggle: (key: string) => void;
   onRefresh: (project: Project, folder: ProjectFolder) => void;
+  onExpand: (keys: string[]) => void;
 }
 
 const LinkedFolder = memo(function LinkedFolder({
@@ -285,11 +361,60 @@ const LinkedFolder = memo(function LinkedFolder({
   toggled,
   onToggle,
   onRefresh,
+  onExpand,
 }: LinkedFolderProps) {
   const key = folderKey(project, folder);
   const expanded = toggled.has(key);
-  const listed = Array.isArray(files) ? files : null;
-  const tree = useMemo(() => (listed ? buildProjectTree(listed) : null), [listed]);
+  const listed = files && !("error" in files) ? files : null;
+  const tree = useMemo(
+    () => (listed ? buildProjectTree(listed.files, listed.folders) : null),
+    [listed],
+  );
+
+  /** Re-reads the folder and opens it down to `path`, so what was added there shows. */
+  const reveal = useCallback(
+    (path: string) => {
+      onRefresh(project, folder);
+      const parts = path ? path.split("/") : [];
+      onExpand([key, ...parts.map((_, i) => `${key}|${parts.slice(0, i + 1).join("/")}`)]);
+    },
+    [folder, key, onExpand, onRefresh, project],
+  );
+
+  const handleNewNote = useCallback(
+    (path: string) => {
+      projectsService
+        .createNote(project.id, folder.label, path)
+        .then((id) => {
+          reveal(path);
+          return projectsService.openFile(id);
+        })
+        .catch((error) => toast.error(errorMessage(error)));
+    },
+    [folder.label, project.id, reveal],
+  );
+
+  const handleAddFiles = useCallback(
+    async (path: string) => {
+      const name = path ? leafName(path) : folder.label;
+      try {
+        const selected = await open({
+          multiple: true,
+          title: `Add markdown files to ${name}`,
+          filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+        });
+        const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
+        if (paths.length === 0) return;
+        const ids = await projectsService.addFiles(project.id, folder.label, path, paths);
+        reveal(path);
+        if (ids.length === 1) await projectsService.openFile(ids[0]);
+        else toast.success(`Added ${ids.length} notes to ${name}`);
+      } catch (error) {
+        toast.error(errorMessage(error));
+      }
+    },
+    [folder.label, project.id, reveal],
+  );
 
   const handleToggle = useCallback(() => {
     if (!expanded) onRefresh(project, folder);
@@ -311,43 +436,21 @@ const LinkedFolder = memo(function LinkedFolder({
     );
   }, [folder.path]);
 
-  const handleSync = useCallback(() => {
-    projectsService
-      .syncWebDavFolder(project.id, folder.label)
-      .then(() => onRefresh(project, folder))
-      .catch((error) => toast.error(errorMessage(error)));
-  }, [folder, onRefresh, project]);
-
-  const handleAuthorize = useCallback(() => {
-    projectsService
-      .authorizeWebDavFolder(project.id, folder.label)
-      .then(() => {
-        onRefresh(project, folder);
-        toast.success(`Synced ${folder.label}`);
-      })
-      .catch((error) => toast.error(errorMessage(error)));
-  }, [folder, onRefresh, project]);
-
   const handleRemove = useCallback(() => {
     projectsService
       .removeFolder(project.id, folder.label)
       .catch((error) => toast.error(errorMessage(error)));
   }, [folder.label, project.id]);
 
-  const hasRemoteWarning =
-    folder.remote?.status === "needs_auth" ||
-    folder.remote?.status === "conflict" ||
-    folder.remote?.status === "error";
-
   return (
     <div className="flex flex-col gap-0.5">
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            className={`${rowClass} items-start`}
+            className={`${rowClass} group items-start`}
             style={{ paddingLeft: "20px", paddingRight: "8px" }}
             onClick={handleToggle}
-            title={folder.remote ? folder.remote.url : folder.path}
+            title={folder.path}
             role="button"
             tabIndex={-1}
           >
@@ -357,15 +460,16 @@ const LinkedFolder = memo(function LinkedFolder({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <FolderIcon className="w-4 h-4 stroke-[1.6] opacity-50 shrink-0" />
-                <span className="text-sm text-text truncate">{folder.label}</span>
+                <span className="text-sm text-text truncate flex-1">{folder.label}</span>
                 {listed && (
                   <span className="ml-auto shrink-0 text-2xs font-medium text-text-muted">
-                    {listed.length}
+                    {listed.files.length}
                   </span>
                 )}
+                {!folder.missing && <NewNoteButton folder="" onNewNote={handleNewNote} />}
               </div>
               <div
-                className={`text-2xs truncate ${folder.missing || hasRemoteWarning ? "text-red-500" : "text-text-muted"}`}
+                className={`text-2xs truncate ${folder.missing ? "text-red-500" : "text-text-muted"}`}
               >
                 {folderDetail(folder, files)}
               </div>
@@ -374,21 +478,13 @@ const LinkedFolder = memo(function LinkedFolder({
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
           <ContextMenu.Content className={menuContentClass}>
-            {folder.remote && (
-              <>
-                <ContextMenu.Item className={menuItemClass} onSelect={handleSync}>
-                  <RefreshCwIcon className="w-4 h-4 stroke-[1.6]" />
-                  Sync now
-                </ContextMenu.Item>
-                {(folder.remote.status === "needs_auth" || folder.remote.status === "error") && (
-                  <ContextMenu.Item className={menuItemClass} onSelect={handleAuthorize}>
-                    <FolderPlusIcon className="w-4 h-4 stroke-[1.6]" />
-                    Sign in…
-                  </ContextMenu.Item>
-                )}
-                <ContextMenu.Separator className={menuSeparatorClass} />
-              </>
-            )}
+            <AddToFolderItems
+              folder=""
+              disabled={folder.missing}
+              onNewNote={handleNewNote}
+              onAddFiles={handleAddFiles}
+            />
+            <ContextMenu.Separator className={menuSeparatorClass} />
             <ContextMenu.Item
               className={menuItemClass}
               onSelect={handleShow}
@@ -420,6 +516,8 @@ const LinkedFolder = memo(function LinkedFolder({
           toggled={toggled}
           onToggle={onToggle}
           onOpenFile={handleOpenFile}
+          onNewNote={handleNewNote}
+          onAddFiles={handleAddFiles}
         />
       )}
     </div>
@@ -432,9 +530,9 @@ interface ProjectItemProps {
   toggled: Set<string>;
   onToggle: (key: string) => void;
   onAddFolders: (project: Project) => void;
-  onConnectWebDav: (project: Project) => void;
   onRename: (project: Project) => void;
   onRefresh: (project: Project, folder: ProjectFolder) => void;
+  onExpand: (keys: string[]) => void;
 }
 
 const ProjectItem = memo(function ProjectItem({
@@ -443,9 +541,9 @@ const ProjectItem = memo(function ProjectItem({
   toggled,
   onToggle,
   onAddFolders,
-  onConnectWebDav,
   onRename,
   onRefresh,
+  onExpand,
 }: ProjectItemProps) {
   // Projects start open; linked folders and their subfolders start closed.
   const expanded = !toggled.has(project.id);
@@ -493,13 +591,6 @@ const ProjectItem = memo(function ProjectItem({
               <FolderPlusIcon className="w-4 h-4 stroke-[1.6]" />
               Add Folders…
             </ContextMenu.Item>
-            <ContextMenu.Item
-              className={menuItemClass}
-              onSelect={() => onConnectWebDav(project)}
-            >
-              <RefreshCwIcon className="w-4 h-4 stroke-[1.6]" />
-              Connect WebDAV Folder…
-            </ContextMenu.Item>
             <ContextMenu.Item className={menuItemClass} onSelect={() => onRename(project)}>
               <PencilIcon className="w-4 h-4 stroke-[1.6]" />
               Rename…
@@ -522,6 +613,7 @@ const ProjectItem = memo(function ProjectItem({
             toggled={toggled}
             onToggle={onToggle}
             onRefresh={onRefresh}
+            onExpand={onExpand}
           />
         ))}
       {expanded && project.folders.length === 0 && (
@@ -554,9 +646,7 @@ export function ProjectsSection() {
   );
   const [height, setHeight] = useState(loadHeight);
   const [naming, setNaming] = useState<{ project: Project | null } | null>(null);
-  const [connectingWebDav, setConnectingWebDav] = useState<Project | null>(null);
   const requested = useRef(new Set<string>());
-  const lastSyncedRef = useRef<Record<string, number | null>>({});
 
   useEffect(() => {
     let disposed = false;
@@ -583,30 +673,18 @@ export function ProjectsSection() {
   const readFolder = useCallback((project: Project, folder: ProjectFolder) => {
     const key = folderKey(project, folder);
     projectsService
-      .folderFiles(project.id, folder.label)
+      .folderContents(project.id, folder.label)
       .then((listed): FolderFiles => listed)
       .catch((error): FolderFiles => ({ error: errorMessage(error) }))
       .then((result) => setFiles((current) => ({ ...current, [key]: result })));
   }, []);
 
-  // Read each linked folder once, and re-read WebDAV folders when a sync finishes.
+  // Read each linked folder once; opening one or adding to it reads it again.
   useEffect(() => {
     for (const project of projects ?? []) {
       for (const folder of project.folders) {
         const key = folderKey(project, folder);
-        if (folder.missing) continue;
-        const syncedAt = folder.remote?.lastSynced ?? null;
-        const syncUpdated =
-          folder.remote !== undefined &&
-          syncedAt !== null &&
-          lastSyncedRef.current[key] !== syncedAt;
-        if (syncUpdated) {
-          lastSyncedRef.current[key] = syncedAt;
-          requested.current.add(key);
-          readFolder(project, folder);
-          continue;
-        }
-        if (requested.current.has(key)) continue;
+        if (folder.missing || requested.current.has(key)) continue;
         requested.current.add(key);
         readFolder(project, folder);
       }
@@ -617,11 +695,16 @@ export function ProjectsSection() {
     setToggled((current) => {
       const next = new Set(current);
       if (!next.delete(key)) next.add(key);
-      try {
-        localStorage.setItem(TOGGLED_KEY, JSON.stringify([...next]));
-      } catch {
-        // Ignore localStorage errors
-      }
+      saveToggled(next);
+      return next;
+    });
+  }, []);
+
+  const handleExpand = useCallback((keys: string[]) => {
+    setToggled((current) => {
+      if (keys.every((key) => current.has(key))) return current;
+      const next = new Set([...current, ...keys]);
+      saveToggled(next);
       return next;
     });
   }, []);
@@ -657,25 +740,6 @@ export function ProjectsSection() {
       toast.error(errorMessage(error));
     }
   }, []);
-
-  const handleConnectWebDav = useCallback((project: Project) => {
-    setConnectingWebDav(project);
-  }, []);
-
-  const handleWebDavSubmitted = useCallback(
-    async (url: string) => {
-      if (!connectingWebDav) return;
-      const project = connectingWebDav;
-      setConnectingWebDav(null);
-      try {
-        await projectsService.addWebDavFolder(project.id, url);
-        toast.success("WebDAV folder synced");
-      } catch (error) {
-        toast.error(errorMessage(error));
-      }
-    },
-    [connectingWebDav],
-  );
 
   const handleRename = useCallback((project: Project) => setNaming({ project }), []);
 
@@ -736,9 +800,9 @@ export function ProjectsSection() {
               toggled={toggled}
               onToggle={handleToggle}
               onAddFolders={handleAddFolders}
-              onConnectWebDav={handleConnectWebDav}
               onRename={handleRename}
               onRefresh={readFolder}
+              onExpand={handleExpand}
             />
           ))}
         </div>
@@ -756,16 +820,6 @@ export function ProjectsSection() {
         confirmLabel={naming?.project ? "Rename" : "Create"}
         defaultValue={naming?.project?.name ?? ""}
         placeholder="Project name"
-      />
-      <FolderNameDialog
-        open={connectingWebDav !== null}
-        onOpenChange={(open) => !open && setConnectingWebDav(null)}
-        onConfirm={handleWebDavSubmitted}
-        title="Connect WebDAV folder"
-        description="Enter a WebDAV folder URL (such as Engine Room's /dav/docs). If it uses OAuth, your browser will open to sign in."
-        confirmLabel="Connect"
-        defaultValue=""
-        placeholder="https://engineroom.athena.test/dav/docs"
       />
     </div>
   );

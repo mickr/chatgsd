@@ -2275,14 +2275,18 @@ export function AgentProvider({
     },
     [currentNoteId, permissionMode, updateConversation],
   );
-  const pendingQuestion = useMemo(() => {
-    let question: QuestionItem | null = null;
-    if (conversation.runId)
-      for (const item of conversation.items)
-        if (item.type === "question" && item.runId === conversation.runId)
-          question = item.answer === null ? item : null;
-    return question;
-  }, [conversation]);
+  // The run can wait on several questions at once, such as parallel MCP
+  // approvals; they're answered oldest first, so none is left stranded.
+  const pendingQuestion = useMemo(
+    () =>
+      (conversation.runId &&
+        conversation.items.find(
+          (item): item is QuestionItem =>
+            item.type === "question" && item.runId === conversation.runId && item.answer === null,
+        )) ||
+      null,
+    [conversation],
+  );
   const answerQuestion = useCallback(
     async (answer: QuestionAnswer) => {
       if (!pendingQuestion || !runs.current.has(pendingQuestion.runId)) return;

@@ -21,6 +21,7 @@ mod agent;
 mod semantic;
 mod legacy_data;
 mod menu;
+mod speech;
 
 // Note metadata for list display
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2004,7 +2005,6 @@ async fn read_file_direct(path: String) -> Result<FileContent, String> {
 
 #[tauri::command]
 async fn save_file_direct(
-    app: AppHandle,
     path: String,
     content: String,
     expected_hash: Option<String>,
@@ -2013,11 +2013,6 @@ async fn save_file_direct(
     if let Some(conflict) = checked_write(&canonical, &canonical, &content, expected_hash.as_deref()).await? {
         return Ok(SaveResult::Conflict { disk_content: conflict.content, disk_modified: conflict.modified });
     }
-
-    let push_path = canonical.clone();
-    tauri::async_runtime::spawn(async move {
-        agent::webdav::push_saved_file(app, push_path).await;
-    });
 
     let metadata = fs::metadata(&canonical)
         .await
@@ -3794,7 +3789,6 @@ pub fn run() {
 
             // Load app config on startup (contains notes folder path)
             let mut app_config = load_app_config(app.handle());
-            agent::webdav::start_background_sync(app.handle().clone());
 
             // Normalize legacy/invalid saved paths (e.g. file:// URI from older builds)
             if let Some(saved_path) = app_config.notes_folder.clone() {
@@ -3998,14 +3992,13 @@ pub fn run() {
             agent::projects::projects_rename,
             agent::projects::projects_remove,
             agent::projects::projects_add_folder,
-            agent::projects::projects_add_webdav_folder,
-            agent::projects::projects_sync_webdav_folder,
-            agent::projects::projects_authorize_webdav_folder,
             agent::projects::projects_remove_folder,
-            agent::projects::projects_folder_files,
+            agent::projects::projects_folder_contents,
             agent::projects::projects_search,
             agent::projects::projects_read_file,
             agent::projects::projects_open_file,
+            agent::projects::projects_create_note,
+            agent::projects::projects_add_files,
             agent::conversations::agent_list_conversations,
             agent::conversations::agent_note_memory,
             agent::conversations::agent_forget_memory,
@@ -4051,6 +4044,9 @@ pub fn run() {
             get_cli_status,
             set_title_bar_theme,
             restart_app,
+            speech::speech_voices,
+            speech::speech_render,
+            speech::speech_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -28,8 +28,8 @@ const approval: QuestionItem = {
   }),
   answer: null,
 };
-const render = (item: QuestionItem, pending: boolean) =>
-  act(() => root.render(<AgentQuestion item={item} pending={pending} onAnswer={onAnswer} />));
+const render = (item: QuestionItem, status: "pending" | "queued" | "closed") =>
+  act(() => root.render(<AgentQuestion item={item} status={status} onAnswer={onAnswer} />));
 const button = (label: string) =>
   [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
 
@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 it("shows a waiting call as the agent laid it out, with what is sent, above the buttons", () => {
-  render(approval, true);
+  render(approval, "pending");
   expect(container.querySelector("details")).toBeNull();
   const text = container.textContent!;
   expect(text).toContain("OPS · Book the ferry");
@@ -60,7 +60,7 @@ it("shows a waiting call as the agent laid it out, with what is sent, above the 
 });
 
 it("keeps an answered call a click away", () => {
-  render({ ...approval, answer: "Create ticket" }, false);
+  render({ ...approval, answer: "Create ticket" }, "closed");
   expect(container.textContent).toContain("You answered: Create ticket");
   expect(button("Create ticket")).toBeUndefined();
   const call = container.querySelector("details")!;
@@ -70,7 +70,7 @@ it("keeps an answered call a click away", () => {
 });
 
 it("leaves a plain question as it was", () => {
-  render({ ...approval, question: "Which day?", options: ["Saturday", "Sunday"], preview: null }, true);
+  render({ ...approval, question: "Which day?", options: ["Saturday", "Sunday"], preview: null }, "pending");
   expect(container.querySelector("details")).toBeNull();
   expect(container.textContent).not.toContain("What is sent");
   expect(button("Sunday")).toBeDefined();

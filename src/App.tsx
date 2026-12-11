@@ -226,6 +226,13 @@ function AppWorkspace({ editorRef, onEditorReady }: {
         return;
       }
 
+      // Cmd+Shift+L - Listen to the note
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("toggle-listen"));
+        return;
+      }
+
       // Escape exits focus mode when not in editor
       if (e.key === "Escape" && focusMode && !isInEditor) {
         e.preventDefault();
@@ -243,6 +250,11 @@ function AppWorkspace({ editorRef, onEditorReady }: {
           e.preventDefault();
           editorRef.current?.commands.focus();
         }
+        return;
+      }
+
+      // The listen player and its voice menu handle their own Tab, Enter and arrow keys.
+      if (target.closest("[data-listen-player], [data-listen-voices]") && !e.metaKey && !e.ctrlKey) {
         return;
       }
 

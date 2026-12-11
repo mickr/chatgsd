@@ -212,7 +212,7 @@ export const AgentMessage = memo(function AgentMessage({
     return (
       <AgentQuestion
         item={item}
-        pending={item.id === pendingQuestionId}
+        status={item.id === pendingQuestionId ? "pending" : active && pendingQuestionId !== null ? "queued" : "closed"}
         onAnswer={onAnswer}
       />
     );

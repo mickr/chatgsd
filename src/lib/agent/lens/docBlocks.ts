@@ -98,7 +98,7 @@ export function headingsInDoc(doc: PMNode, blocks: readonly DocLensBlock[]): Len
 }
 
 /** Maps a UTF-16 offset in `block.text` to a ProseMirror document position via binary search. */
-export function posFor(block: DocLensBlock, offset: number): number {
+export function posFor(block: Pick<DocLensBlock, "text" | "runs">, offset: number): number {
   const { runs } = block;
   if (!runs.length) return 0;
 

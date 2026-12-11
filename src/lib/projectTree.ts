@@ -9,8 +9,11 @@ export interface ProjectTreeNode {
   files: ProjectFile[];
 }
 
-/** Arranges a linked folder's files, which arrive ordered by ID, as a tree. */
-export function buildProjectTree(files: ProjectFile[]): ProjectTreeNode {
+/**
+ * Arranges a linked folder's files, which arrive ordered by ID, as a tree.
+ * `folders` adds subfolders that hold no markdown yet, so notes can go in them.
+ */
+export function buildProjectTree(files: ProjectFile[], folders: string[]): ProjectTreeNode {
   const root: ProjectTreeNode = { name: "", path: "", folders: [], files: [] };
   const nodes = new Map<string, ProjectTreeNode>([["", root]]);
   const folder = (path: string): ProjectTreeNode => {
@@ -22,6 +25,7 @@ export function buildProjectTree(files: ProjectFile[]): ProjectTreeNode {
     folder(cut < 0 ? "" : path.slice(0, cut)).folders.push(node);
     return node;
   };
+  for (const path of folders) folder(path);
   for (const file of files) {
     const cut = file.id.lastIndexOf("/");
     folder(cut < 0 ? "" : file.id.slice(0, cut)).files.push(file);

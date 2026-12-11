@@ -42,11 +42,11 @@ function continuesAcrossAbbreviation(prevText: string, nextText: string): boolea
 }
 
 /**
- * Splits a block's rendered text into sentences with exact UTF-16 offsets.
- * Sentences under four words are dropped because short titles and fragments
- * were unstable in testing.
+ * Splits a block's rendered text into trimmed sentence spans with exact UTF-16
+ * offsets, keeping soft wraps, common abbreviations and citation markers inside
+ * their sentence.
  */
-export function sentencesIn(text: string): LensSentence[] {
+export function sentenceSpans(text: string): Span[] {
   if (!text.trim()) return [];
   const raw: Span[] = [];
   // Markdown soft wraps are not sentence boundaries; keep UTF-16 positions unchanged.
@@ -86,15 +86,22 @@ export function sentencesIn(text: string): LensSentence[] {
     attached.push(span);
   }
 
-  const sentences: LensSentence[] = [];
+  const spans: Span[] = [];
   for (const span of attached) {
     let { start, end } = span;
     while (start < end && /\s/.test(text[start])) start++;
     while (end > start && /\s/.test(text[end - 1])) end--;
-    if (start >= end) continue;
-    const sentence = text.slice(start, end);
-    if (wordCount(sentence) < MIN_WORDS) continue;
-    sentences.push({ text: sentence, start, end });
+    if (start < end) spans.push({ start, end });
   }
-  return sentences;
+  return spans;
+}
+
+/**
+ * Sentences of a block for the reading lens. Sentences under four words are
+ * dropped because short titles and fragments were unstable in testing.
+ */
+export function sentencesIn(text: string): LensSentence[] {
+  return sentenceSpans(text)
+    .map(({ start, end }) => ({ text: text.slice(start, end), start, end }))
+    .filter((sentence) => wordCount(sentence.text) >= MIN_WORDS);
 }
