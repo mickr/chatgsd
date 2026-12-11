@@ -130,6 +130,13 @@ jobs:
       - name: Set the version
         run: node scripts/set-version.mjs "$VERSION"
 
+      # The runner's PATH doesn't include rustup's ~/.cargo/bin. Add it rather
+      # than run a rustup installer, which would edit the Mac's shell profile.
+      - name: Put Rust on PATH
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/cargo" --version
+
       - name: Install frontend dependencies
         run: npm ci
 
