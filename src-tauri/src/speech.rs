@@ -23,6 +23,7 @@ pub struct SpeechVoice {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase", tag = "kind")]
+#[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only the macOS renderer sends events"))]
 pub enum SpeechEvent {
     /// `words` is flat `[start, length, ms]` triples: UTF-16 range in the chunk text and its start time.
     Chunk { index: usize, path: String, duration: f64, words: Vec<u64> },
