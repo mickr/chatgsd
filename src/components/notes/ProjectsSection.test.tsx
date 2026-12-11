@@ -2,14 +2,24 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import type * as ProjectsService from "../../services/projects";
 import type { Project } from "../../services/projects";
 import { TooltipProvider } from "../ui";
 import { ProjectsSection } from "./ProjectsSection";
 
+const handbookContents = (): ProjectsService.FolderContents => ({
+  files: [
+    { id: "guides/setup/install", modified: 1_700_000_000 },
+    { id: "guides/style", modified: 1_600_000_000 },
+    { id: "readme", modified: 1_650_000_000 },
+  ],
+  folders: ["guides", "guides/drafts", "guides/setup"],
+});
 const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   changed: null as ((projects: unknown[]) => void) | null,
+  contents: null as unknown as ProjectsService.FolderContents,
 }));
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
@@ -28,14 +38,12 @@ vi.mock("../../services/projects", async (original) => ({
   createProject: vi.fn(() => Promise.resolve()),
   addFolder: vi.fn(() => Promise.resolve()),
   removeFolder: vi.fn(() => Promise.resolve()),
-  folderFiles: vi.fn(() =>
-    Promise.resolve([
-      { id: "guides/setup/install", modified: 1_700_000_000 },
-      { id: "guides/style", modified: 1_600_000_000 },
-      { id: "readme", modified: 1_650_000_000 },
-    ]),
-  ),
+  folderContents: vi.fn(() => Promise.resolve(state.contents)),
   openFile: vi.fn(() => Promise.resolve()),
+  createNote: vi.fn(() => Promise.resolve("project:Client Work/handbook/guides/Untitled")),
+  addFiles: vi.fn(() =>
+    Promise.resolve(["project:Client Work/handbook/docs", "project:Client Work/handbook/specs"]),
+  ),
 }));
 const projects = await import("../../services/projects");
 
@@ -71,6 +79,7 @@ const click = (element: HTMLElement) => act(async () => element.click());
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  state.contents = handbookContents();
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
 });
@@ -96,15 +105,15 @@ it("shows each linked folder's place, file count and last change without opening
   expect(container.textContent).not.toContain("readme");
 
   expect(row("archive").textContent).toContain("Not found · /Volumes/Old/archive");
-  expect(projects.folderFiles).toHaveBeenCalledTimes(1);
-  expect(projects.folderFiles).toHaveBeenCalledWith("p1", "handbook");
+  expect(projects.folderContents).toHaveBeenCalledTimes(1);
+  expect(projects.folderContents).toHaveBeenCalledWith("p1", "handbook");
 });
 
 it("opens a linked folder into its tree and opens a file by its project ID", async () => {
   await render([handbook]);
 
   await click(row("handbook"));
-  expect(projects.folderFiles).toHaveBeenCalledTimes(2);
+  expect(projects.folderContents).toHaveBeenCalledTimes(2);
   expect(row("readme")).toBeTruthy();
   expect(container.textContent).not.toContain("style");
 
@@ -117,6 +126,62 @@ it("opens a linked folder into its tree and opens a file by its project ID", asy
   expect(projects.openFile).toHaveBeenLastCalledWith(
     "project:Client Work/handbook/guides/setup/install",
   );
+});
+
+it("creates a note in a subfolder, shows it and opens it for editing", async () => {
+  await render([handbook]);
+  await click(row("handbook"));
+  expect(container.textContent).not.toContain("style");
+
+  await click(row("guides").querySelector<HTMLElement>('[aria-label="New Note"]')!);
+
+  expect(projects.createNote).toHaveBeenCalledWith("p1", "handbook", "guides");
+  expect(projects.folderContents).toHaveBeenCalledTimes(3);
+  expect(row("style")).toBeTruthy();
+  expect(projects.openFile).toHaveBeenCalledWith("project:Client Work/handbook/guides/Untitled");
+});
+
+it("creates the first note in an empty subfolder and opens it", async () => {
+  const created = "project:Client Work/handbook/guides/drafts/Untitled";
+  vi.mocked(projects.createNote).mockImplementationOnce(async () => {
+    state.contents = {
+      ...state.contents,
+      files: [...state.contents.files, { id: "guides/drafts/Untitled", modified: 1_700_000_100 }],
+    };
+    return created;
+  });
+  await render([handbook]);
+  await click(row("handbook"));
+  await click(row("guides"));
+  expect(row("drafts")).toBeTruthy();
+
+  await click(row("drafts").querySelector<HTMLElement>('[aria-label="New Note"]')!);
+
+  expect(projects.createNote).toHaveBeenCalledWith("p1", "handbook", "guides/drafts");
+  expect(row("Untitled")).toBeTruthy();
+  expect(projects.openFile).toHaveBeenCalledWith(created);
+});
+
+it("adds picked markdown files to a linked folder without opening a window for each", async () => {
+  await render([handbook]);
+
+  await act(async () => {
+    row("handbook").dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }),
+    );
+  });
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (entry) => entry.textContent === "Add Markdown Files…",
+  )!;
+  await click(item);
+
+  expect(projects.addFiles).toHaveBeenCalledWith("p1", "handbook", "", [
+    "/Users/sam/code/app/docs",
+    "/Volumes/Work/specs",
+  ]);
+  expect(projects.openFile).not.toHaveBeenCalled();
+  expect(toast.success).toHaveBeenCalledWith("Added 2 notes to handbook");
+  expect(row("readme")).toBeTruthy();
 });
 
 it("adds every folder picked, and follows changes the backend announces", async () => {
@@ -218,55 +283,5 @@ describe("resizing", () => {
     await click([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Projects"))!);
     expect(container.querySelector('[aria-label="Resize projects"]')).toBeNull();
     expect(container.querySelector<HTMLElement>(".border-t")!.style.height).toBe("");
-  });
-});
-
-describe("WebDAV synced folders", () => {
-  it("shows remote sync status and re-reads files when a sync finishes", async () => {
-    const synced: Project = {
-      id: "er",
-      name: "Engine Room",
-      folders: [
-        {
-          label: "Engine Room Docs",
-          path: "/Users/me/Library/Application Support/ai.chatgsd.desktop/agent/webdav/mirrors/1",
-          missing: false,
-          remote: {
-            id: "1",
-            url: "https://engineroom.athena.test/dav/docs",
-            status: "needs_auth",
-            detail: "Sign-in required",
-            lastSynced: null,
-          },
-        },
-      ],
-    };
-
-    await render([synced]);
-    expect(container.textContent).toContain("Sign-in required");
-
-    await act(async () => {
-      state.changed?.([
-        {
-          ...synced,
-          folders: [
-            {
-              ...synced.folders[0],
-              remote: {
-                ...synced.folders[0].remote!,
-                status: "synced",
-                detail: null,
-                lastSynced: 1700000100,
-              },
-            },
-          ],
-        },
-      ]);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(container.textContent).toContain("Synced");
-    expect(projects.folderFiles).toHaveBeenCalledTimes(2);
   });
 });

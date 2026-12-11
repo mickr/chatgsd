@@ -1,23 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type RemoteSyncStatus =
-  | "idle"
-  | "syncing"
-  | "synced"
-  | "needs_auth"
-  | "conflict"
-  | "error";
-
-/** Sync state for a project folder backed by a WebDAV server. */
-export interface RemoteFolder {
-  id: string;
-  url: string;
-  status: RemoteSyncStatus;
-  detail: string | null;
-  lastSynced: number | null;
-}
-
 /** A folder linked into a project from anywhere on this Mac. */
 export interface ProjectFolder {
   /** Names the folder in file IDs; unique within its project. */
@@ -25,8 +8,6 @@ export interface ProjectFolder {
   path: string;
   /** Moved, deleted, or on a disconnected drive. */
   missing: boolean;
-  /** Present when this folder mirrors a remote WebDAV source. */
-  remote?: RemoteFolder;
 }
 /** A named collection of linked folders. */
 export interface Project {
@@ -39,6 +20,12 @@ export interface ProjectFile {
   id: string;
   /** Seconds since the Unix epoch. */
   modified: number;
+}
+/** What a linked folder holds, as the sidebar lists it. */
+export interface FolderContents {
+  files: ProjectFile[];
+  /** Subfolder paths relative to the linked folder, empty ones included. */
+  folders: string[];
 }
 
 const ID_PREFIX = "project:";
@@ -57,16 +44,16 @@ export const renameProject = (id: string, name: string) =>
 export const removeProject = (id: string) => invoke<void>("projects_remove", { id });
 export const addFolder = (id: string, path: string) =>
   invoke<void>("projects_add_folder", { id, path });
-export const addWebDavFolder = (id: string, url: string, label?: string) =>
-  invoke<void>("projects_add_webdav_folder", { id, url, label: label ?? null });
-export const syncWebDavFolder = (id: string, label: string) =>
-  invoke<void>("projects_sync_webdav_folder", { id, label });
-export const authorizeWebDavFolder = (id: string, label: string) =>
-  invoke<void>("projects_authorize_webdav_folder", { id, label });
 export const removeFolder = (id: string, label: string) =>
   invoke<void>("projects_remove_folder", { id, label });
-export const folderFiles = (id: string, label: string) =>
-  invoke<ProjectFile[]>("projects_folder_files", { id, label });
+export const folderContents = (id: string, label: string) =>
+  invoke<FolderContents>("projects_folder_contents", { id, label });
+/** Creates a note in a linked folder or one of its subfolders; resolves to its `project:` ID. */
+export const createNote = (id: string, label: string, folder: string) =>
+  invoke<string>("projects_create_note", { id, label, folder });
+/** Copies markdown files into a linked folder or one of its subfolders; resolves to their `project:` IDs. */
+export const addFiles = (id: string, label: string, folder: string, paths: string[]) =>
+  invoke<string[]>("projects_add_files", { id, label, folder, paths });
 /** A project file matching a search. */
 export interface ProjectHit {
   /** Its `project:` ID. */

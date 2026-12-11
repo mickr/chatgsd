@@ -24,7 +24,6 @@ pub mod skills_sh;
 pub mod subagents;
 pub mod tools;
 mod web;
-pub mod webdav;
 pub(crate) mod workspace;
 use events::{emit, AgentEvent};
 use serde::{Deserialize, Serialize};
