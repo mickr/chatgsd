@@ -133,6 +133,19 @@ export function serializeDocument(editor: Editor): string {
   const { doc } = editor.state;
   return serializeMarkdownJson(manager, doc.toJSON(), doc.textContent);
 }
+
+export function serializeSelection(editor: Editor, { from, to }: { from: number; to: number }): string {
+  const { doc } = editor.state;
+  const { content } = doc.slice(from, to);
+  // Inline siblings are one paragraph. A document would separate each mark with blank lines.
+  const type = content.firstChild?.isInline ? "paragraph" : "doc";
+  return serializeMarkdownJson(
+    editor.storage.markdown.manager,
+    { type, content: content.toJSON() },
+    doc.textContent,
+  );
+}
+
 /**
  * The markdown parser turns nested emphasis (`**a **b** c**`, `__**x**__`)
  * into doubled marks and inline code inside emphasis (`**`foo`**`) into
@@ -881,17 +894,9 @@ export function captureRunBinding(
   if (captureSelection) {
     const attached = attachedRange(editor);
     if (attached) {
-      const manager = editor.storage.markdown?.manager;
-      if (!manager) return null;
+      if (!editor.storage.markdown?.manager) return null;
       range = { from: attached.from, to: attached.to };
-      selectionMarkdown = serializeMarkdownJson(
-        manager,
-        {
-          type: "doc",
-          content: editor.state.doc.slice(range.from, range.to).content.toJSON(),
-        },
-        editor.state.doc.textContent,
-      );
+      selectionMarkdown = serializeSelection(editor, range);
       focusRangeId = crypto.randomUUID();
       detachSelection(editor);
       editor.view.dispatch(
@@ -1000,16 +1005,7 @@ export async function executeDocumentTool(
       let selection = "none";
       const range = attachedRange(editor);
       if (range && range.from < range.to) {
-        const markdown = serializeMarkdownJson(
-          editor.storage.markdown.manager,
-          {
-            type: "doc",
-            content: editor.state.doc
-              .slice(range.from, range.to)
-              .content.toJSON(),
-          },
-          editor.state.doc.textContent,
-        );
+        const markdown = serializeSelection(editor, range);
         selection =
           markdown.length > SELECTION_PREVIEW_CHARS
             ? `(first ${SELECTION_PREVIEW_CHARS} of ${markdown.length} characters) ${JSON.stringify(markdown.slice(0, SELECTION_PREVIEW_CHARS))}`

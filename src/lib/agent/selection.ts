@@ -78,7 +78,8 @@ export function summarizeRange(
   const opening: ReturnType<ProseMirrorNode["toJSON"]>[] = [];
   for (let index = 0; index < Math.min(content.childCount, PREVIEW_BLOCKS); index++)
     opening.push(content.child(index).toJSON());
-  const preview = clipPreview(serializeMarkdownJson(manager, { type: "doc", content: opening }, doc.textContent));
+  const type = content.firstChild?.isInline ? "paragraph" : "doc";
+  const preview = clipPreview(serializeMarkdownJson(manager, { type, content: opening }, doc.textContent));
   return {
     ...preview,
     clipped: preview.clipped || content.childCount > PREVIEW_BLOCKS,

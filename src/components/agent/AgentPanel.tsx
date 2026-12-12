@@ -1,4 +1,6 @@
 import { WorkingMemory } from "./WorkingMemory";
+import { HypothesisCard } from "./HypothesisCard";
+import { serializeSelection } from "../../lib/agent/documentTools";
 import { McpServices } from "./McpServices";
 import { ContextCenter } from "./ContextCenter";
 import type { AttachedContext, ContextRead } from "../../lib/agent/context";
@@ -333,7 +335,8 @@ export function AgentPanel(props: PanelProps) {
 
 function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   const agent = useAgent();
-  const { currentNote, selectNote } = useAgentDocument();
+  const { currentNote, selectNote, notesFolder } = useAgentDocument();
+  const tracker = useRef<{ track(): void }>(null);
   const changes = useAgentChanges(agent.editor);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [selection, setSelection] = useState<SelectionSummary | null>(null);
@@ -708,6 +711,25 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
       },
     }));
   const selectionActions = selectionRange && !reason ? actionsFor(SELECTION_ACTIONS, selectionRange) : [];
+  const passage = selectionRange && currentNote && !isProjectFileId(currentNote.id) ? () => {
+    const editor = agent.editor;
+    if (!editor || editor.isDestroyed || editor.storage.scratchDocument.noteId !== currentNote.id) return null;
+    const range = attachedRange(editor);
+    if (!range || range.from !== selectionRange.from || range.to !== selectionRange.to) return null;
+    const { doc } = editor.state;
+    const claim = doc.textBetween(range.from, range.to, "\n");
+    // A slice within one marked text node invents opening and closing delimiters.
+    const first = doc.nodeAt(range.from);
+    const length = range.to - range.from;
+    const withinText = first?.isText && length < first.nodeSize && doc.resolve(range.from).textOffset + length <= first.nodeSize;
+    return {
+      sourceId: currentNote.id,
+      claim,
+      quote: withinText ? claim : serializeSelection(editor, range),
+    };
+  } : null;
+  if (notesFolder && passage) selectionActions.push({ label: "Track this hypothesis", title: "Track this hypothesis",
+    icon: BookIcon, onSelect: () => tracker.current?.track() });
   const noteActions = actionsFor(NOTE_ACTIONS);
   // Where the agent's attention is: the passage a run was sent with, or the
   // highlight the writer asked about.
@@ -970,6 +992,7 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
                 <AgentTurnChanges items={turn.items} changes={turn.changes} turn={turnIndex + 1} />
               </SuggestionContext.Provider>
             ))}
+          {visible && notesFolder && <HypothesisCard key={notesFolder} ref={tracker} folder={notesFolder} passage={passage} send={sendSuggestion} />}
           {visible && offerControls && !offerInTranscript && <WritingOfferCard {...offerControls} />}
           {!offer && suggestion && (
             <section className="agent-panel-observation" aria-label="Suggestion for your writing">

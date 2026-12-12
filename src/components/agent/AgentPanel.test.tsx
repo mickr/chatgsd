@@ -5,7 +5,8 @@ import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { AgentChanges, ScratchDocument } from "../editor/AgentChanges";
+import { AgentChanges, ScratchDocument, attachRange } from "../editor/AgentChanges";
+import { AgentDocumentProvider } from "../../context/AgentDocumentContext";
 import { TooltipProvider } from "../ui";
 import { AgentPanel } from "./AgentPanel";
 import { useAgentPanelShortcut } from "./useAgentPanelShortcut";
@@ -710,6 +711,36 @@ it("docks a highlight on the composer and points every action at that passage, n
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="Clear selection"]')!.click());
   expect(composerBox.querySelector('[aria-label="Selected passage"]')).toBeNull();
   expect(container.querySelector('[aria-label="Work on the whole note"]')).not.toBeNull();
+});
+
+it("tracks the full formatted passage attached to the panel without moving the writer's cursor", async () => {
+  const note = new Editor({ element: document.createElement("div"), extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges],
+    content: "<p>Buyers <strong>will</strong> pay.</p><p>Demand rises.</p>" });
+  onTestFinished(() => note.destroy());
+  note.storage.scratchDocument.noteId = "note";
+  state.agent.editor = note;
+  vi.mocked(invoke).mockResolvedValue([]);
+  const currentNote = { id: "note", title: "Note", content: "", path: "notes/note.md", modified: 0 };
+  await act(async () => root.render(<AgentDocumentProvider value={{ currentNote, notesFolder: "notes", selectNote: vi.fn() }}>
+    <Workspace />
+  </AgentDocumentProvider>));
+  await act(async () => { openPanel(); });
+  act(() => attachRange(note, { from: 1, to: note.state.doc.content.size - 1 }));
+  await act(async () => button("Track this hypothesis").click());
+  expect(invoke).toHaveBeenLastCalledWith("agent_hypotheses", { folder: "notes", action: {
+    kind: "track", sourceId: "note", claim: "Buyers will pay.\nDemand rises.", quote: "Buyers **will** pay.\n\nDemand rises.",
+  } });
+  act(() => attachRange(note, { from: 1, to: 17 }));
+  await act(async () => button("Track this hypothesis").click());
+  expect(invoke).toHaveBeenLastCalledWith("agent_hypotheses", { folder: "notes", action: {
+    kind: "track", sourceId: "note", claim: "Buyers will pay.", quote: "Buyers **will** pay.",
+  } });
+  act(() => attachRange(note, { from: 9, to: 12 }));
+  await act(async () => button("Track this hypothesis").click());
+  expect(invoke).toHaveBeenLastCalledWith("agent_hypotheses", { folder: "notes", action: {
+    kind: "track", sourceId: "note", claim: "ill", quote: "ill",
+  } });
+  expect(note.state.selection.empty).toBe(true);
 });
 
 describe("the passage attached to a running turn", () => {

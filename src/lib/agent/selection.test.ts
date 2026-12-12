@@ -43,6 +43,13 @@ function find(editor: Editor, text: string) {
 const NOTE = "# Trip\n\n## Packing\n\nBring a rain jacket and a power bank.\n\n- Passport\n- Charger\n";
 
 describe("summarizeRange", () => {
+  it("keeps marked words in the same paragraph as the rest of the claim", () => {
+    const editor = openNote("Buyers **will** pay.");
+    const { from } = find(editor, "Buyers");
+    const { to } = find(editor, "pay.");
+    expect(summarizeRange(editor, from, to)?.markdown).toBe("Buyers **will** pay.");
+  });
+
   it("previews the selection as markdown with its section and word count", () => {
     const editor = openNote(NOTE);
     const { from } = find(editor, "rain jacket");

@@ -8,6 +8,7 @@ pub mod conversations;
 pub mod engineroom;
 pub mod events;
 pub mod expression;
+pub mod hypotheses;
 pub mod lens;
 pub mod lens_feedback;
 pub mod lens_filter;

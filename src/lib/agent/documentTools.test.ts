@@ -98,6 +98,12 @@ it("checks memory anchors against the bound live note without changing prose or 
 });
 
 describe("serializeDocument", () => {
+  it("preserves the managed hypothesis prefix when a writer appends a review", () => {
+    const prefix = "# Hypothesis: Buyers will pay.\n\n[Source note](../Draft%20%231.md)\n\n```json\n{\n  \"claim\": \"Buyers will pay.\"\n}\n```\n";
+    const markdown = prefix + "\nMy review";
+    expect(trimTrailingEmptyParagraph(serializeDocument(openNote(markdown)))).toBe(markdown);
+  });
+
   it("writes empty table cells as spaces and reloads them as empty", () => {
     const editor = openNote("| A | B |\n| --- | --- |\n| x |  |\n");
     const saved = trimTrailingEmptyParagraph(serializeDocument(editor));

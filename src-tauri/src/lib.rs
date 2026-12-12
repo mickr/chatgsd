@@ -1122,6 +1122,16 @@ async fn checked_write(
 }
 
 
+fn note_filename(id: Option<&str>, title: &str) -> String {
+    // The tracker finds records by UUID even when the writer edits the Markdown.
+    if let Some(("Hypotheses", stem)) = id.and_then(|id| id.split_once('/')) {
+        if agent::hypotheses::record_id(stem).is_some() {
+            return stem.to_owned();
+        }
+    }
+    sanitize_filename(title)
+}
+
 #[tauri::command]
 async fn save_note(
     app: AppHandle,
@@ -1140,7 +1150,7 @@ async fn save_note(
     let folder_path = PathBuf::from(&folder);
 
     let title = extract_title(&content);
-    let sanitized_leaf = sanitize_filename(&title);
+    let sanitized_leaf = note_filename(id.as_deref(), &title);
 
     // Determine the file ID and path, handling renames
     let (final_id, file_path, old_id) = if let Some(existing_id) = id {
@@ -3968,6 +3978,7 @@ pub fn run() {
             agent::subagents::agent_cleanup_subagents,
             agent::agent_research_brief_default,
             agent::profile::agent_profile,
+            agent::hypotheses::agent_hypotheses,
             agent::profile::agent_set_profile,
             agent::skills::agent_list_skills,
             agent::skills::agent_install_skill,
@@ -4210,6 +4221,17 @@ mod search_fusion_tests {
 mod save_tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn saving_a_hypothesis_keeps_its_record_id_without_pinning_other_notes() {
+        let stem = format!("hypothesis-{}", uuid::Uuid::new_v4());
+        let id = format!("Hypotheses/{stem}");
+        let title = extract_title("# Hypothesis: Demand rises\n\nMy review");
+        assert_eq!(note_filename(Some(&id), &title), stem);
+        for other in [&stem[..], "Hypotheses/hypothesis-ideas", "Hypotheses/Notes"] {
+            assert_eq!(note_filename(Some(other), &title), sanitize_filename(&title));
+        }
+    }
 
     #[tokio::test]
     async fn checked_write_preserves_conflicts_and_allows_matching_or_missing_bases() {

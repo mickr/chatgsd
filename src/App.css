@@ -1663,6 +1663,10 @@ table.not-prose th {
 .agent-working-memory li div { display: flex; gap: 12px; margin-top: 4px; }
 .agent-panel-messages { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px; display: flex; flex-direction: column; gap: 16px; overscroll-behavior: contain; }
 .agent-panel-observation { font-size: 13px; line-height: 1.6; }
+.hypothesis { overflow-wrap: anywhere; }
+.hypothesis fieldset, .hypothesis form { display: grid; gap: 6px; min-width: 0; padding: 8px 0; }
+.hypothesis fieldset > div { display: flex; gap: 12px; }
+.hypothesis input, .hypothesis select { display: block; width: 100%; min-width: 0; padding: 4px; background: var(--color-bg-muted); border-radius: 5px; }
 .agent-panel-observation > div { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
 .agent-panel-observation button { font-size: 12px; color: var(--color-text-muted); cursor: pointer; }
 .agent-panel-observation button:first-child { color: var(--color-text); font-weight: 550; }
