@@ -816,6 +816,13 @@ fn claims_overlap(a: &SectionClaim, b_section: &str, b_quote: &str) -> bool {
         || (b_quote.len() >= 12 && a.normalized_quote.contains(b_quote))
 }
 
+fn check_worker_scope(app: &tauri::AppHandle, ctx: &RunContext) -> Result<(), String> {
+    if ctx.scope.isolated {
+        return Err("Subagents are unavailable in isolated workspaces.".into());
+    }
+    super::scope::check(app, ctx)
+}
+
 /// Executes a tool call on behalf of a subagent worker, handling internal
 /// coordination (`claim_section`, `swarm_message`), serialized live document
 /// editing with per-worker cursors (`edit_document`), and read-only tools.
@@ -826,6 +833,9 @@ pub(super) async fn execute_worker_tool(
     name: &str,
     args: Value,
 ) -> tools::ToolOutput {
+    if let Err(error) = check_worker_scope(app, ctx) {
+        return tools::ToolOutput::error(error);
+    }
     let state_handle = app.state::<AgentState>();
     match name {
         "claim_section" => {
@@ -1051,6 +1061,9 @@ fn format_worker_summary(worker: &WorkerRecord, include_output: bool) -> Value {
 
 /// Tool handler: `spawn_subagents`
 pub async fn spawn_tool(app: &tauri::AppHandle, ctx: &RunContext, args: Value) -> tools::ToolOutput {
+    if let Err(error) = check_worker_scope(app, ctx) {
+        return tools::ToolOutput::error(error);
+    }
     let parsed: SpawnArgs = match serde_json::from_value(args) {
         Ok(parsed) => parsed,
         Err(error) => return tools::ToolOutput::error(format!("Invalid spawn_subagents arguments: {error}")),
@@ -1165,7 +1178,7 @@ pub async fn spawn_tool(app: &tauri::AppHandle, ctx: &RunContext, args: Value) -
 
     // Grab the live open note and writer profile once so all workers launch immediately.
     let (live_note, writer_profile) =
-        tokio::join!(tools::live_note_view(app, &ctx.run_id), profile::context(app));
+        tokio::join!(tools::live_note_view(app, &ctx.run_id), profile::context(app, &ctx.scope));
 
     let worker_ids: Vec<String> = requests.iter().map(|req| req.worker_id.clone()).collect();
 
@@ -1254,6 +1267,9 @@ pub async fn fast_edit_tool(
     ctx: &RunContext,
     args: Value,
 ) -> tools::ToolOutput {
+    if let Err(error) = check_worker_scope(app, ctx) {
+        return tools::ToolOutput::error(error);
+    }
     let Some(fast_model) = ctx.fast_editor_model.clone() else {
         return tools::ToolOutput::error(
             "Fast edits mode is off for this run. Edit the open note directly with edit_document or replace_selection.",
@@ -1273,7 +1289,7 @@ pub async fn fast_edit_tool(
     }
 
     let (live_note, writer_profile) =
-        tokio::join!(tools::live_note_markdown(app, &ctx.run_id), profile::context(app));
+        tokio::join!(tools::live_note_markdown(app, &ctx.run_id), profile::context(app, &ctx.scope));
     let note_is_empty = live_note.as_deref().is_some_and(is_empty_note_markdown);
     let validated_steps = match validate_fast_edit_steps(parsed.steps, note_is_empty) {
         Ok(steps) => steps,
@@ -1521,7 +1537,10 @@ async fn run_worker_task(
         cancel_rx,
     );
 
-    let outcome = tokio::time::timeout(timeout, run_future).await;
+    let outcome = tokio::time::timeout(timeout, async {
+        check_worker_scope(&app, &ctx)?;
+        run_future.await
+    }).await;
     let snapshot = update_worker(&swarm, &req.worker_id, |worker| {
         worker.cancel = None;
         worker.task = None;
@@ -2061,6 +2080,7 @@ mod tests {
 
     fn run_context(model: Option<&str>, fast_editor_model: Option<&str>) -> RunContext {
         RunContext {
+            scope: Default::default(),
             run_id: "run".into(), note_id: "note".into(), note_title: "Kickoff".into(), selection: None,
             read_only: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None, research_brief: None,
             notes_folder: std::path::PathBuf::new(), ui_guide: String::new(), skill: None,

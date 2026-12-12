@@ -888,7 +888,11 @@ fn initialize_notes_folder(app: &AppHandle, path_buf: &PathBuf, state: &AppState
     // Update app config
     {
         let mut app_config = state.app_config.write().expect("app_config write lock");
-        app_config.notes_folder = Some(normalized_path.clone());
+        if app_config.notes_folder.as_ref() != Some(&normalized_path) {
+            app_config.notes_folder = Some(normalized_path.clone());
+            drop(app_config);
+            agent::scope::invalidate(app);
+        }
     }
 
     // Update settings in memory
@@ -3953,6 +3957,8 @@ pub fn run() {
             agent::computer_permissions::agent_computer_permissions,
             agent::agent_list_models,
             agent::agent_start_run,
+            agent::scope::agent_workspace_profile,
+            agent::scope::agent_set_workspace_profile,
             agent::agent_steer_run,
             agent::agent_cancel_run,
             agent::agent_tool_respond,

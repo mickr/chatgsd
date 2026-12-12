@@ -9,7 +9,7 @@ mod transport;
 use super::{
     compaction, computer::SharedComputer, conversations,
     events::{self, AgentEvent},
-    profile, prompt, skills, tools, AgentError, AgentErrorKind, ApprovalDecision, ModelInfo,
+    profile, prompt, scope, skills, tools, AgentError, AgentErrorKind, ApprovalDecision, ModelInfo,
     PermissionMode, RunContext, RunResult,
 };
 use mcp::{mcp_tool_list, ActiveMcpRun};
@@ -79,12 +79,26 @@ pub struct AntigravityLoginStart {
     pub status: Option<AntigravityStatus>,
 }
 
+fn scoped_tools(
+    scope: &scope::WorkspaceProfile,
+    (mut list, mut permitted): (Vec<Value>, HashSet<String>),
+) -> (Vec<Value>, HashSet<String>) {
+    permitted.retain(|name| tools::scope_allows(scope, name));
+    list.retain(|tool| tool["name"].as_str().is_some_and(|name| permitted.contains(name)));
+    (list, permitted)
+}
+
 /// Writes history summaries in a tool-less session beside the conversation's.
-struct Summaries<'a>(&'a mut AcpClient);
+struct Summaries<'a> {
+    client: &'a mut AcpClient,
+    app: &'a tauri::AppHandle,
+    ctx: &'a RunContext,
+}
 
 impl compaction::Summarizer for Summaries<'_> {
     async fn summarize(&mut self, request: &str) -> Result<String, String> {
-        self.0.ask(compaction::INSTRUCTIONS, request).await
+        scope::check(self.app, self.ctx)?;
+        self.client.ask(compaction::INSTRUCTIONS, request).await
     }
 }
 
@@ -423,6 +437,7 @@ pub async fn run(
     mut cancel: oneshot::Receiver<()>,
 ) -> RunResult {
     let TurnOptions { model, effort } = options;
+    scope::check(&app, &ctx).map_err(other)?;
     let session_id = if ctx.read_only { None } else { session_id };
     let session_id = session_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     Uuid::parse_str(&session_id).map_err(|_| other("Invalid conversation ID"))?;
@@ -432,6 +447,7 @@ pub async fn run(
             .map_err(other)?;
         // If this conversation previously ran on Codex, mark it for transcript
         // resync so switching back to Codex picks up this Antigravity turn.
+        scope::check(&app, &ctx).map_err(other)?;
         let _ = conversations::mark_external_turn(&app, &ctx.notes_folder, &session_id).await;
         events::emit(
             &app,
@@ -446,7 +462,7 @@ pub async fn run(
     // request context concurrently so the model acts on its very first step.
     let (enabled_skills, memory_result, live_note, writer, request_body) = tokio::join!(
         async {
-            if ctx.read_only {
+            if ctx.read_only || !ctx.scope.skills {
                 Vec::new()
             } else {
                 skills::enabled(&app).await
@@ -460,7 +476,7 @@ pub async fn run(
             ACCOUNT_KEY,
         ),
         tools::live_note_view(&app, &ctx.run_id),
-        profile::context(&app),
+        profile::context(&app, &ctx.scope),
         prompt::request(&app, &user_prompt, &ctx),
     );
     let computer_tools = match computer.as_ref() {
@@ -470,8 +486,10 @@ pub async fn run(
     let computer_available = !computer_tools.is_empty();
     let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
     let instructions = system_instructions(&ctx, &enabled_skills, computer_available);
-    let (tools, permitted) =
-        mcp_tool_list(ctx.read_only, ctx.web_access, fast_editor_handoff, &computer_tools);
+    let (tools, permitted) = scoped_tools(
+        &ctx.scope,
+        mcp_tool_list(ctx.read_only, ctx.web_access, fast_editor_handoff, &computer_tools),
+    );
     let memory = memory_result.map_err(other)?;
     let snapshot = serde_json::to_string(&memory).map_err(|error| other(error.to_string()))?;
 
@@ -491,11 +509,13 @@ pub async fn run(
     };
     let wanted = permitted.clone();
     let mut guard = pool.lock().await;
+    scope::check(&app, &ctx).map_err(other)?;
     let was_warm = guard.as_mut().is_some_and(AcpClient::is_alive);
     let mut client = ensure_client(&mut guard, &app, ctx.read_only, Some(&wanted))
         .await
         .map_err(classify_error)?;
     if !ctx.read_only && !enabled_skills.is_empty() {
+        scope::check(&app, &ctx).map_err(other)?;
         let _ = skills::mirror_codex(&app, &client.cwd.join("skills")).await;
     }
 
@@ -511,6 +531,7 @@ pub async fn run(
         worker_progress: None,
         worker_request: None,
     };
+    scope::check(&app, &ctx).map_err(other)?;
     client.mcp.set_active(Some(active_run.clone())).await;
 
     let effective_mode = if ctx.read_only {
@@ -521,6 +542,7 @@ pub async fn run(
     let acp_mode = antigravity_acp_mode(effective_mode);
     let session_key = (!ctx.read_only).then_some(session_id.as_str());
     let mut prepared = async {
+        scope::check(&app, &ctx)?;
         let ensured = if computer_available {
             // Computer turns are ephemeral so screenshots never persist in a warm ACP session.
             let acp_session_id = client.create_ephemeral_session(&instructions).await?;
@@ -552,11 +574,14 @@ pub async fn run(
     if prepared.is_err() && was_warm {
         client.mcp.set_active(None).await;
         *guard = None;
+        scope::check(&app, &ctx).map_err(other)?;
         client = ensure_client(&mut guard, &app, ctx.read_only, Some(&wanted))
             .await
             .map_err(classify_error)?;
+        scope::check(&app, &ctx).map_err(other)?;
         client.mcp.set_active(Some(active_run)).await;
         prepared = async {
+            scope::check(&app, &ctx)?;
             let ensured = if computer_available {
                 let acp_session_id = client.create_ephemeral_session(&instructions).await?;
                 EnsuredSession {
@@ -607,7 +632,7 @@ pub async fn run(
                 .await
                 .map_err(other)?;
             let compacted = {
-                let mut summaries = Summaries(&mut *client);
+                let mut summaries = Summaries { client: &mut *client, app: &app, ctx: &ctx };
                 tokio::select! {
                     biased;
                     _ = &mut cancel => None,
@@ -620,6 +645,7 @@ pub async fn run(
                 return Ok(());
             };
             if let Some(summary) = compacted.summary.as_ref() {
+                scope::check(&app, &ctx).map_err(other)?;
                 conversations::save_summary(&app, &ctx.notes_folder, &session_id, ACCOUNT_KEY, summary)
                     .await
                     .map_err(other)?;
@@ -654,6 +680,7 @@ pub async fn run(
             );
         }
 
+        scope::check(&app, &ctx).map_err(other)?;
         let prompt_id = client.next_id();
         // Assume dirty until the prompt stream finishes or cancels cleanly, so an
         // aborted future never leaves the persistent ACP stream mid-turn.
@@ -749,6 +776,10 @@ pub async fn run(
                     .await;
                     select_permission_option(req_params, decision)
                 };
+                if let Err(error) = scope::check(&app, &ctx) {
+                    client.dirty = true;
+                    break Err(other(error));
+                }
                 if let Err(error) = client
                     .send(json!({
                         "jsonrpc": "2.0",
@@ -910,15 +941,17 @@ pub async fn run(
     }
     drop(guard);
 
-    if should_prewarm {
+    if should_prewarm && !ctx.scope.isolated {
         let read_only = ctx.read_only;
+        let app = app.clone();
+        let ctx = ctx.clone();
         tokio::spawn(async move {
             let pool = if read_only { &CHECKIN_CLIENT } else { &CLIENT };
             let Ok(mut guard) = pool.try_lock() else {
                 return;
             };
             if let Some(client) = guard.as_mut() {
-                if client.is_alive() {
+                if client.is_alive() && scope::check(&app, &ctx).is_ok() {
                     let raw_model = model.as_deref().map(strip_prefix);
                     let _ = client
                         .prewarm_standby(read_only, &instructions, raw_model, effort.as_deref())
@@ -928,7 +961,7 @@ pub async fn run(
         });
     }
 
-    if !ctx.read_only && run_outcome.is_ok() {
+    if !ctx.read_only && !ctx.scope.isolated && run_outcome.is_ok() && scope::check(&app, &ctx).is_ok() {
         warm_worker_pool(&app);
     }
 
@@ -946,9 +979,13 @@ pub(super) fn run_worker<'a>(
     mut cancel: oneshot::Receiver<()>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>> {
     Box::pin(async move {
-    let (tools, permitted) = mcp::subagent_mcp_tool_list(ctx.web_access, req.can_edit);
+    let (tools, permitted) = scoped_tools(
+        &ctx.scope,
+        mcp::subagent_mcp_tool_list(ctx.web_access, req.can_edit),
+    );
     let wanted = permitted.clone();
     let pooled = take_warm_worker(&mut *WORKER_POOL.lock().await, &wanted);
+    scope::check(app, ctx)?;
     let mut client = match pooled {
         Some(client) => client,
         None => AcpClient::start(app, true).await?,
@@ -971,6 +1008,7 @@ pub(super) fn run_worker<'a>(
         "{}\n\n{BASE_BRIDGE_RULES}",
         super::subagents::worker_instructions(ctx, req)
     );
+    scope::check(app, ctx)?;
     let ensured = client.ensure_session(None, true, &instructions).await?;
     if let Some(raw_model) = req.model.as_deref() {
         client
@@ -998,6 +1036,7 @@ pub(super) fn run_worker<'a>(
         );
     }
 
+    scope::check(app, ctx)?;
     let prompt_id = client.next_id();
     client
         .send(json!({
@@ -1044,6 +1083,7 @@ pub(super) fn run_worker<'a>(
             && message["method"].as_str() == Some("session/request_permission")
         {
             let outcome = permission_outcome(&message["params"]);
+            scope::check(app, ctx)?;
             if let Err(error) = client
                 .send(json!({
                     "jsonrpc": "2.0",
@@ -1097,6 +1137,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabled_skills_are_neither_advertised_nor_permitted() {
+        let scope = scope::WorkspaceProfile { skills: false, ..Default::default() };
+        let catalog = mcp_tool_list(false, true, false, &[]);
+        assert!(catalog.1.contains("read_skill"));
+        let (list, permitted) = scoped_tools(&scope, catalog);
+        assert!(permitted.contains("read_document"));
+        assert!(!permitted.contains("read_skill"));
+        assert!(!list.iter().any(|tool| tool["name"] == "read_skill"));
+    }
+
+    #[test]
     fn acp_diff_content_becomes_file_edits() {
         let update = json!({"content": [
             {"type": "content", "content": {"type": "text", "text": "done"}},
@@ -1141,6 +1192,7 @@ mod tests {
     #[test]
     fn planner_system_instructions_steer_antigravity_to_fast_edit() {
         let mut ctx = RunContext {
+            scope: Default::default(),
             run_id: "r1".into(),
             note_id: "n1".into(),
             note_title: "Draft".into(),

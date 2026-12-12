@@ -19,6 +19,7 @@ pub mod prompt;
 pub mod memory;
 pub mod mcp;
 mod reading;
+pub mod scope;
 pub mod skills;
 pub mod skills_sh;
 pub mod subagents;
@@ -44,6 +45,7 @@ pub enum PermissionMode {
 
 #[derive(Clone)]
 pub struct RunContext {
+    pub scope: scope::WorkspaceProfile,
     pub run_id: String,
     pub note_id: String,
     pub note_title: String,
@@ -171,6 +173,7 @@ pub struct RequestContext {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRunRequest {
+    scope_token: String,
     model: Option<String>,
     #[serde(default)]
     effort: Option<String>,
@@ -370,13 +373,27 @@ pub async fn agent_start_run(
         return Err("Enter a message first".into());
     }
     let notes_folder = notes_folder(&app).await?;
-    document_path(&app, &notes_folder, &request.context.note_id).await?;
+    let scope = scope::agent_workspace_profile(app.clone(), notes_folder.to_string_lossy().into_owned())?;
+    if request.scope_token != scope.token { return Err("Workspace or account changed.".into()); }
+    let note_id = &request.context.note_id;
+    let project = note_id.starts_with(projects::ID_PREFIX);
+    if project && !scope.projects { return Err("Linked projects are disabled for this workspace.".into()); }
+    let path = document_path(&app, &notes_folder, note_id).await?;
+    if scope.isolated && !project { scope::check_document(&notes_folder, &path)?; }
+    if scope.isolated {
+        if let Some(session) = request.session_id.as_deref() {
+            conversations::validate_session(&app, &notes_folder, note_id, session).await?;
+        }
+    }
     let run_id = uuid::Uuid::new_v4().to_string();
     let model = request.model.filter(|m| !m.is_empty());
     let effort = request.effort.filter(|e| !e.is_empty());
     let service_tier = request.service_tier.filter(|tier| !tier.is_empty());
     let provider = provider_for(model.as_deref());
-    let wants_fast_editor = request.fast_editor_model.as_deref().is_some_and(|m| engineroom::is_model(Some(m)));
+    if scope.isolated && provider == Provider::Antigravity {
+        return Err("Antigravity does not support isolated workspaces.".into());
+    }
+    let wants_fast_editor = !scope.isolated && request.fast_editor_model.as_deref().is_some_and(|m| engineroom::is_model(Some(m)));
     let fast_editor_creds = if wants_fast_editor {
         engineroom::auth::credentials(&app).await.ok()
     } else {
@@ -392,24 +409,26 @@ pub async fn agent_start_run(
         selection: request.context.selection,
         read_only: request.read_only,
         permission_mode,
-        computer_access: request.computer_access && !request.read_only && provider != Provider::EngineRoom,
-        web_access: request.web_access,
-        research_model: request.research_model.filter(|model| !model.is_empty()),
+        computer_access: scope.computer && request.computer_access && !request.read_only && provider != Provider::EngineRoom,
+        web_access: scope.research && request.web_access,
+        research_model: request.research_model.filter(|model| scope.research && !model.is_empty()),
         research_brief: request
             .research_brief
             .map(|brief| brief.trim().chars().take(prompt::MAX_BRIEF_CHARS).collect::<String>())
-            .filter(|brief| !brief.is_empty()),
+            .filter(|brief| scope.research && !brief.is_empty()),
         ui_guide: request.ui_guide,
         skill: request
             .skill
             .map(|name| name.trim().to_owned())
-            .filter(|name| !name.is_empty() && !request.read_only),
+            .filter(|name| scope.skills && !name.is_empty() && !request.read_only),
         model: model.clone(),
         service_tier: service_tier.clone(),
         fast_editor_model,
         fast_editor_credentials,
+        scope,
         notes_folder,
     };
+    scope::check(&app, &ctx)?;
     let task_ctx = ctx.clone();
     let task_app = app.clone();
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
@@ -418,6 +437,10 @@ pub async fn agent_start_run(
     let (steer, steered) = tokio::sync::mpsc::unbounded_channel();
     let task = tauri::async_runtime::spawn(async move {
         if ready.await.is_err() {
+            return;
+        }
+        if scope::check(&task_app, &task_ctx).is_err() {
+            agent_cancel_run(task_app.clone(), task_ctx.run_id.clone(), task_app.state());
             return;
         }
         let computer = computer::start_for_run(&task_app, &task_ctx).await;
@@ -489,10 +512,14 @@ pub async fn agent_start_run(
                 task,
                 // Codex runs stop by abort; the others stop their stream on this signal.
                 cancel: (provider != Provider::Codex).then_some(cancel_tx),
-                context: ctx,
+                context: ctx.clone(),
                 steer: (provider == Provider::Codex).then_some(steer),
             },
         );
+    if let Err(error) = scope::check(&app, &ctx) {
+        agent_cancel_run(app, run_id, state);
+        return Err(error);
+    }
     let _ = start.send(());
     Ok(StartRunResponse { run_id })
 }

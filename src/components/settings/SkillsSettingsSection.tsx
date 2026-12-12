@@ -103,7 +103,7 @@ export function SkillsSettingsSection() {
         <h2 className="text-xl font-medium mb-0.5">Skills</h2>
         <p className="text-sm text-text-muted mb-4">
           Instructions you've saved for the agent. It sees each skill's name and description, and
-          reads the full instructions when a request calls for them. Skills apply in every notes folder.
+          reads the full instructions when a request calls for them. Isolated workspaces only use global skills if you share them in Folder settings.
         </p>
         {error && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-red-500/20 bg-red-500/10 p-3">

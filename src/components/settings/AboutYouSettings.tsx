@@ -72,7 +72,7 @@ export function AboutYouSettings() {
           className={`${FIELD} resize-y leading-relaxed`}
         />
         <p id="writer-about-description" className="text-xs text-text-muted leading-relaxed">
-          Sent with every request, in every notes folder, so the agent knows your name in a note means you.
+          Helps the agent recognize when your name in a note refers to you.
           Saved on this Mac when you leave a field, and never synced with your notes.
         </p>
       </div>

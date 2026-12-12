@@ -1,6 +1,7 @@
 //! What the writer says about themselves, for every agent role. Kept in
-//! `{APP_DATA}/agent/profile.json`: it applies in every notes folder and is
+//! `{APP_DATA}/agent/profile.json`: it applies outside isolated workspaces and is
 //! never synced with one. Only the user writes it, in settings.
+use super::scope::WorkspaceProfile;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::Manager;
@@ -53,8 +54,13 @@ async fn load(app: &tauri::AppHandle) -> Result<Profile, String> {
 }
 
 /// The context block for a run. An unreadable profile never blocks a message.
-pub async fn context(app: &tauri::AppHandle) -> String {
-    load(app).await.unwrap_or_default().context()
+pub async fn context(app: &tauri::AppHandle, scope: &WorkspaceProfile) -> String {
+    context_from(scope, load(app)).await
+}
+
+async fn context_from(scope: &WorkspaceProfile, profile: impl std::future::Future<Output = Result<Profile, String>>) -> String {
+    if scope.isolated { return String::new(); }
+    profile.await.unwrap_or_default().context()
 }
 
 #[tauri::command]
@@ -79,6 +85,14 @@ pub async fn agent_set_profile(app: tauri::AppHandle, profile: Profile) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn granting_research_in_an_isolated_workspace_never_reads_the_global_writer_profile() {
+        let scope = WorkspaceProfile { isolated: true, research: true, ..Default::default() };
+        assert!(context_from(&scope, async { panic!("read a global profile") }).await.is_empty());
+        let profile = Profile { name: "Ada".into(), about: "Global preferences".into() };
+        assert_eq!(context_from(&WorkspaceProfile::default(), async { Ok(profile.clone()) }).await, profile.context());
+    }
 
     #[test]
     fn an_empty_profile_adds_nothing_and_a_filled_one_names_the_writer() {

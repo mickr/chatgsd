@@ -12,19 +12,29 @@ static CONFIG_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 struct WarmPool {
     interactive: Option<Server>,
     workers: Vec<Server>,
-    warming: bool,
+    warming: Option<uuid::Uuid>,
+}
+
+impl WarmPool {
+    fn finish_warming(&mut self, ticket: uuid::Uuid, interactive: Option<Server>, workers: Vec<Server>) {
+        // An account switch may have cleared the pool while these processes started.
+        if self.warming != Some(ticket) { return; }
+        self.warming = None;
+        if self.interactive.is_none() {
+            self.interactive = interactive;
+        }
+        self.workers.extend(workers.into_iter().take(MAX_WARM_WORKERS.saturating_sub(self.workers.len())));
+    }
 }
 
 static WARM_POOL: tokio::sync::Mutex<WarmPool> = tokio::sync::Mutex::const_new(WarmPool {
     interactive: None,
     workers: Vec::new(),
-    warming: false,
+    warming: None,
 });
 
 pub(super) async fn clear_pool() {
-    let mut pool = WARM_POOL.lock().await;
-    pool.interactive = None;
-    pool.workers.clear();
+    *WARM_POOL.lock().await = WarmPool::default();
 }
 
 /// Pre-warms 1 interactive shell-enabled Codex process and up to 2 worker
@@ -33,9 +43,9 @@ pub(super) async fn clear_pool() {
 pub(super) fn warm_pool(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let (need_interactive, need_workers) = {
+        let (ticket, need_interactive, need_workers) = {
             let mut pool = WARM_POOL.lock().await;
-            if pool.warming {
+            if pool.warming.is_some() {
                 return;
             }
             if pool
@@ -51,8 +61,9 @@ pub(super) fn warm_pool(app: &tauri::AppHandle) {
             if !need_interactive && need_workers == 0 {
                 return;
             }
-            pool.warming = true;
-            (need_interactive, need_workers)
+            let ticket = uuid::Uuid::new_v4();
+            pool.warming = Some(ticket);
+            (ticket, need_interactive, need_workers)
         };
 
         let interactive_fut = async {
@@ -72,16 +83,7 @@ pub(super) fn warm_pool(app: &tauri::AppHandle) {
         };
         let (interactive, workers) = tokio::join!(interactive_fut, workers_fut);
 
-        let mut pool = WARM_POOL.lock().await;
-        if pool.interactive.is_none() {
-            pool.interactive = interactive;
-        }
-        for worker in workers {
-            if pool.workers.len() < MAX_WARM_WORKERS {
-                pool.workers.push(worker);
-            }
-        }
-        pool.warming = false;
+        WARM_POOL.lock().await.finish_warming(ticket, interactive, workers);
     });
 }
 
@@ -321,6 +323,17 @@ impl Drop for Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_warmup_cannot_finish_the_next_accounts_pool() {
+        let previous = uuid::Uuid::new_v4();
+        let current = uuid::Uuid::new_v4();
+        let mut pool = WarmPool { warming: Some(current), ..Default::default() };
+        pool.finish_warming(previous, None, Vec::new());
+        assert_eq!(pool.warming, Some(current));
+        pool.finish_warming(current, None, Vec::new());
+        assert_eq!(pool.warming, None);
+    }
 
     /// Explicitly opt in: CHATGSD_CODEX_PATH=/absolute/codex cargo test codex_runtime -- --ignored
     /// Uses a new empty home, never the developer's credentials or configuration.

@@ -777,7 +777,7 @@ export function McpSettingsSection() {
         <p className="text-sm text-text-muted mb-4">
           Connect the agent to services you use, like an issue tracker, a calendar or a document store, through
           their MCP servers. It can then look things up there while it reads the note you're working on.
-          Servers apply in every notes folder.
+          Isolated workspaces only use these servers if you share them in Folder settings.
         </p>
         {error && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-red-500/20 bg-red-500/10 p-3">

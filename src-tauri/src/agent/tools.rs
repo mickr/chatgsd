@@ -204,6 +204,7 @@ impl ToolOutput {
 }
 /// Validate an optional passage in the bound live editor before persisting a checkpoint.
 pub async fn remember_work(app: &tauri::AppHandle, ctx: &RunContext, session: &str, account: &str, args: Value) -> Result<String, String> {
+    super::scope::check(app, ctx)?;
     let update: super::memory::Update = serde_json::from_value(args)
         .map_err(|e| format!("Invalid working memory update: {e}"))?;
     if let Some(quote) = &update.entry.quote {
@@ -213,8 +214,24 @@ pub async fn remember_work(app: &tauri::AppHandle, ctx: &RunContext, session: &s
             if !result.ok { return Err(result.text); }
         }
     }
+    super::scope::check(app, ctx)?;
     let memory = super::conversations::remember(app, &ctx.notes_folder, session, account, update).await?;
     Ok(format!("Saved. Working memory revision {}.", memory.revision))
+}
+
+pub(crate) fn scope_allows(scope: &super::scope::WorkspaceProfile, name: &str) -> bool {
+    match canonical_tool_name(name) {
+        "list_projects" | "search_projects" => scope.projects,
+        "read_skill" => scope.skills,
+        "offer_skill" => scope.skills && scope.research,
+        "mcp_tools" | "mcp_call" => scope.mcp,
+        "spawn_subagents" | "check_subagents" | "drain_subagents" | "stop_subagents"
+        | "swarm_message" | "fast_edit" => !scope.isolated,
+        "research" => scope.research,
+        "semantic_search" | "resolve_reference" => !scope.isolated && scope.projects,
+        tool if tool.starts_with("cua_") => scope.computer,
+        _ => true,
+    }
 }
 
 pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Value) -> ToolOutput {
@@ -223,6 +240,12 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
     let Some(ctx) = state.context(run_id) else {
         return ToolOutput::error("This agent run has ended");
     };
+    if let Err(error) = super::scope::check(app, &ctx) {
+        return ToolOutput::error(error);
+    }
+    if !scope_allows(&ctx.scope, name) {
+        return ToolOutput::error("This tool is disabled for this workspace.");
+    }
     if ctx.read_only && !companion_tool(name) {
         return ToolOutput::error("Writing check-ins can only read the current note, research when enabled, and offer a suggestion.");
     }
@@ -264,14 +287,17 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
             if let Err(error) = ensure_run_folder(app, &ctx).await {
                 return error;
             }
+            if let Err(error) = super::scope::check(app, &ctx) {
+                return ToolOutput::error(error);
+            }
             match name {
-                "search_notes" => search_notes(app, &args).await,
+                "search_notes" => search_notes(app, &ctx, &args).await,
                 "semantic_search" => semantic_search(app, &args).await,
                 "resolve_reference" => resolve_reference(app, &args, range).await,
                 "list_notes" => list_notes(app, &ctx, &args).await,
                 "read_notes" => read_notes(app, &ctx, &args, range).await,
                 "find_in_note" => find_in_note(app, run_id, &ctx, &args).await,
-                "edit_note" => note_edits::apply_note_edit(&ctx, &args).await,
+                "edit_note" => note_edits::apply_note_edit(&ctx, &args, || super::scope::check(app, &ctx)).await,
                 _ => note_links(app, run_id, &ctx, &args).await,
             }
         }
@@ -291,20 +317,20 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
         },
         "mcp_tools" => super::mcp::describe(app, &args).await,
         // May wait for the user's approval, however long they take.
-        "mcp_call" => super::mcp::call(app, run_id, &args).await,
+        "mcp_call" => super::mcp::call(app, &ctx, &args).await,
         "spawn_subagents" => subagents::spawn_tool(app, &ctx, args).await,
         "check_subagents" => subagents::check_tool(app, run_id, args).await,
         "drain_subagents" => subagents::drain_tool(app, run_id, args).await,
         "stop_subagents" => subagents::stop_tool(app, run_id, args).await,
         "swarm_message" => subagents::coordinator_message_tool(app, run_id, args).await,
-        "offer_skill" if ctx.web_access => offer_skill(app, run_id, &args).await,
+        "offer_skill" if ctx.web_access => offer_skill(app, &ctx, &args).await,
         "offer_skill" => ToolOutput::error("Internet access is off for this message"),
         _ => ToolOutput::error(format!("Unknown Scratch tool: {name}")),
     }
 }
 
 /// Fetches and checks the skill, then shows the user its card. Saving is theirs.
-async fn offer_skill(app: &tauri::AppHandle, run_id: &str, args: &Value) -> ToolOutput {
+async fn offer_skill(app: &tauri::AppHandle, ctx: &RunContext, args: &Value) -> ToolOutput {
     let Some(address) = args.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("url must be a string");
     };
@@ -322,7 +348,10 @@ async fn offer_skill(app: &tauri::AppHandle, run_id: &str, args: &Value) -> Tool
             "The skill {name:?} is already installed. Load it with read_skill when it applies."
         ));
     }
-    emit(app, run_id, AgentEvent::SkillOffer(offer));
+    if let Err(error) = super::scope::check(app, ctx) {
+        return ToolOutput::error(error);
+    }
+    emit(app, &ctx.run_id, AgentEvent::SkillOffer(offer));
     ToolOutput::ok(format!(
         "The user now sees a card offering to save the skill {name:?}. The choice is theirs: don't describe the card or ask again in your reply."
     ))
@@ -336,7 +365,11 @@ fn is_project_id(args: &Value) -> bool {
 
 /// The saved file behind a note ID or a project file ID.
 async fn saved_path(app: &tauri::AppHandle, ctx: &RunContext, id: &str) -> Result<std::path::PathBuf, String> {
+    super::scope::check(app, ctx)?;
     if id.starts_with(projects::ID_PREFIX) {
+        if !ctx.scope.projects {
+            return Err("Linked projects are disabled for this workspace.".into());
+        }
         projects::note_path(app, id).await
     } else {
         workspace::note_path(&ctx.notes_folder, id).await
@@ -437,11 +470,32 @@ async fn ensure_run_folder(app: &tauri::AppHandle, ctx: &RunContext) -> Result<(
     }
 }
 
-async fn search_notes(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
+async fn search_notes(app: &tauri::AppHandle, ctx: &RunContext, args: &Value) -> ToolOutput {
     let Some(query) = args.get("query").and_then(Value::as_str) else {
         return ToolOutput::error("query must be a string");
     };
-    match crate::search_notes(app.clone(), query.into(), app.state::<crate::AppState>()).await {
+    let results = if ctx.scope.isolated {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return ToolOutput::error("query must not be empty");
+        }
+        workspace::load(app, &ctx.notes_folder).await.map(|notes| {
+            notes.into_iter()
+                .filter(|note| note.content.to_lowercase().contains(&needle) || note.title.to_lowercase().contains(&needle))
+                .take(SEARCH_RESULT_LIMIT)
+                .map(|note| crate::SearchResult {
+                    id: note.id,
+                    title: note.title,
+                    preview: crate::generate_preview(&note.content),
+                    modified: note.modified,
+                    score: 0.0,
+                })
+                .collect()
+        })
+    } else {
+        crate::search_notes(app.clone(), query.into(), app.state::<crate::AppState>()).await
+    };
+    match results {
         Ok(results) if results.is_empty() => ToolOutput::ok(format!("No notes match {query:?}.")),
         Ok(results) => ToolOutput::ok(
             results

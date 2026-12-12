@@ -63,9 +63,14 @@ vi.mock("../../services/agent", async (original) => ({
     archiveBytes: 61_477_375,
   }),
   listModels: vi.fn().mockResolvedValue([]),
+  getWorkspaceProfile: vi.fn().mockResolvedValue({
+    token: "lens-test", isolated: false, identity: null,
+    projects: true, skills: true, mcp: true, computer: true, research: true,
+  }),
   listConversations: vi.fn().mockResolvedValue([]),
   getNoteMemory: vi.fn().mockResolvedValue(null),
   onAgentEvent: vi.fn().mockResolvedValue(() => {}),
+  onWorkspaceChanged: vi.fn().mockResolvedValue(() => {}),
   onToolRequest: vi.fn().mockResolvedValue(() => {}),
   onEngineRoomSessionChanged: vi.fn().mockResolvedValue(() => {}),
 }));

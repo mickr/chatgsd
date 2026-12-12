@@ -139,7 +139,12 @@ export interface RunContext {
   computerAccess?: boolean;
   webAccess?: boolean;
 }
+export const getWorkspaceProfile = (folder: string) =>
+  invoke<import("../lib/agent/workspaceProfile").WorkspaceProfile>("agent_workspace_profile", { folder });
+export const onWorkspaceChanged = (handler: () => void) => listen("agent:workspace-changed", handler);
+
 export interface StartRunRequest {
+  scopeToken: string;
   /** Background writing check-ins can read the note but cannot edit or use other apps. */
   readOnly?: boolean;
   /** Local harness permission mode for Codex and Antigravity runs. */

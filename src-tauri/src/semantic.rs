@@ -12,7 +12,7 @@ mod chunk;
 mod embed;
 mod resolve;
 
-use crate::agent::{projects, workspace};
+use crate::agent::{projects, scope, workspace};
 use chunk::Chunk;
 use embed::{dot, Embedder, Term};
 use serde::{Deserialize, Serialize};
@@ -690,20 +690,29 @@ struct Sources {
 }
 
 impl Sources {
-    async fn current(app: &tauri::AppHandle) -> Self {
+    async fn current(app: &tauri::AppHandle) -> Result<Self, String> {
         let (root, ignored) = {
             let state = app.state::<crate::AppState>();
             let root = state.app_config.read().expect("app_config read lock").notes_folder.clone().map(PathBuf::from);
             let ignored = crate::get_effective_ignored_dirs(&state.settings.read().expect("settings read lock"));
             (root, ignored)
         };
-        Self {
+        let (include_projects, partition) = match root.as_deref() {
+            Some(root) => scope::search_scope(app, root)?,
+            None => (true, None),
+        };
+        let mut cache_dir = app.path().app_data_dir().ok().map(|dir| dir.join(CACHE_DIR));
+        if let Some(partition) = partition {
+            // Never reopen a combined index after a grant or identity change.
+            cache_dir = cache_dir.map(|dir| dir.join(partition));
+        }
+        Ok(Self {
             root,
             ignored,
             // A projects file that can't be read leaves the notes searchable.
-            projects: projects::read(app).await.unwrap_or_default(),
-            cache_dir: app.path().app_data_dir().ok().map(|dir| dir.join(CACHE_DIR)),
-        }
+            projects: if include_projects { projects::read(app).await.unwrap_or_default() } else { Vec::new() },
+            cache_dir,
+        })
     }
 
     /// One cache per notes folder, since note IDs are relative to it.
@@ -780,7 +789,7 @@ impl Semantic {
 }
 
 async fn on_index<T: Send + 'static>(app: &tauri::AppHandle, work: impl FnOnce(&Index) -> T + Send + 'static) -> Result<T, String> {
-    let sources = Sources::current(app).await;
+    let sources = Sources::current(app).await?;
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || app.state::<crate::AppState>().semantic.fresh(&sources, work))
         .await
@@ -802,6 +811,9 @@ pub fn warm(app: &tauri::AppHandle) {
 /// The saved file behind a note or project file ID.
 async fn file_for(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
     if Origin::of_id(id) == Source::Project {
+        if !scope::current(app)?.projects {
+            return Err("Linked projects are disabled for this workspace.".into());
+        }
         return projects::note_path(app, id).await;
     }
     let folder = app.state::<crate::AppState>().app_config.read().expect("app_config read lock").notes_folder.clone();
@@ -915,6 +927,36 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.base);
         }
+    }
+
+    #[test]
+    fn switching_search_partitions_drops_unshared_projects_and_same_named_notes() {
+        let fixture = Fixture::new();
+        let other = fixture.base.join("other");
+        std::fs::create_dir(&other).unwrap();
+        fixture.write(&fixture.notes.join("Trial.md"), "Alpha forecast");
+        fixture.write(&other.join("Trial.md"), "Beta forecast");
+        fixture.write(&fixture.project.join("History.md"), "Project forecast");
+        let mut sources = Sources {
+            root: Some(fixture.notes.clone()), ignored: vec![],
+            projects: vec![projects::Project {
+                id: "1".into(), name: "Docs".into(),
+                folders: vec![projects::Folder {
+                    label: "linked".into(), path: fixture.project.canonicalize().unwrap().to_string_lossy().into_owned(),
+                }],
+            }],
+            cache_dir: Some(fixture.base.join("app")),
+        };
+        let semantic = Semantic::default();
+        let results = |sources: &Sources| semantic.fresh(sources, |index| {
+            query(index, "forecast").into_iter().map(|item| item.snippet).collect::<Vec<_>>()
+        });
+        assert_eq!(results(&sources).len(), 2);
+        sources.projects.clear();
+        sources.cache_dir = Some(fixture.base.join("app/private"));
+        assert_eq!(results(&sources), ["Alpha forecast"]);
+        sources.root = Some(other);
+        assert_eq!(results(&sources), ["Beta forecast"]);
     }
 
     fn handbook(fixture: &Fixture) {

@@ -26,7 +26,11 @@ pub async fn load(app: &tauri::AppHandle, root: &Path) -> Result<Vec<WorkspaceNo
 }
 
 fn walk(root: &Path, ignored: &[String]) -> Vec<WorkspaceNote> {
+    if std::fs::canonicalize(root).ok().as_deref() != Some(root) {
+        return Vec::new();
+    }
     walkdir::WalkDir::new(root)
+        .follow_root_links(false)
         .max_depth(10)
         .into_iter()
         .filter_entry(|entry| crate::is_visible_notes_entry(entry, ignored))
@@ -134,6 +138,30 @@ pub fn backlinks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn workspace_reads_stay_in_the_captured_root() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().canonicalize().unwrap().join(uuid::Uuid::new_v4().to_string());
+        let first = base.join("first");
+        let second = base.join("second");
+        for (root, text) in [(&first, "first"), (&second, "second")] {
+            std::fs::create_dir_all(root).unwrap();
+            std::fs::write(root.join("same.md"), text).unwrap();
+        }
+        symlink(second.join("same.md"), first.join("escape.md")).unwrap();
+        let notes = walk(&first, &[]);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].content, "first");
+        assert_eq!(note_path(&first, "same").await.unwrap(), first.join("same.md"));
+        assert!(note_path(&first, "escape").await.is_err());
+        std::fs::rename(&first, base.join("old")).unwrap();
+        symlink(&second, &first).unwrap();
+        assert!(walk(&first, &[]).is_empty());
+        assert!(note_path(&first, "same").await.is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     fn note(id: &str, title: &str, content: &str) -> WorkspaceNote {
         WorkspaceNote {

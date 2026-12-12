@@ -292,6 +292,9 @@ pub async fn projects_folder_contents(app: tauri::AppHandle, id: String, label: 
 /// A project file's text, by its `project:` ID, for the writer previewing it.
 #[tauri::command]
 pub async fn projects_read_file(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    if !super::scope::current(&app)?.projects {
+        return Err("Linked projects are disabled for this workspace.".into());
+    }
     let path = note_path(&app, &id).await?;
     blocking(move || std::fs::read_to_string(&path).map_err(|error| format!("Couldn't read {id}: {error}"))).await
 }
@@ -467,12 +470,16 @@ fn ignored_dirs(app: &tauri::AppHandle) -> Vec<String> {
 }
 
 fn root_of(folder: &Folder) -> Result<PathBuf, String> {
-    std::fs::canonicalize(&folder.path).map_err(|_| {
+    let root = std::fs::canonicalize(&folder.path).map_err(|_| {
         format!(
             "The folder {} can't be found. It may have been moved or deleted, or its drive is disconnected.",
             folder.path
         )
-    })
+    })?;
+    if root != Path::new(&folder.path) {
+        return Err("The linked folder changed location. Link it again.".into());
+    }
+    Ok(root)
 }
 
 struct Found {
@@ -509,6 +516,7 @@ struct Scanned {
 fn scan(root: &Path, ignored: &[String], with_folders: bool) -> Scanned {
     let mut scanned = Scanned { files: Vec::new(), folders: Vec::new() };
     let entries = walkdir::WalkDir::new(root)
+        .follow_root_links(false)
         .max_depth(MAX_DEPTH)
         .into_iter()
         .filter_entry(|entry| visible(entry, ignored))
@@ -1045,6 +1053,9 @@ async fn by_meaning(app: &tauri::AppHandle, query: &str, only: Option<&str>, lim
 /// Project files matching `query`, best first, or the latest changed without one, for the writer browsing their context.
 #[tauri::command]
 pub async fn projects_search(app: tauri::AppHandle, query: String) -> Result<Vec<Hit>, String> {
+    if !super::scope::current(&app)?.projects {
+        return Ok(Vec::new());
+    }
     let ignored = ignored_dirs(&app);
     let projects = read(&app).await?;
     let passages = by_meaning(&app, &query, None, BROWSE_RESULT_LIMIT).await;
@@ -1119,6 +1130,20 @@ mod tests {
 
     fn ignored() -> Vec<String> {
         vec!["node_modules".into()]
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_project_root_cannot_redirect_reads() {
+        let root = linked_folder();
+        let other = linked_folder();
+        let linked = folder("handbook", &root);
+        assert_eq!(root_of(&linked).unwrap(), root);
+        std::fs::rename(&root, root.with_file_name("previous")).unwrap();
+        std::os::unix::fs::symlink(&other, &root).unwrap();
+        assert!(root_of(&linked).is_err());
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(other.parent().unwrap()).unwrap();
     }
 
     #[test]

@@ -87,6 +87,7 @@ beforeEach(() => {
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   state.agent = {
+    workspaceProfile: { token: "alpha", projects: true, skills: true, mcp: true },
     editor, width: 360, composerFocusRequest: 0,
     status: { status: "ready", account: null },
     statusLoading: false, modelsLoading: false,
@@ -927,6 +928,13 @@ describe("invoking a skill with /", () => {
   const key = (input: HTMLTextAreaElement, key: string) =>
     act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
+  it("keeps global skills out of the menu when the workspace does not share them", () => {
+    state.agent.workspaceProfile = { token: "private", skills: false };
+    const input = openPanel();
+    type(input, "/");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+  });
+
   it("lists the enabled skills as the writer types the command, and completes the highlighted one", () => {
     const input = openPanel();
     type(input, "/");
@@ -1095,6 +1103,15 @@ describe("referencing a passage with @", () => {
     expect(file).toBe("SpecDocsL3–8The login flow, step by step.");
     expect(input.getAttribute("aria-activedescendant")).toBe(options()[0].id);
     expect(state.agent.send).not.toHaveBeenCalled();
+  });
+
+  it("drops the draft and picked references when the same note ID opens in another workspace", async () => {
+    await pick(openPanel(), "Compare @login", 1);
+    expect(container.textContent).toContain("@Spec");
+    state.agent.workspaceProfile = { token: "beta", projects: false };
+    act(() => root.render(<Workspace />));
+    expect(container.querySelector("textarea")!.value).toBe("");
+    expect(container.textContent).not.toContain("@Spec");
   });
 
   it("strips the @query from the textarea and attaches the passage as a pill", async () => {

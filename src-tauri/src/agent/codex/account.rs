@@ -5,6 +5,29 @@ use tokio::sync::{watch, Mutex};
 use super::{transport::{self, Server}, AgentStatus, ChatGptAccount};
 
 static AUTH_LOCK: Mutex<()> = Mutex::const_new(());
+
+pub(crate) fn workspace_identity(app: &tauri::AppHandle) -> Result<Option<(String, String)>, String> {
+    let bytes = match std::fs::read(transport::home(app)?.join("auth.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    saved_identity(&bytes)
+}
+
+fn saved_identity(bytes: &[u8]) -> Result<Option<(String, String)>, String> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let invalid = "Cannot identify the signed-in ChatGPT account.";
+    let auth: Value = serde_json::from_slice(bytes).map_err(|_| invalid)?;
+    let tokens = &auth["tokens"];
+    if tokens.is_null() { return Ok(None); }
+    let payload = tokens["id_token"].as_str().and_then(|jwt| jwt.split('.').nth(1)).ok_or(invalid)?;
+    let decoded = URL_SAFE_NO_PAD.decode(payload).map_err(|_| invalid)?;
+    let claims: Value = serde_json::from_slice(&decoded).map_err(|_| invalid)?;
+    let subject = claims["sub"].as_str().filter(|value| !value.is_empty()).ok_or(invalid)?;
+    Ok(Some((format!("{subject}:{}", tokens["account_id"]), claims["email"].as_str().unwrap_or(subject).to_owned())))
+}
+
 static CACHED_EMAIL: Mutex<Option<(String, Instant)>> = Mutex::const_new(None);
 const EMAIL_CACHE_TTL: Duration = Duration::from_secs(300);
 static LOGIN_CANCEL: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
@@ -63,8 +86,8 @@ pub(super) async fn account(app: &tauri::AppHandle, email: String) -> Result<Cha
 
 pub async fn status(app: &tauri::AppHandle) -> AgentStatus {
     let result = async {
-        let mut server = Server::start(app).await?;
         let _guard = AUTH_LOCK.lock().await;
+        let mut server = Server::start(app).await?;
         match read_unlocked(&mut server, true).await? {
             Some(email) => {
                 *CACHED_EMAIL.lock().await = Some((email.clone(), Instant::now()));
@@ -150,6 +173,7 @@ pub async fn chatgpt_sign_in(app: tauri::AppHandle) -> Result<ChatGptAccount, St
             let email = read_unlocked(&mut server, true).await?.ok_or("Codex did not save the signed-in account")?;
             *CACHED_EMAIL.lock().await = Some((email.clone(), Instant::now()));
             changed(&ACCOUNT_CHANGED);
+            super::super::scope::invalidate(&app);
             transport::clear_pool().await;
             transport::warm_pool(&app);
             return account(&app, email).await;
@@ -172,6 +196,9 @@ pub async fn chatgpt_sign_out(app: tauri::AppHandle) -> Result<(), String> {
     let _guard = AUTH_LOCK.lock().await;
     let mut server = Server::start(&app).await?;
     server.rpc("account/logout", Value::Null).await?;
+    // A status read already in flight may have re-warmed the old account during logout.
+    invalidate_cache().await;
+    super::super::scope::invalidate(&app);
     Ok(())
 }
 
@@ -190,4 +217,26 @@ pub async fn chatgpt_ack_plan_notice(app: tauri::AppHandle) -> Result<(), String
     let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     tokio::fs::write(&temporary, serde_json::to_vec(&seen).map_err(|error| error.to_string())?).await.map_err(|error| error.to_string())?;
     tokio::fs::rename(&temporary, &path).await.map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+
+    #[test]
+    fn workspace_identity_survives_refresh_but_separates_accounts_with_the_same_email() {
+        let identity = |subject: &str, account: &str, issued: u64| {
+            let claims = json!({"sub":subject,"email":"writer@example.test","iat":issued});
+            let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+            let state = json!({"tokens":{"account_id":account,"id_token":format!("header.{payload}.signature")}});
+            saved_identity(state.to_string().as_bytes()).unwrap().unwrap()
+        };
+        let original = identity("writer", "a", 1);
+        assert_eq!(original, identity("writer", "a", 2));
+        assert_ne!(original, identity("writer", "b", 1));
+        assert_ne!(original, identity("another", "a", 1));
+        assert!(saved_identity(br#"{"tokens":null}"#).unwrap().is_none());
+        assert!(saved_identity(br#"{"tokens":{}}"#).is_err());
+    }
 }

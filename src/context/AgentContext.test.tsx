@@ -21,6 +21,7 @@ import {
 } from "./AgentContext";
 
 const mocks = vi.hoisted(() => ({
+  notesFolder: "/notes",
   currentNote: null as Note | null,
   toolHandler: null as ((request: agent.ToolRequest) => void) | null,
   eventHandler: null as ((payload: agent.AgentEventPayload) => void) | null,
@@ -29,6 +30,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../services/agent", async (importOriginal) => ({
   ...(await importOriginal<typeof agent>()),
   getStatus: vi.fn(),
+  getWorkspaceProfile: vi.fn(),
+  onWorkspaceChanged: vi.fn().mockResolvedValue(() => {}),
   getEngineRoomStatus: vi.fn(),
   getLensModelStatus: vi.fn(),
   engineRoomSignIn: vi.fn(),
@@ -71,7 +74,7 @@ vi.mock("../services/notes", () => ({
 vi.mock("./NotesContext", () => ({
   useOptionalNotes: () => ({
     currentNote: mocks.currentNote,
-    notesFolder: "/notes",
+    notesFolder: mocks.notesFolder,
     selectNote: vi.fn(),
   }),
 }));
@@ -155,6 +158,11 @@ async function startRunAndAsk(args: Record<string, unknown>, name = "ask_user") 
 }
 
 beforeEach(async () => {
+  mocks.notesFolder = "/notes";
+  vi.mocked(agent.getWorkspaceProfile).mockResolvedValue({
+    token: "default", isolated: false, identity: null, projects: true, skills: true,
+    mcp: true, computer: true, research: true,
+  });
   mocks.currentNote = {
     id: "trip",
     title: "Trip plan",
@@ -192,6 +200,60 @@ afterEach(() => {
   editor.destroy();
   vi.useRealTimers();
   vi.clearAllMocks();
+});
+
+it("drops the old conversation and callbacks when another root has the same note id", async () => {
+  await openPanel();
+  const oldSend = current.send;
+  await act(async () => { await current.send("Plan the trip"); });
+  const oldHandler = mocks.eventHandler;
+  mocks.notesFolder = "/other";
+  await act(async () => {
+    root.render(<AgentProvider editorRef={{ current: editor }} editor={editor}><Probe /></AgentProvider>);
+  });
+  expect(agent.getWorkspaceProfile).toHaveBeenLastCalledWith("/other");
+  expect(agent.cancelRun).toHaveBeenCalledWith("run-1");
+  act(() => oldHandler?.({ runId: "run-1", event: { type: "text_delta", text: "private" } }));
+  expect(await oldSend("stale")).toBe(false);
+  expect(current.conversation.items).toEqual([]);
+});
+
+it("cancels a late run id after switching accounts", async () => {
+  await openPanel();
+  let resolveRun!: (value: { runId: string }) => void;
+  vi.mocked(agent.startRun).mockReturnValueOnce(new Promise(resolve => { resolveRun = resolve; }));
+  act(() => { void current.send("Plan the trip"); });
+  await settle();
+  vi.mocked(agent.getStatus).mockResolvedValue({ ...READY, account: { ...READY.account!, email: "other@example.com" } });
+  await act(async () => { await current.refreshStatus(); });
+  resolveRun({ runId: "late" });
+  await settle();
+  expect(agent.cancelRun).toHaveBeenCalledWith("late");
+  expect(current.conversation.items).toEqual([]);
+});
+
+it("blocks sends during profile reload and clamps explicit resource overrides", async () => {
+  await openPanel();
+  const oldSend = current.send;
+  let resolveOld!: (profile: Awaited<ReturnType<typeof agent.getWorkspaceProfile>>) => void;
+  vi.mocked(agent.getWorkspaceProfile).mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }));
+  act(() => { vi.mocked(agent.onWorkspaceChanged).mock.lastCall![0](); });
+  expect(await current.send("pending")).toBe(false);
+  vi.mocked(agent.getWorkspaceProfile).mockResolvedValue({
+    token: "private", isolated: true, identity: null, projects: false, skills: false,
+    mcp: false, computer: false, research: false,
+  });
+  act(() => { vi.mocked(agent.onWorkspaceChanged).mock.lastCall![0](); });
+  expect(await oldSend("stale")).toBe(false);
+  await settle();
+  resolveOld({ token: "old", isolated: false, identity: null, projects: true, skills: true,
+    mcp: true, computer: true, research: true });
+  await settle();
+  await act(async () => { await current.send("Plan the trip", true, "coedit", { skill: "example" }); });
+  expect(agent.startRun).toHaveBeenCalledTimes(1);
+  const request = vi.mocked(agent.startRun).mock.calls[0][0];
+  expect(request).toMatchObject({ scopeToken: "private", computerAccess: false, webAccess: false, researchModel: null, researchBrief: null });
+  expect(request).not.toHaveProperty("skill");
 });
 
 it("keeps chat and document tools running after computer startup fails, then clears the notice on the next turn", async () => {
@@ -489,7 +551,7 @@ describe("AgentProvider Engine Room", () => {
     expect(current.engineRoomStatus).toMatchObject({ status: "signed_out", detail: "Your Engine Room session expired. Sign in again." });
     // Signed out, the model list no longer asks Engine Room.
     expect(agent.listModels).toHaveBeenLastCalledWith(false, false);
-    expect(current.conversation.error).toMatchObject({ kind: "auth" });
+    expect(current.conversation.items).toEqual([]);
   });
 
   it("keeps a refused sign-in's message and signs in with a verified code", async () => {

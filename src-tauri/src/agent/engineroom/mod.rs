@@ -330,8 +330,9 @@ fn parse_action(text: &str) -> Result<Action, String> {
     }
 }
 
-fn protocol(read_only: bool, web_search: bool) -> String {
-    let offer_tool = tools::catalog(false, false, false).into_iter().find(|tool| tool.name == "offer_writing_help");
+fn protocol(read_only: bool, web_search: bool, scope: &super::scope::WorkspaceProfile) -> String {
+    let offer_tool = tools::catalog(false, false, false).into_iter()
+        .find(|tool| tool.name == "offer_writing_help" && tools::scope_allows(scope, tool.name));
     let offer_schema = offer_tool
         .map(|tool| format!("offer_writing_help: {} Its arguments: {}", tool.description, tool.parameters))
         .unwrap_or_default();
@@ -342,7 +343,9 @@ fn protocol(read_only: bool, web_search: bool) -> String {
         actions.push(r#"- {"action":"edit","edits":[{"old_text":"…","new_text":"…","position":null}],"message":"…"}: edit_document. Each old_text is markdown copied exactly from <live_note> that occurs there once (or "" when <live_note> is empty/frontmatter-only). To prepend, append, or replace the entire note without quoting old_text, set position to "start", "end", or "replace_all" with old_text "". 1 to 20 edits apply atomically, in order. message is the one or two sentences telling the writer what you changed."#.into());
         actions.push(r#"- {"action":"replace_selection","new_text":"…","message":"…"}: replace_selection, for the selection sent with the request."#.into());
     }
-    actions.push(r#"- {"action":"offer","offer":{…},"message":null}: offer_writing_help, with offer holding its arguments. message is null, or text to show after the offer."#.into());
+    if !offer_schema.is_empty() {
+        actions.push(r#"- {"action":"offer","offer":{…},"message":null}: offer_writing_help, with offer holding its arguments. message is null, or text to show after the offer."#.into());
+    }
     actions.push(r#"- {"action":"read_document","start_line":1,"end_line":200}: read 1-based inclusive lines (up to 400) of the open note when <live_note> is an outline."#.into());
     if !read_only {
         actions.push(r#"- {"action":"find_in_note","query":"…"}: find lines in the open note matching query with line numbers."#.into());
@@ -364,11 +367,12 @@ fn system_prompt(ctx: &RunContext, web_search: bool) -> String {
     let rules = prompt::instructions(ctx, &[], false)
         .replace(READ_FIRST, LIVE_NOTE_SUPPLIED)
         .replace(CHECK_IN_READ_FIRST, CHECK_IN_LIVE_NOTE);
-    format!("{rules}\n\n{}", protocol(ctx.read_only, web_search))
+    format!("{rules}\n\n{}", protocol(ctx.read_only, web_search, &ctx.scope))
 }
 
 /// Writes history summaries with the conversation's own model.
 struct Summaries<'a> {
+    ctx: &'a RunContext,
     app: &'a tauri::AppHandle,
     credentials: &'a auth::Credentials,
     model: Option<&'a str>,
@@ -377,6 +381,7 @@ struct Summaries<'a> {
 impl compaction::Summarizer for Summaries<'_> {
     async fn summarize(&mut self, request: &str) -> Result<String, String> {
         let bounded = clip_head(request, MAX_MESSAGE_CHARS);
+        super::scope::check(self.app, self.ctx)?;
         client::complete_with(self.app, self.credentials, self.model, compaction::INSTRUCTIONS, &[Turn::user(bounded)])
             .await
             .map_err(|error| error.message)
@@ -397,11 +402,12 @@ async fn replayed_history(
         return Ok(Some(history));
     }
     let saved = conversations::load_summary(app, &ctx.notes_folder, session_id, ACCOUNT_KEY).await.map_err(other)?;
-    let mut summaries = Summaries { app, credentials, model };
+    let mut summaries = Summaries { app, ctx, credentials, model };
     let Some(compacted) = or_cancelled(cancel, compaction::compact(&history, saved, &compaction::REPLAY, &mut summaries)).await else {
         return Ok(None);
     };
     if let Some(summary) = compacted.summary.as_ref() {
+        super::scope::check(app, ctx).map_err(other)?;
         conversations::save_summary(app, &ctx.notes_folder, session_id, ACCOUNT_KEY, summary).await.map_err(other)?;
     }
     Ok(Some(compacted.context))
@@ -533,6 +539,7 @@ pub async fn run(
     mut cancel: oneshot::Receiver<()>,
 ) -> RunResult {
     let credentials = auth::credentials(&app).await?;
+    super::scope::check(&app, &ctx).map_err(other)?;
     let session_id = if ctx.read_only { None } else { session_id };
     let session_id = session_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     Uuid::parse_str(&session_id).map_err(|_| other("Invalid conversation ID"))?;
@@ -540,6 +547,7 @@ pub async fn run(
         conversations::begin(&app, &ctx.notes_folder, &ctx.note_id, &session_id, &user_prompt).await.map_err(other)?;
         // Another engine resumes from the transcript, so both Codex and warm
         // Antigravity sessions must pick up this Engine Room turn.
+        super::scope::check(&app, &ctx).map_err(other)?;
         let _ = conversations::mark_external_turn(&app, &ctx.notes_folder, &session_id).await;
         super::antigravity::invalidate_session(&session_id).await;
         events::emit(&app, &ctx.run_id, AgentEvent::Session { session_id: session_id.clone() });
@@ -548,7 +556,7 @@ pub async fn run(
     let (memory, live_note, writer, request_body) = tokio::join!(
         conversations::working_memory(&app, &ctx.notes_folder, &ctx.note_id, (!ctx.read_only).then_some(session_id.as_str()), ACCOUNT_KEY),
         tools::live_note_view(&app, &ctx.run_id),
-        profile::context(&app),
+        profile::context(&app, &ctx.scope),
         prompt::request(&app, &user_prompt, &ctx),
     );
     let snapshot = serde_json::to_string(&memory.map_err(other)?).map_err(|error| other(error.to_string()))?;
@@ -585,9 +593,11 @@ pub async fn run(
     let mut lookups = 0;
     let mut retried = false;
     for _ in 0..MAX_STEPS {
+        super::scope::check(&app, &ctx).map_err(other)?;
         let Some((raw, shown)) = stream_turn(&app, &credentials, &ctx.run_id, model, &system, &turns, &mut cancel).await? else {
             return Ok(());
         };
+        super::scope::check(&app, &ctx).map_err(other)?;
         let action = match parse_action(&raw) {
             Ok(action) => action,
             // What already streamed is the answer; asking again would show it twice.
@@ -852,6 +862,7 @@ pub(super) fn run_worker<'a>(
         let mut turns = vec![Turn::user(worker_request(ctx, req, live_note, writer_profile, &board))];
         let model = req.model.as_deref();
         progress("Drafting fast edits".into(), true);
+        super::scope::check(app, ctx)?;
         let mut raw = if let Some((section, anchor_quote)) = req.preclaimed_section.as_ref() {
             let claim = json!({ "section": section, "anchor_quote": anchor_quote });
             let claim_fut = subagents::execute_worker_tool(app, ctx, req, "claim_section", claim);
@@ -876,6 +887,7 @@ pub(super) fn run_worker<'a>(
                 turns.push(Turn::user(format!(
                     "{parse_err}\nAnswer again with ONLY one raw JSON object matching the required shape (no markdown fences, no commentary)."
                 )));
+                super::scope::check(app, ctx)?;
                 raw = or_cancelled(&mut cancel, client::complete_with(app, &credentials, model, &system, &turns))
                     .await
                     .ok_or_else(|| CANCELLED.to_owned())?
@@ -911,6 +923,7 @@ pub(super) fn run_worker<'a>(
                     "\n</live_note>\nAnswer again with the same JSON shape, copying every old_text exactly from this note.",
                     MAX_MESSAGE_CHARS,
                 )));
+                super::scope::check(app, ctx)?;
                 let retry = or_cancelled(&mut cancel, client::complete_with(app, &credentials, model, &system, &turns))
                     .await
                     .ok_or_else(|| CANCELLED.to_owned())?
@@ -1018,14 +1031,14 @@ mod tests {
 
     #[test]
     fn check_ins_are_offered_no_edit_actions() {
-        let check_in = protocol(true, false);
+        let check_in = protocol(true, false, &Default::default());
         assert!(!check_in.contains(r#""action":"edit""#) && !check_in.contains("search_notes"));
         assert!(check_in.contains(r#""action":"offer""#) && check_in.contains("offer_writing_help:"));
-        let full = protocol(false, true);
+        let full = protocol(false, true, &Default::default());
         for action in ["\"edit\"", "\"replace_selection\"", "\"search_notes\"", "\"read_notes\"", "\"web_search\""] {
             assert!(full.contains(action), "{action}");
         }
-        assert!(!protocol(false, false).contains("web_search"));
+        assert!(!protocol(false, false, &Default::default()).contains("web_search"));
     }
 
     #[test]
@@ -1055,6 +1068,7 @@ mod tests {
     fn oversized_notes_clip_the_note_before_the_brief_or_request() {
         let huge_note = "x".repeat(65_000);
         let ctx = RunContext {
+            scope: Default::default(),
             run_id: "r1".into(),
             note_id: "n1".into(),
             note_title: "Draft".into(),
@@ -1108,6 +1122,7 @@ mod tests {
         let long_markdown = lines.join("\n");
         assert!(long_markdown.chars().count() > MAX_MESSAGE_CHARS);
         let ctx = RunContext {
+            scope: Default::default(),
             run_id: "r1".into(),
             note_id: "n1".into(),
             note_title: "Long Doc".into(),
@@ -1174,6 +1189,7 @@ mod tests {
     #[test]
     fn fast_edit_worker_prompt_explains_empty_old_text_for_empty_notes() {
         let ctx = RunContext {
+            scope: Default::default(),
             run_id: "r1".into(),
             note_id: "n1".into(),
             note_title: "Meeting Summary".into(),

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMcp } from "../../context/McpContext";
+import type { WorkspaceProfile } from "../../lib/agent/workspaceProfile";
 import { errorMessage, openExternalUrl, readMeeting } from "../../services/agent";
 import * as mcp from "../../services/mcp";
 import * as projects from "../../services/projects";
@@ -104,7 +105,7 @@ function useDebounced<T>(value: T, delay: number) {
 }
 
 /** Each scope's listing for `query`, kept current as the writer types. */
-function useListings(scopes: ContextScope[], query: string, readTool: Read, noteId: string | null) {
+function useListings(scopes: ContextScope[], query: string, readTool: Read, noteId: string | null, includeProjects: boolean) {
   const [listings, setListings] = useState<Record<string, Listing>>({});
   useEffect(() => {
     let live = true;
@@ -130,16 +131,18 @@ function useListings(scopes: ContextScope[], query: string, readTool: Read, note
         (reason) => settle(NOTES, { state: "error", message: errorMessage(reason) }),
       );
     }
-    next[PROJECTS] = { state: "loading" };
-    projects.search(query).then(
-      (hits) => settle(PROJECTS, { state: "done", items: projectItems(hits) }),
-      (reason) => settle(PROJECTS, { state: "error", message: errorMessage(reason) }),
-    );
+    if (includeProjects) {
+      next[PROJECTS] = { state: "loading" };
+      projects.search(query).then(
+        (hits) => settle(PROJECTS, { state: "done", items: projectItems(hits) }),
+        (reason) => settle(PROJECTS, { state: "error", message: errorMessage(reason) }),
+      );
+    }
     setListings(next);
     return () => {
       live = false;
     };
-  }, [scopes, query, readTool, noteId]);
+  }, [scopes, query, readTool, noteId, includeProjects]);
   return listings;
 }
 
@@ -340,7 +343,8 @@ const Row = ({ item, focused, picked, onFocus, onToggle }: {
  * the agent off to work from it. Browsing only runs tools the service says
  * change nothing; the work itself runs as an ordinary message.
  */
-export function ContextCenter({ onClose, onSend, blocked, onManage, note = null }: {
+export function ContextCenter({ profile, onClose, onSend, blocked, onManage, note = null }: {
+  profile: Pick<WorkspaceProfile, "projects" | "mcp">;
   onClose: () => void;
   /** Sends the writer's message with what they picked; false when it didn't go. */
   onSend: (message: string, attached: AttachedContext[], reads: ContextRead[]) => Promise<boolean>;
@@ -351,11 +355,11 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, note = null 
   note?: OpenNote | null;
 }) {
   const { servers } = useMcp();
-  const scopes = useMemo(() => browseScopes(servers ?? []), [servers]);
+  const scopes = useMemo(() => profile.mcp ? browseScopes(servers ?? []) : [], [servers, profile.mcp]);
   const [query, setQuery] = useState("");
   const settledQuery = useDebounced(query, SEARCH_DELAY_MS);
   const reads = useReads(note);
-  const listings = useListings(scopes, settledQuery, reads.tool, note?.id ?? null);
+  const listings = useListings(scopes, settledQuery, reads.tool, note?.id ?? null, profile.projects);
   const [kind, setKind] = useState<ContextKind | "all">("all");
   const [picks, setPicks] = useState<ContextItem[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -463,7 +467,7 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, note = null 
           <input
             ref={search}
             value={query}
-            placeholder={nothingToBrowse ? "Search your notes and projects…" : "Search meetings, pull requests, tickets, notes, docs…"}
+            placeholder={nothingToBrowse ? (profile.projects ? "Search your notes and projects…" : "Search your notes…") : "Search meetings, pull requests, tickets, notes, docs…"}
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
@@ -502,8 +506,9 @@ export function ContextCenter({ onClose, onSend, blocked, onManage, note = null 
           <ul id="context-list" className="context-list" role="listbox" aria-multiselectable="true" aria-label="Found">
             {nothingToBrowse && !query && (
               <li className="context-empty">
-                <p>Type to search your notes and linked projects. Connect a service, such as a meeting recorder, GitHub or Jira, to browse it here too.</p>
-                {onManage && <button type="button" className="context-link" onClick={onManage}>Connect a service</button>}
+                <p>{profile.projects ? "Type to search your notes and linked projects." : "Type to search your notes."}
+                  {profile.mcp && " Connect a service, such as a meeting recorder, GitHub or Jira, to browse it here too."}</p>
+                {profile.mcp && onManage && <button type="button" className="context-link" onClick={onManage}>Connect a service</button>}
               </li>
             )}
             {settledQuery.trim() && !shown.length && !nothingToBrowse && (

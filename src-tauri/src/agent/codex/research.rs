@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use url::Url;
 use super::{account, dynamic_tool, other, turn_result, transport::Server};
-use super::super::{events::{self, AgentEvent}, profile, prompt, skills, tools::ToolOutput, web, AgentError, RunContext};
+use super::super::{events::{self, AgentEvent}, profile, prompt, scope, skills, tools::{scope_allows, ToolOutput}, web, AgentError, RunContext};
 
 const MAX_SITES: usize = 6;
 const MAX_STEPS: usize = 80;
@@ -107,19 +107,21 @@ async fn published_skills(app: &tauri::AppHandle, sites: &[Url]) -> String {
 }
 
 async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call_id: &str, args: &Value) -> Result<ResearchResult, AgentError> {
-    if !ctx.web_access { return Ok(ResearchResult::error("Internet access is off for this message")); }
+    if !ctx.web_access || !ctx.scope.research { return Ok(ResearchResult::error("Internet access is off for this message")); }
     let Some(question) = args["question"].as_str().map(str::trim).filter(|question| !question.is_empty()) else {
         return Ok(ResearchResult::error("question must be a nonempty string"));
     };
     let mut server = Server::acquire(app, false).await.map_err(other)?;
     if account::read_cached(&mut server).await.map_err(other)?.is_none() { return Err(super::auth("Sign in with ChatGPT to research")); }
+    scope::check(app, ctx).map_err(other)?;
     let fetch = dynamic_tool("web_fetch", "Read a public web page as markdown. Pass url and nullable 1-based start_line/end_line (at most 400 lines) for long pages.", json!({"type":"object","properties":{"url":{"type":"string"},"start_line":{"type":["integer","null"]},"end_line":{"type":["integer","null"]}},"required":["url","start_line","end_line"],"additionalProperties":false}));
     let started = server.rpc("thread/start", json!({"model":model,"cwd":server.cwd,"ephemeral":true,"sandbox":"read-only","approvalPolicy":"on-request","environments":[],"baseInstructions":prompt::research_instructions(ctx.research_brief.as_deref()),"config":{"web_search":"live"},"dynamicTools":[fetch]})).await.map_err(other)?;
     let thread = started["thread"]["id"].as_str().ok_or_else(|| other("Codex returned no research thread ID"))?.to_owned();
     let question = if ctx.read_only {
         format!("{question}\n\nThis is a focused background writing check. Use at most six search/page-read steps. Open the primary pages with web_fetch before relying on them. Return a short report with source URLs, what each establishes, and what remains uncertain. Do not discover skills.")
     } else { question.to_owned() };
-    let question = format!("{}{question}", profile::context(app).await);
+    let question = format!("{}{question}", profile::context(app, &ctx.scope).await);
+    scope::check(app, ctx).map_err(other)?;
     let started = server.rpc("turn/start", json!({"threadId":thread,"input":[{"type":"text","text":question,"text_elements":[]}],"sandboxPolicy":{"type":"readOnly","networkAccess":false},"approvalPolicy":"on-request"})).await.map_err(other)?;
     let turn = started["turn"]["id"].as_str().ok_or_else(|| other("Codex returned no research turn ID"))?.to_owned();
     let mut pages = web::Pages::default();
@@ -147,8 +149,10 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
             steps += 1;
             if steps > limit { return Err(other("Research reached its search and page-read limit. Ask a narrower question.")); }
             let event_id = format!("{call_id}.{id}");
+            scope::check(app, ctx).map_err(other)?;
             events::emit(app, &ctx.run_id, AgentEvent::ToolCall { call_id: event_id.clone(), name: "web_fetch".into(), input: params["arguments"].clone() });
             let (result, read) = web::fetch_tool(web::PUBLIC, &mut pages, &params["arguments"]).await;
+            scope::check(app, ctx).map_err(other)?;
             if let Some(url) = read {
                 note_site(&mut sites, url.as_str());
                 record_source(&mut sources, url.as_str());
@@ -170,6 +174,7 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
                 report.push_str(text);
             }
             if item["type"] == "webSearch" {
+                scope::check(app, ctx).map_err(other)?;
                 steps += 1;
                 if steps > limit { return Err(other("Research reached its search and page-read limit. Ask a narrower question.")); }
                 let action = &item["action"];
@@ -180,6 +185,7 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
             }
         }
         if message["method"] == "turn/completed" && params["turn"]["id"] == turn {
+            scope::check(app, ctx).map_err(other)?;
             turn_result(&params["turn"])?;
             if report.trim().is_empty() { return Ok(ResearchResult::error("The research assistant had nothing to report. Ask a narrower question.")); }
             // Citations are ordinary Markdown URLs in Codex assistant messages;
@@ -188,7 +194,10 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
                 let address = word.trim_matches(|character: char| matches!(character, '(' | ')' | '[' | ']' | '<' | '>' | ',' | '.'));
                 if let Some(index) = address.find("https://").or_else(|| address.find("http://")) { note_site(&mut sites, &address[index..]); }
             }
-            if !ctx.read_only { report.push_str(&published_skills(app, &sites).await); }
+            if !ctx.read_only && scope_allows(&ctx.scope, "offer_skill") {
+                report.push_str(&published_skills(app, &sites).await);
+                scope::check(app, ctx).map_err(other)?;
+            }
             if !sources.is_empty() {
                 report.push_str("\n\nPages opened successfully in this run (eligible for evidence cards):\n");
                 report.push_str(&sources.join("\n"));
@@ -226,6 +235,17 @@ mod tests {
         assert_eq!(opened, ["https://example.com/original", "https://example.com/final"]);
         let offer = json!({"kind":"evidence","sources":[{"url":"https://example.com/original"},{"url":"https://example.com/final"}]});
         assert!(validate_evidence_sources(&offer, &opened).is_ok());
+    }
+
+    #[test]
+    fn granting_research_does_not_grant_skill_discovery() {
+        let mut scope = scope::WorkspaceProfile { isolated: true, skills: false, research: true, ..Default::default() };
+        assert!(scope_allows(&scope, "research"));
+        assert!(!scope_allows(&scope, "offer_skill"));
+        scope.skills = true;
+        assert!(scope_allows(&scope, "offer_skill"));
+        scope.research = false;
+        assert!(!scope_allows(&scope, "offer_skill"));
     }
 
     #[test]

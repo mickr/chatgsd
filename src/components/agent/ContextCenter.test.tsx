@@ -63,7 +63,7 @@ const buttonNamed = (name: string) =>
 function render(props: Partial<Parameters<typeof ContextCenter>[0]> = {}) {
   const onSend = vi.fn(() => Promise.resolve(true));
   const onClose = vi.fn();
-  act(() => root.render(<ContextCenter onClose={onClose} onSend={onSend} blocked={null} {...props} />));
+  act(() => root.render(<ContextCenter profile={{ projects: true, mcp: true }} onClose={onClose} onSend={onSend} blocked={null} {...props} />));
   return { onSend, onClose };
 }
 
@@ -80,6 +80,15 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.useRealTimers();
+});
+
+it("does not query unshared services or projects when opening context", async () => {
+  const projects = await import("../../services/projects");
+  vi.mocked(projects.search).mockClear();
+  render({ profile: { projects: false, mcp: false } });
+  await flush();
+  expect(mcp.readTool).not.toHaveBeenCalled();
+  expect(projects.search).not.toHaveBeenCalled();
 });
 
 it("lists recent meetings on open and reads the focused one in full", async () => {

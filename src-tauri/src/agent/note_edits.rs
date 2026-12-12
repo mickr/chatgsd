@@ -122,7 +122,7 @@ fn apply(content: &str, edits: &[NoteEdit]) -> Result<String, String> {
 
 /// Applies edits directly with compare-and-swap against the saved note.
 /// Conflicting writes are rejected with an error message.
-pub async fn apply_note_edit(ctx: &RunContext, args: &Value) -> ToolOutput {
+pub async fn apply_note_edit(ctx: &RunContext, args: &Value, check_scope: impl FnOnce() -> Result<(), String>) -> ToolOutput {
     let Some(id) = args.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
         return ToolOutput::error("id must be a note ID");
     };
@@ -154,6 +154,9 @@ pub async fn apply_note_edit(ctx: &RunContext, args: &Value) -> ToolOutput {
         Ok(updated) => updated,
         Err(error) => return ToolOutput::error(error),
     };
+    if let Err(error) = check_scope() {
+        return ToolOutput::error(error);
+    }
     match crate::checked_write(&path, &path, &updated, Some(&hash)).await {
         Ok(None) => ToolOutput::ok(json!({
             "id": id,
@@ -209,6 +212,7 @@ mod tests {
         }
         fn context(&self) -> RunContext {
             RunContext {
+                scope: Default::default(),
                 run_id: "test".into(), note_id: "Open".into(), note_title: "Open".into(),
                 selection: None, read_only: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None,
                 research_brief: None, notes_folder: self.0.clone(), ui_guide: String::new(), skill: None,
@@ -225,15 +229,25 @@ mod tests {
         let workspace = Workspace::new();
         let other = Workspace::new();
         let args = json!({"id":"Plan","summary":"Pack boots","edits":[{"old_text":"jacket","new_text":"boots"}]});
-        let result = apply_note_edit(&workspace.context(), &args).await;
+        let result = apply_note_edit(&workspace.context(), &args, || Ok(())).await;
         assert!(result.ok, "{}", result.text);
         assert_eq!(std::fs::read_to_string(workspace.0.join("Plan.md")).unwrap(), "# Plan\n\nPack a boots.\n");
         assert_eq!(std::fs::read_to_string(other.0.join("Plan.md")).unwrap(), "# Plan\n\nPack a jacket.\n");
-        assert!(!apply_note_edit(&workspace.context(), &args).await.ok);
+        assert!(!apply_note_edit(&workspace.context(), &args, || Ok(())).await.ok);
         let mut ctx = other.context();
         ctx.note_id = "Plan".into();
-        assert!(!apply_note_edit(&ctx, &args).await.ok);
+        assert!(!apply_note_edit(&ctx, &args, || Ok(())).await.ok);
         assert_eq!(std::fs::read_to_string(other.0.join("Plan.md")).unwrap(), "# Plan\n\nPack a jacket.\n");
+    }
+
+    #[tokio::test]
+    async fn refuses_to_save_when_scope_changed() {
+        let workspace = Workspace::new();
+        let args = json!({"id":"Plan","edits":[{"old_text":"jacket","new_text":"boots"}]});
+        let result = apply_note_edit(&workspace.context(), &args, || Err("stale scope".into())).await;
+        assert!(!result.ok);
+        assert_eq!(result.text, "stale scope");
+        assert_eq!(std::fs::read_to_string(workspace.0.join("Plan.md")).unwrap(), "# Plan\n\nPack a jacket.\n");
     }
 
     #[tokio::test]
@@ -243,7 +257,7 @@ mod tests {
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         let result = apply_note_edit(&workspace.context(), &json!({
             "id":"Plan","edits":[{"old_text":"x","new_text":"y"}]
-        })).await;
+        }), || Ok(())).await;
         assert!(!result.ok);
         assert_eq!(std::fs::read(path).unwrap(), [0xff, 0xfe]);
     }

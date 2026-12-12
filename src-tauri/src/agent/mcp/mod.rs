@@ -523,16 +523,24 @@ pub fn start(app: &tauri::AppHandle) {
     });
 }
 
+#[cfg(test)]
+async fn invoke(state: &McpState, root: &Path, server: &ServerConfig, tool: &str, arguments: &Value) -> Result<Value, Failure> {
+    invoke_checked(state, root, server, tool, arguments, || Ok(())).await
+}
+
 /// Calls a tool, starting a session if there is none. A call the server never
 /// ran (its session or sign-in had lapsed) is retried once; nothing else is.
-async fn invoke(state: &McpState, root: &Path, server: &ServerConfig, tool: &str, arguments: &Value) -> Result<Value, Failure> {
+async fn invoke_checked(state: &McpState, root: &Path, server: &ServerConfig, tool: &str, arguments: &Value, check: impl Fn() -> Result<(), String>) -> Result<Value, Failure> {
     if let Some(launch) = server.launch()? {
+        check().map_err(Failure::Other)?;
         let process = running(state, server, launch).await?;
+        check().map_err(Failure::Other)?;
         return client::call_tool(&*process, tool, arguments).await.map_err(|error| Failure::Other(error.to_string()));
     }
     let mut retried = false;
     loop {
         let existing = state.sessions.lock().await.get(&server.id).cloned();
+        check().map_err(Failure::Other)?;
         let (endpoint, session) = match existing {
             Some(session) => (endpoint(root, server, false).await?, session),
             None => {
@@ -541,6 +549,7 @@ async fn invoke(state: &McpState, root: &Path, server: &ServerConfig, tool: &str
                 (endpoint, hello.session)
             }
         };
+        check().map_err(Failure::Other)?;
         match endpoint.call_tool(&session, tool, arguments).await {
             Ok(result) => return Ok(result),
             Err(client::Error::SessionExpired | client::Error::Unauthorized(_)) if !retried => {
@@ -1214,19 +1223,28 @@ trait Asker {
     async fn announce(&self);
 }
 
-/// The agent panel of the window that runs `run_id`.
 struct Panel<'a> {
     app: &'a tauri::AppHandle,
-    run_id: &'a str,
+    ctx: &'a super::RunContext,
+}
+
+impl Panel<'_> {
+    fn check(&self) -> Result<(), String> {
+        super::scope::check(self.app, self.ctx)?;
+        if self.app.state::<AgentState>().context(&self.ctx.run_id).is_none() {
+            return Err("This agent run has ended".into());
+        }
+        Ok(())
+    }
 }
 
 impl Asker for Panel<'_> {
     fn live(&self) -> bool {
-        self.app.state::<AgentState>().context(self.run_id).is_some()
+        self.check().is_ok()
     }
 
     async fn ask(&self, question: Value) -> ToolOutput {
-        self.app.state::<AgentState>().bridge.execute(self.app, self.run_id, "mcp_approval", question, None).await
+        self.app.state::<AgentState>().bridge.execute(self.app, &self.ctx.run_id, "mcp_approval", question, None).await
     }
 
     async fn announce(&self) {
@@ -1310,11 +1328,17 @@ async fn admitted(state: &McpState, root: &Path, user: &impl Asker, wanted: &str
         confirm: args.get("confirm").and_then(Value::as_str),
     };
     let always = approved(user, waited, tool, arguments, shown).await?;
+    if !user.live() {
+        return Err(ToolOutput::error("This agent run has ended"));
+    }
     if always {
         // Saved only for the service the user was shown. The call was
         // approved either way; a failed save loses only the standing choice.
         let saved = store::update(root, |store| {
             current(store, waited, name).map_err(|refusal| refusal.text)?;
+            if !user.live() {
+                return Err("This agent run has ended".into());
+            }
             store.server_mut(&waited.id)?.policies.insert(name.to_owned(), Policy::Allow);
             Ok(())
         }).await;
@@ -1327,7 +1351,7 @@ async fn admitted(state: &McpState, root: &Path, user: &impl Asker, wanted: &str
 }
 
 /// `mcp_call`: runs one tool on a connected service.
-pub async fn call(app: &tauri::AppHandle, run_id: &str, args: &Value) -> ToolOutput {
+pub async fn call(app: &tauri::AppHandle, ctx: &super::RunContext, args: &Value) -> ToolOutput {
     let (Some(wanted), Some(name)) = (args.get("server").and_then(Value::as_str), args.get("tool").and_then(Value::as_str)) else {
         return ToolOutput::error("server and tool must be strings");
     };
@@ -1340,9 +1364,9 @@ pub async fn call(app: &tauri::AppHandle, run_id: &str, args: &Value) -> ToolOut
         Ok(root) => root,
         Err(error) => return ToolOutput::error(error),
     };
-    let panel = Panel { app, run_id };
+    let panel = Panel { app, ctx };
     match admitted(&app.state::<McpState>(), &root, &panel, wanted, name, args, &arguments).await {
-        Ok(server) => run(app, &root, &server, name, &arguments, MAX_RESULT_CHARS).await,
+        Ok(server) => run(app, &root, &server, name, &arguments, MAX_RESULT_CHARS, || panel.check()).await,
         Err(refusal) => refusal,
     }
 }
@@ -1354,10 +1378,10 @@ fn find_tool<'a>(server: &'a ServerConfig, name: &str) -> Result<&'a Tool, ToolO
 }
 
 /// Calls the tool and keeps the server's shown connection in step with what the call found.
-async fn run(app: &tauri::AppHandle, root: &Path, server: &ServerConfig, name: &str, arguments: &Value, max: usize) -> ToolOutput {
+async fn run(app: &tauri::AppHandle, root: &Path, server: &ServerConfig, name: &str, arguments: &Value, max: usize, check: impl Fn() -> Result<(), String>) -> ToolOutput {
     let state = app.state::<McpState>();
     let before = state.status(&server.id).connection;
-    let (after, output) = match invoke(&state, root, server, name, arguments).await {
+    let (after, output) = match invoke_checked(&state, root, server, name, arguments, check).await {
         Ok(result) => (Connection::Connected, render_up_to(&result, max)),
         Err(Failure::NeedsAuth) => (Connection::NeedsAuth, needs_sign_in(server)),
         // One failed call says little about the connection; leave its status.
@@ -1375,6 +1399,16 @@ async fn run(app: &tauri::AppHandle, root: &Path, server: &ServerConfig, name: &
 /// can run this way; the writer asked for it, so it never waits on approval.
 #[tauri::command]
 pub async fn mcp_read(app: tauri::AppHandle, server: String, tool: String, arguments: Value) -> Result<String, String> {
+    let profile = super::scope::current(&app)?;
+    if !profile.mcp {
+        return Err("MCP servers are disabled for this workspace.".into());
+    }
+    let check = || {
+        if super::scope::current(&app)?.token != profile.token {
+            return Err("Workspace or account changed.".into());
+        }
+        Ok(())
+    };
     if !arguments.is_object() {
         return Err("arguments must be an object".into());
     }
@@ -1383,7 +1417,8 @@ pub async fn mcp_read(app: tauri::AppHandle, server: String, tool: String, argum
     let server = store.servers.iter().find(|candidate| candidate.id == server && candidate.enabled)
         .ok_or("That service is off or no longer connected.")?;
     browsable(server, &tool)?;
-    let output = run(&app, &root, server, &tool, &arguments, MAX_BROWSE_CHARS).await;
+    let output = run(&app, &root, server, &tool, &arguments, MAX_BROWSE_CHARS, check).await;
+    check()?;
     if output.ok { Ok(output.text) } else { Err(output.text) }
 }
 

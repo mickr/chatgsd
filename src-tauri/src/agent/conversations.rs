@@ -2,7 +2,8 @@
 //! folder: git sync commits the notes folder wholesale, and these hold note
 //! excerpts plus account-bound reasoning that shouldn't travel with the notes.
 //!
-//! Layout under `{APP_DATA}/agent/conversations/<notes folder key>/`:
+//! Layout under `{APP_DATA}/agent/conversations/<notes folder key>/`, with
+//! `profiles/<profile id>/` appended for isolated identities:
 //! - `index.json`: stable document IDs mapped to each note's current ID (its
 //!   path, which changes on rename), and every conversation's summary.
 //! - `<session>.json`: the panel transcript, written by the frontend.
@@ -236,7 +237,7 @@ async fn legacy_owners_in(dir: &Path, account: &str) -> Result<Vec<String>, Stri
     let mut owners = Vec::new();
     // Registrations survive sign-out; they carry no tokens and retain the exact
     // former subject/client ownership, so signed-out histories can still migrate.
-    let store = Store { dir: dir.to_path_buf() };
+    let store = Store::scoped(dir.to_path_buf(), None, || Ok(None));
     if let Some(registrations) = store.read::<Registrations>(&dir.join("registrations.json")).await? {
         for (subject, registration) in registrations.accounts {
             if account_key(&registration.email)? == account {
@@ -407,7 +408,7 @@ fn readable_transcript(items: &[Value]) -> String {
 }
 
 async fn has_import_source(store: &Store, session_id: &str) -> Result<bool, String> {
-    if store.read::<ModelHistory>(&store.session_file(session_id, ".model")?).await?.is_some() {
+    if store.legacy_model(session_id).await?.is_some() {
         return Ok(true);
     }
     let transcript: Option<Vec<Value>> = store.read(&store.session_file(session_id, "")?).await?;
@@ -419,7 +420,7 @@ async fn migration_context(
     session_id: &str,
     owners: &[String],
 ) -> Result<Option<String>, String> {
-    let model: Option<ModelHistory> = store.read(&store.session_file(session_id, ".model")?).await?;
+    let model = store.legacy_model(session_id).await?;
     let transcript: Option<Vec<Value>> = store.read(&store.session_file(session_id, "")?).await?;
     if model.is_none() && transcript.as_ref().is_none_or(Vec::is_empty) {
         return Ok(None);
@@ -495,6 +496,7 @@ pub async fn mark_external_turn(
     let Some(mut threads) = store.read::<CodexThreads>(&path).await? else {
         return Ok(());
     };
+    store.index().await?.session_for_save(session_id)?;
     if threads.accounts.is_empty() {
         return Ok(());
     }
@@ -551,9 +553,10 @@ pub async fn load_codex(
             resync_transcript: false,
         });
     }
-    let has_legacy_model = tokio::fs::try_exists(store.session_file(session_id, ".model")?).await
+    let has_legacy_model = store.partition.is_none() && tokio::fs::try_exists(store.session_file(session_id, ".model")?).await
         .map_err(|error| format!("Couldn't inspect the old conversation history: {error}"))?;
     let owners = if has_legacy_model {
+        store.check_scope()?;
         match legacy_account {
             Some(owner) => vec![owner.to_owned()],
             None => legacy_owners(app, &account).await?,
@@ -703,10 +706,13 @@ pub async fn transcript_context(
 
 struct Store {
     dir: PathBuf,
+    partition: Option<String>,
+    current_partition: Box<dyn Fn() -> Result<Option<String>, String> + Send + Sync>,
 }
 
 impl Store {
     async fn open(app: &AppHandle, notes_folder: &Path) -> Result<Self, String> {
+        let partition = super::scope::partition(app, notes_folder)?;
         // Key on the canonical path so a symlinked folder and its target share history.
         let canonical = tokio::fs::canonicalize(notes_folder)
             .await
@@ -719,7 +725,34 @@ impl Store {
             .join("agent")
             .join("conversations")
             .join(&digest[..24]);
-        Ok(Self { dir })
+        let app = app.clone();
+        let root = notes_folder.to_path_buf();
+        Ok(Self::scoped(dir, partition, move || super::scope::partition(&app, &root)))
+    }
+
+    fn scoped(
+        mut dir: PathBuf,
+        partition: Option<String>,
+        current_partition: impl Fn() -> Result<Option<String>, String> + Send + Sync + 'static,
+    ) -> Self {
+        if let Some(id) = &partition {
+            dir = dir.join("profiles").join(id);
+        }
+        Self { dir, partition, current_partition: Box::new(current_partition) }
+    }
+
+    fn check_scope(&self) -> Result<(), String> {
+        if (self.current_partition)()? != self.partition {
+            return Err("The active profile changed. Reopen the conversation.".into());
+        }
+        Ok(())
+    }
+
+    async fn legacy_model(&self, session_id: &str) -> Result<Option<ModelHistory>, String> {
+        if self.partition.is_some() {
+            return Ok(None);
+        }
+        self.read(&self.session_file(session_id, ".model")?).await
     }
 
     fn session_file(&self, session_id: &str, suffix: &str) -> Result<PathBuf, String> {
@@ -728,7 +761,9 @@ impl Store {
     }
 
     async fn read<T: for<'de> Deserialize<'de>>(&self, path: &Path) -> Result<Option<T>, String> {
-        match tokio::fs::read(path).await {
+        let result = tokio::fs::read(path).await;
+        self.check_scope()?;
+        match result {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(|e| format!("Conversation history is unreadable: {e}")),
@@ -738,6 +773,7 @@ impl Store {
     }
 
     async fn write<T: Serialize>(&self, path: &Path, value: &T) -> Result<(), String> {
+        self.check_scope()?;
         let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
         tokio::fs::create_dir_all(&self.dir)
             .await
@@ -747,6 +783,10 @@ impl Store {
         tokio::fs::write(&partial, bytes)
             .await
             .map_err(|e| format!("Couldn't save conversation history: {e}"))?;
+        if let Err(error) = self.check_scope() {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(error);
+        }
         tokio::fs::rename(&partial, path)
             .await
             .map_err(|e| format!("Couldn't save conversation history: {e}"))
@@ -772,6 +812,11 @@ fn title_from(prompt: &str) -> String {
         title.push('…');
     }
     title
+}
+
+pub(super) async fn validate_session(app: &AppHandle, notes_folder: &Path, note_id: &str, session_id: &str) -> Result<(), String> {
+    Store::open(app, notes_folder).await?.index().await?.owned(note_id, session_id)?;
+    Ok(())
 }
 
 /// Registers a run's conversation under the note's document, or checks that a
@@ -962,6 +1007,7 @@ pub async fn agent_note_memory(app: AppHandle, folder: PathBuf, note_id: String,
         let account = memory_view_account(&app, &email).await?;
         index.document_memory(&document_id, &account)
     } else { WorkingMemory::default() };
+    store.check_scope()?;
     Ok(MemoryView { document_id, memory })
 }
 
@@ -970,8 +1016,8 @@ async fn update_writer_memory(
     update: impl FnOnce(&mut WorkingMemory) -> Result<(), String>,
 ) -> Result<(), String> {
     super::check_memory_folder(app, folder).await?;
-    let account = memory_view_account(app, email).await?;
     let store = Store::open(app, folder).await?;
+    let account = memory_view_account(app, email).await?;
     let _lock = INDEX_LOCK.lock().await;
     let mut index = store.index().await?;
     if !index.documents.contains_key(document_id) { return Err("The original note was removed.".into()); }
@@ -1294,9 +1340,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn profiles_isolate_history_and_memory_even_for_the_same_account() {
+        let dir = std::env::temp_dir().join(format!("chatgsd-profiles-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("first");
+        let legacy = Store::scoped(root.clone(), None, || Ok(None));
+        let profile = |root: PathBuf, id: &'static str| {
+            Store::scoped(root, Some(id.into()), move || Ok(Some(id.into())))
+        };
+        let first = profile(root.clone(), "one");
+        let session = uuid::Uuid::new_v4().to_string();
+        let account = "writer@example.org";
+        let mut history = index();
+        history.sessions[0].id = session.clone();
+        history.memory.entry("d1".into()).or_default().entry(account.into()).or_default().revision = 7;
+        legacy.write(&root.join("index.json"), &history).await.unwrap();
+        legacy.write(&legacy.session_file(&session, "").unwrap(), &serde_json::json!([
+            {"type":"user", "text":"Legacy request"}
+        ])).await.unwrap();
+        assert!(first.index().await.unwrap().sessions.is_empty());
+        first.write(&first.session_file(&session, ".model").unwrap(), &serde_json::json!({
+            "account":"old", "items":[{"role":"user", "content":"Old model"}]
+        })).await.unwrap();
+        assert!(!has_import_source(&first, &session).await.unwrap());
+        first.write(&first.index_path(), &history).await.unwrap();
+        first.write(&first.session_file(&session, "").unwrap(), &serde_json::json!([
+            {"type":"user", "text":"Private request"}
+        ])).await.unwrap();
+        for other in [profile(root.clone(), "two"), profile(dir.join("second"), "one")] {
+            let empty = other.index().await.unwrap();
+            assert!(empty.sessions.is_empty() && empty.memory.is_empty());
+            assert!(!has_import_source(&other, &session).await.unwrap());
+        }
+        let reopened = profile(root, "one");
+        assert_eq!(reopened.index().await.unwrap().document_memory("d1", account).revision, 7);
+        let context = migration_context(&reopened, &session, &["old".into()]).await.unwrap().unwrap();
+        assert!(context.contains("Private request") && !context.contains("Old model"));
+        assert!(migration_context(&legacy, &session, &[]).await.unwrap().unwrap().contains("Legacy request"));
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn profile_switch_before_rename_discards_pending_write_and_rejects_reads() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("chatgsd-switch-{}", uuid::Uuid::new_v4()));
+        for original in [None, Some("one".to_owned())] {
+            let switched = AtomicBool::new(false);
+            let store = Store::scoped(dir.clone(), original.clone(), move || {
+                Ok(if switched.swap(true, Ordering::SeqCst) { Some("two".into()) } else { original.clone() })
+            });
+            let path = store.index_path();
+            assert!(store.write(&path, &index()).await.is_err());
+            assert!(!path.exists() && !path.with_extension("json.partial").exists());
+            assert!(store.index().await.is_err());
+        }
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn migration_refuses_unverified_accounts_and_keeps_source_files() {
         let dir = std::env::temp_dir().join(format!("chatgsd-conversations-{}", uuid::Uuid::new_v4()));
-        let store = Store { dir: dir.clone() };
+        let store = Store::scoped(dir.clone(), None, || Ok(None));
         let session = uuid::Uuid::new_v4().to_string();
         let path = store.session_file(&session, ".model").unwrap();
         store.write(&path, &serde_json::json!({
@@ -1380,7 +1484,7 @@ mod tests {
     #[tokio::test]
     async fn panel_only_transcript_imports_cleanly_for_codex_including_swarms() {
         let dir = std::env::temp_dir().join(format!("chatgsd-panel-import-{}", uuid::Uuid::new_v4()));
-        let store = Store { dir: dir.clone() };
+        let store = Store::scoped(dir.clone(), None, || Ok(None));
         let session = uuid::Uuid::new_v4().to_string();
         let path = store.session_file(&session, "").unwrap();
         store.write(&path, &serde_json::json!([
@@ -1419,7 +1523,7 @@ mod tests {
     #[tokio::test]
     async fn signed_out_legacy_accounts_link_through_token_free_registrations() {
         let dir = std::env::temp_dir().join(format!("chatgsd-legacy-accounts-{}", uuid::Uuid::new_v4()));
-        let store = Store { dir: dir.clone() };
+        let store = Store::scoped(dir.clone(), None, || Ok(None));
         store.write(&dir.join("registrations.json"), &serde_json::json!({
             "accounts": {
                 "original-subject": {"email":"Original@Example.com", "client_id":"original-client"},

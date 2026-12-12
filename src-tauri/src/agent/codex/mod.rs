@@ -167,6 +167,8 @@ const ENGINE: &str = "codex";
 
 /// Writes history summaries on a tool-less ephemeral thread of the same server.
 struct Summaries<'a> {
+    app: &'a tauri::AppHandle,
+    ctx: &'a RunContext,
     server: &'a mut Server,
     model: Option<&'a str>,
 }
@@ -174,8 +176,10 @@ struct Summaries<'a> {
 impl compaction::Summarizer for Summaries<'_> {
     async fn summarize(&mut self, request: &str) -> Result<String, String> {
         let server = &mut *self.server;
+        super::scope::check(self.app, self.ctx)?;
         let started = server.rpc("thread/start", json!({"model":self.model,"cwd":server.cwd,"ephemeral":true,"sandbox":"read-only","approvalPolicy":"on-request","environments":[],"baseInstructions":compaction::INSTRUCTIONS})).await?;
         let thread = started["thread"]["id"].as_str().ok_or("Codex returned no summary thread ID")?.to_owned();
+        super::scope::check(self.app, self.ctx)?;
         server.rpc("turn/start", json!({"threadId":thread,"input":[{"type":"text","text":request,"text_elements":[]}],"sandboxPolicy":{"type":"readOnly","networkAccess":false},"approvalPolicy":"on-request"})).await?;
         let mut summary = String::new();
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
@@ -217,7 +221,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
     let fresh = session_id.is_none();
     let session_id = session_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     Uuid::parse_str(&session_id).map_err(|_| other("Invalid conversation ID"))?;
-    let effective_mode = if ctx.read_only { PermissionMode::ReadOnly } else { ctx.permission_mode };
+    let effective_mode = if ctx.read_only || ctx.scope.isolated { PermissionMode::ReadOnly } else { ctx.permission_mode };
     let allow_shell = codex_allows_shell(effective_mode);
     // Run process acquisition, live note snapshot, skills, profile, and request
     // assembly concurrently to minimize TTFT before `turn/start`.
@@ -225,20 +229,20 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
         Server::acquire(app, allow_shell),
         tools::live_note_view(app, &ctx.run_id),
         async {
-            if ctx.read_only {
+            if ctx.read_only || !ctx.scope.skills {
                 Vec::new()
             } else {
                 skills::enabled(app).await
             }
         },
         async {
-            if ctx.read_only {
+            if ctx.read_only || ctx.scope.isolated {
                 Vec::new()
             } else {
                 skills::installed_names(app).await
             }
         },
-        profile::context(app),
+        profile::context(app, &ctx.scope),
         prompt::request(app, user_prompt, ctx),
     );
     let mut server = server_res.map_err(other)?;
@@ -246,6 +250,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
         .await
         .map_err(other)?
         .ok_or_else(|| auth("Sign in with ChatGPT to use Codex"))?;
+    super::scope::check(app, ctx).map_err(other)?;
     let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
     let saved = if ctx.read_only {
         conversations::CodexConversation { thread_id: None, tool_catalog_version: tools::CATALOG_VERSION, fast_editor_handoff: false, legacy_context: None, continuation: None, resync_transcript: false }
@@ -261,7 +266,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
             native_skills(app, &mut server).await.map_err(other)?;
         }
     }
-    let mut functions: Vec<_> = tools::catalog(!ctx.read_only || ctx.web_access, ctx.read_only, fast_editor_handoff).into_iter().map(|tool| dynamic_tool(tool.name, tool.description, tool.parameters)).collect();
+    let mut functions: Vec<_> = tools::catalog(!ctx.read_only || ctx.web_access, ctx.read_only, fast_editor_handoff).into_iter().filter(|tool| tools::scope_allows(&ctx.scope, tool.name)).map(|tool| dynamic_tool(tool.name, tool.description, tool.parameters)).collect();
     if let Some(computer) = computer.as_ref() {
         let computer_tools = computer.lock().await.tools();
         functions.extend(computer_tools.into_iter().map(|tool| dynamic_tool(tool["name"].as_str().unwrap_or_default(), tool["description"].as_str().unwrap_or_default(), tool["parameters"].clone())));
@@ -291,7 +296,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
     // replace them. Import readable history once when the catalog changes,
     // when Fast Edits mode toggles, or when another engine ran turns in this conversation.
     let refresh_tools = saved.thread_id.is_some()
-        && (saved.tool_catalog_version < tools::CATALOG_VERSION
+        && (ctx.scope.isolated || saved.tool_catalog_version < tools::CATALOG_VERSION
             || saved.fast_editor_handoff != fast_editor_handoff);
     let resync_transcript = saved.resync_transcript;
     let mut historical = String::new();
@@ -307,8 +312,9 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
     }
     if !historical.is_empty() {
         let summary = conversations::load_summary(app, &ctx.notes_folder, &session_id, ENGINE).await.map_err(other)?;
-        let compacted = compaction::compact(&historical, summary, &compaction::REPLAY, &mut Summaries { server: &mut server, model: model.as_deref() }).await;
+        let compacted = compaction::compact(&historical, summary, &compaction::REPLAY, &mut Summaries { app, ctx, server: &mut server, model: model.as_deref() }).await;
         if let Some(summary) = compacted.summary.as_ref() {
+            super::scope::check(app, ctx).map_err(other)?;
             conversations::save_summary(app, &ctx.notes_folder, &session_id, ENGINE, summary).await.map_err(other)?;
         }
         historical = compacted.context;
@@ -324,6 +330,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
         params["dynamicTools"] = json!([{"type":"namespace","name":"scratch","description":description,"tools":functions}]);
         ("thread/start", params)
     };
+    super::scope::check(app, ctx).map_err(other)?;
     let started = server.rpc(method, params).await.map_err(other)?;
     let thread = started["thread"]["id"].as_str().ok_or_else(|| other("Codex returned no thread ID"))?.to_owned();
     let memory = conversations::working_memory(app, &ctx.notes_folder, &ctx.note_id, (!ctx.read_only).then_some(session_id.as_str()), &account).await.map_err(other)?;
@@ -355,6 +362,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
     if let Some(tier) = service_tier.as_deref() {
         turn_params["serviceTier"] = json!(tier);
     }
+    super::scope::check(app, ctx).map_err(other)?;
     let started = server.rpc("turn/start", turn_params.clone()).await.map_err(other)?;
     let mut turn = started["turn"]["id"].as_str().ok_or_else(|| other("Codex returned no turn ID"))?.to_owned();
     // Codex compacts a thread as it fills. A turn that still overflows is
@@ -367,6 +375,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
             version: tools::CATALOG_VERSION,
             fast_editor_handoff,
         };
+        super::scope::check(app, ctx).map_err(other)?;
         conversations::save_codex_thread(app, &ctx.notes_folder, &session_id, &account, &thread, saved.thread_id.as_deref(), catalog).await.map_err(other)?;
     }
     let mut transcript = format!("User:\n{user_prompt}\n");
@@ -385,6 +394,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                 transcript.push_str(&format!("\nUser:\n{text}\n"));
                 let input = json!([{"type":"text","text":prompt::steer_message(&text),"text_elements":[]}]);
                 // Codex refuses when the turn is no longer active; the message then waits for the next turn.
+                super::scope::check(app, ctx).map_err(other)?;
                 match server.rpc("turn/steer", json!({"threadId":thread,"expectedTurnId":turn,"input":input})).await {
                     Ok(steered) => if let Some(id) = steered["turnId"].as_str() { turn = id.to_owned(); },
                     Err(_) => undelivered.push(text),
@@ -452,6 +462,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                         super::ApprovalDecision::Deny => "decline",
                     }
                 };
+                super::scope::check(app, ctx).map_err(other)?;
                 server
                     .send(json!({ "id": message["id"], "result": { "decision": wire } }))
                     .await
@@ -462,6 +473,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                 server.reject(&message).await.map_err(other)?;
                 continue;
             }
+            super::scope::check(app, ctx).map_err(other)?;
             let name = params["tool"].as_str().unwrap_or_default();
             let name = events::canonical_tool_name(name);
             let call_id = params["callId"].as_str().ok_or_else(|| other("Codex returned no tool call ID"))?;
@@ -504,6 +516,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
             };
             transcript.push_str(&format!("\nTool {name} {args}:\n{text}\n"));
             save_computer_context(app, ctx, &session_id, &account, saved.continuation.as_deref(), &transcript, &streamed).await?;
+            super::scope::check(app, ctx).map_err(other)?;
             events::emit(app, &ctx.run_id, AgentEvent::ToolResult { call_id: call_id.into(), ok, output: events::recorded_output(name, &text) });
             server.send(json!({"id":message["id"],"result":{"success":ok,"contentItems":content}})).await.map_err(other)?;
             continue;
@@ -648,10 +661,12 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                 save_computer_context(app, ctx, &session_id, &account, saved.continuation.as_deref(), &transcript, &streamed).await?;
             }
             "turn/completed" if params["turn"]["id"] == turn => {
+                super::scope::check(app, ctx).map_err(other)?;
                 if overflowed(&params["turn"]) {
                     if recovered { return Err(other(TOO_LONG)); }
                     recovered = true;
                     compact_thread(&mut server, &thread).await.map_err(|_| other(TOO_LONG))?;
+                    super::scope::check(app, ctx).map_err(other)?;
                     let started = server.rpc("turn/start", turn_params.clone()).await.map_err(other)?;
                     turn = started["turn"]["id"].as_str().ok_or_else(|| other("Codex returned no turn ID"))?.to_owned();
                     continue;
@@ -683,6 +698,7 @@ async fn run_session(app: &tauri::AppHandle, ctx: &RunContext, options: TurnOpti
                         next_params["serviceTier"] = json!(tier);
                     }
                     turn_params = next_params;
+                    super::scope::check(app, ctx).map_err(other)?;
                     let started = server.rpc("turn/start", turn_params.clone()).await.map_err(other)?;
                     turn = started["turn"]["id"].as_str().ok_or_else(|| other("Codex returned no turn ID"))?.to_owned();
                     continue;
@@ -726,6 +742,7 @@ async fn save_computer_context(app: &tauri::AppHandle, ctx: &RunContext, session
     if !ctx.computer_access || ctx.read_only { return Ok(()); }
     let mut continuation = previous.map_or_else(|| transcript.to_owned(), |previous| format!("{previous}\n\n{transcript}"));
     for text in pending.values() { continuation.push_str(&format!("\nAssistant (partial):\n{text}\n")); }
+    super::scope::check(app, ctx).map_err(other)?;
     conversations::save_codex_continuation(app, &ctx.notes_folder, session_id, account, &continuation).await.map_err(other)
 }
 
@@ -829,6 +846,7 @@ pub(super) fn run_worker<'a>(
     }
     let functions: Vec<_> = tools::subagent_catalog(ctx.web_access, req.can_edit)
         .into_iter()
+        .filter(|tool| tools::scope_allows(&ctx.scope, tool.name))
         .map(|tool| dynamic_tool(tool.name, tool.description, tool.parameters))
         .collect();
     let permitted: HashSet<String> = functions
@@ -842,6 +860,7 @@ pub(super) fn run_worker<'a>(
     } else {
         "Read-only ChatGSD note, section claiming, swarm messaging, project, skill, and research tools for a subagent worker."
     };
+    super::scope::check(app, ctx)?;
     let started = server
         .rpc(
             "thread/start",
@@ -891,6 +910,7 @@ pub(super) fn run_worker<'a>(
     if let Some(tier) = ctx.service_tier.as_deref() {
         turn_params["serviceTier"] = json!(tier);
     }
+    super::scope::check(app, ctx)?;
     let started = server.rpc("turn/start", turn_params).await?;
     let turn = started["turn"]["id"]
         .as_str()
@@ -909,6 +929,7 @@ pub(super) fn run_worker<'a>(
             msg = server.next() => msg?,
         };
         let params = &message["params"];
+        super::scope::check(app, ctx)?;
         if message.get("id").is_some() {
             if message["method"] != "item/tool/call"
                 || params["threadId"] != thread
@@ -965,6 +986,7 @@ pub(super) fn run_worker<'a>(
                 let result = super::subagents::execute_worker_tool(app, ctx, req, name, args).await;
                 (result.ok, result.text)
             };
+            super::scope::check(app, ctx)?;
             server
                 .send(json!({
                     "id": message["id"],

@@ -318,14 +318,19 @@ async function referencesContext(tokens: ReferenceToken[]): Promise<{ attached?:
   }
 }
 
-export function AgentPanel({
-  visible,
-  onManageServers,
-}: {
+type PanelProps = {
   visible: boolean;
   /** Opens settings on the MCP servers tab. */
   onManageServers?: () => void;
-}) {
+};
+
+export function AgentPanel(props: PanelProps) {
+  const { workspaceProfile } = useAgent();
+  // Drafts, picked references and pending context reads all belong to one scope.
+  return <WorkspacePanel key={workspaceProfile?.token} {...props} />;
+}
+
+function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   const agent = useAgent();
   const { currentNote, selectNote } = useAgentDocument();
   const changes = useAgentChanges(agent.editor);
@@ -535,7 +540,7 @@ export function AgentPanel({
   }, [asked, agent.companionRequested, sending]);
   const sendLabel = pendingQuestion ? "Send answer" : steering ? "Steer agent" : "Send message";
   // A skill starts a request, so answers and steering stay plain text.
-  const offersSkills = visible && !!currentNote && !pendingQuestion && !steering && skills !== null;
+  const offersSkills = agent.workspaceProfile?.skills && visible && !!currentNote && !pendingQuestion && !steering && skills !== null;
   const typedSkill = offersSkills && !menusClosed ? skillQuery(draft, caret) : null;
   const skillMatches = useMemo(
     () => (typedSkill === null || !skills ? [] : matchSkills(skills, typedSkill)),
@@ -560,7 +565,7 @@ export function AgentPanel({
     draft,
     caret,
     noteId: currentNote?.id ?? null,
-    enabled: visible && !!currentNote && !pendingQuestion && !steering && !menusClosed && !skillMenuOpen,
+    enabled: !!agent.workspaceProfile && visible && !!currentNote && !pendingQuestion && !steering && !menusClosed && !skillMenuOpen,
     setDraft,
     placeCaret,
   });
@@ -866,8 +871,9 @@ export function AgentPanel({
             <XIcon className="w-4 h-4" />
           </IconButton>
         </header>
-        {contextOpen && (
+        {contextOpen && agent.workspaceProfile && (
           <ContextCenter
+            profile={agent.workspaceProfile}
             note={currentNote}
             onClose={() => setContextOpen(false)}
             onSend={(message, attached, reads) => deliver(message, () => {}, { attached, reads })}
@@ -1365,7 +1371,7 @@ export function AgentPanel({
               ) : null;
             return (
               <div className="agent-panel-composer-meta mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-text-muted">
-                <McpServices onManage={onManageServers} />
+                {agent.workspaceProfile?.mcp && <McpServices onManage={onManageServers} />}
                 {planInfo}
                 {showPermissionControl && (
                   <span className="ml-auto">

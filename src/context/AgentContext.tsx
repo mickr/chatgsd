@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -313,6 +314,7 @@ const OFFER_INTERVAL_MS = 6000;
 const UNGATED_OFFER_INTERVAL_MS = 20_000;
 const haltedSession = (documentSession: number): CoeditingSession => ({ documentSession, openRequest: false, halted: true });
 export interface AgentContextValue {
+  workspaceProfile: Awaited<ReturnType<typeof agent.getWorkspaceProfile>> | null;
   open: boolean;
   toggle: () => void;
   close: () => void;
@@ -540,11 +542,11 @@ export function AgentProvider({
   const [savedFastEditorModel, setSavedFastEditorModel] = useState<string | null>(null);
   const [savedCompanionModel, setSavedCompanionModel] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [computerAccess, updateComputerAccess] = useState(true);
+  const [savedComputerAccess, updateComputerAccess] = useState(true);
   const [permissionMode, updatePermissionMode] = useState<agent.PermissionMode>(
     agent.DEFAULT_PERMISSION_MODE,
   );
-  const [webAccess, updateWebAccess] = useState(true);
+  const [savedWebAccess, updateWebAccess] = useState(true);
   const [readingLens, updateReadingLens] = useState(false);
   const [lensLabels, updateLensLabels] = useState(false);
   const [lensLabeller, updateLensLabeller] = useState<agent.LensLabeller>(
@@ -557,7 +559,7 @@ export function AgentProvider({
   const [lensModelProgress, setLensModelProgress] = useState<agent.LensModelProgress | null>(null);
   const [lensModelError, setLensModelError] = useState<string | null>(null);
   const [savedResearchModel, setSavedResearchModel] = useState<string | null>(null);
-  const [researchBrief, updateResearchBrief] = useState<string | null>(null);
+  const [savedResearchBrief, updateResearchBrief] = useState<string | null>(null);
   const [coeditingSession, setCoeditingSession] = useState<CoeditingSession | null>(null);
   const [writingSuggestion, setWritingSuggestion] = useState<WritingSuggestion | null>(null);
   const [writingOffer, setWritingOffer] = useState<ActiveWritingOffer | null>(null);
@@ -591,17 +593,6 @@ export function AgentProvider({
   const transcriptQueue = useRef(Promise.resolve());
   const folderRef = useRef(notesFolder);
   folderRef.current = notesFolder;
-  const updateConversation = useCallback(
-    (id: string, change: (conversation: Conversation) => Conversation) => {
-      const next = {
-        ...conversationsRef.current,
-        [id]: change(conversationsRef.current[id] ?? emptyConversation()),
-      };
-      conversationsRef.current = next;
-      setConversations(next);
-    },
-    [],
-  );
   const codexReady = status?.status === "ready";
   const antigravityReady = antigravityEnabled && antigravityStatus?.status === "ready";
   const engineRoomReady = engineRoomStatus?.status === "ready";
@@ -619,19 +610,100 @@ export function AgentProvider({
       : memoryProvider === "engineroom" && engineRoomReady ? "engineroom"
         : status?.account?.email;
   const noteId = currentNote?.id;
+  const [profileVersion, setProfileVersion] = useState(0);
+  const scope = useMemo(() => ({ active: false, folder: notesFolder, profileVersion,
+    account: status?.account?.email, gateway: engineRoomStatus?.serverUrl,
+    gatewayAccount: engineRoomStatus?.account?.email, codexReady, engineRoomReady, antigravityReady }),
+    [notesFolder, profileVersion, status?.account?.email, engineRoomStatus?.serverUrl,
+      engineRoomStatus?.account?.email, codexReady, engineRoomReady, antigravityReady]);
+  const [loaded, setLoaded] = useState<{ scope: typeof scope; profile: Awaited<ReturnType<typeof agent.getWorkspaceProfile>> } | null>(null);
+  const profile = loaded?.scope === scope ? loaded.profile : null;
+  const researchAllowed = !!profile && (!profile.isolated || profile.research);
+  const computerAllowed = !!profile && (!profile.isolated || profile.computer);
+  const computerAccess = computerAllowed && savedComputerAccess;
+  const webAccess = researchAllowed && savedWebAccess;
+  const researchBrief = researchAllowed ? savedResearchBrief : null;
+  const latestEditorRef = useRef(editorRef);
+  latestEditorRef.current = editorRef;
+  useLayoutEffect(() => {
+    let disposed = false;
+    scope.active = true;
+    const invalidate = () => {
+      scope.active = false;
+      setProfileVersion(version => version + 1);
+    };
+    const stopListening = agent.onWorkspaceChanged(() => {
+      if (!disposed) invalidate();
+    });
+    setLoaded(null);
+    setCoeditingSession(null);
+    setWritingSuggestion(null);
+    setWritingOffer(null);
+    setWritingOfferDraft("");
+    setWritingOfferReplay(0);
+    setArgumentMapView(null);
+    appliedInitiativeEdit.current = null;
+    explicitWritingRequest.current = -1;
+    setWritingFinding(null);
+    dismissedSuggestions.current = { session: -1, texts: [] };
+    reviewVersion.current++;
+    setAssessingWriting(false);
+    setStarters(null);
+    setStartersDue(null);
+    startersSession.current = startersAsked.current = null;
+    startersByNote.current.clear();
+    setReviewScores(null);
+    reviewedPassages.current = { session: -1, passages: [] };
+    conversationsRef.current = {};
+    setConversations({});
+    setHistory([]);
+    historyNote.current = null;
+    setSavedMemory(null);
+    openingReview.current = null;
+    if (scope.folder) void agent.getWorkspaceProfile(scope.folder).then(profile => {
+      if (!disposed && scope.active && profile.token) setLoaded({ scope, profile });
+    }).catch(error => {
+      if (!disposed && scope.active) toast.error(`Couldn't load workspace profile: ${agent.errorMessage(error)}`);
+    });
+    return () => {
+      disposed = true;
+      scope.active = false;
+      void stopListening.then(unlisten => unlisten());
+      const activeEditor = latestEditorRef.current.current;
+      if (activeEditor && !activeEditor.isDestroyed) clearAgentPresence(activeEditor);
+      for (const [runId, run] of runs.current) {
+        releaseRunBinding(activeEditor, run.binding);
+        if (!runId.startsWith("pending:")) void agent.cancelRun(runId).catch(() => {});
+      }
+      runs.current.clear();
+      buffered.current = [];
+    };
+  }, [scope]);
+  const updateConversation = useCallback(
+    (id: string, change: (conversation: Conversation) => Conversation) => {
+      if (!scope.active) return;
+      const next = {
+        ...conversationsRef.current,
+        [id]: change(conversationsRef.current[id] ?? emptyConversation()),
+      };
+      conversationsRef.current = next;
+      setConversations(next);
+    },
+    [scope],
+  );
   const memoryScope = JSON.stringify([notesFolder, noteId, email]);
   const [savedMemory, setSavedMemory] = useState<{ scope: string; value: agent.NoteMemory } | null>(null);
   const [memoryVersion, setMemoryVersion] = useState(0);
   const memory = savedMemory?.scope === memoryScope ? savedMemory.value : null;
   useEffect(() => {
     let current = true;
-    if (notesFolder && noteId && email) {
+    if (profile && notesFolder && noteId && email) {
       void agent.getNoteMemory(notesFolder, noteId, email).then(value => {
-        if (current) setSavedMemory({ scope: memoryScope, value });
+        if (current && scope.active) setSavedMemory({ scope: memoryScope, value });
       }).catch(error => { if (current) toast.error(`Couldn't load the companion's memory: ${agent.errorMessage(error)}`); });
     }
     return () => { current = false; };
-  }, [notesFolder, noteId, email, memoryScope, memoryVersion]);
+  }, [notesFolder, noteId, email, memoryScope, memoryVersion, profile, scope]);
   const wordingQueue = useRef(Promise.resolve());
   const memoryDocument = memory?.documentId;
   useEffect(() => {
@@ -642,14 +714,16 @@ export function AgentProvider({
       const observation = track(transaction);
       if (!observation) return;
       wordingQueue.current = wordingQueue.current.then(async () => {
+        if (!scope.active) return;
         await agent.observeWording(notesFolder, memoryDocument, email, observation);
+        if (!scope.active) return;
         setMemoryVersion(value => value + 1);
         reviewedPassages.current.passages = [];
       }).catch(error => { toast.error(agent.errorMessage(error)); });
     };
     editor.on("transaction", changed);
     return () => { editor.off("transaction", changed); };
-  }, [editor, notesFolder, noteId, email, memoryDocument]);
+  }, [scope, editor, notesFolder, noteId, email, memoryDocument]);
   useEffect(() => {
     if (!editor || !notesFolder || !email || !memoryDocument || !noteId || !memory?.entries.length) return;
     let anchors: MeaningAnchor[] = locateMeaningAnchors(editor.state.doc, memory.entries);
@@ -665,8 +739,10 @@ export function AgentProvider({
         return hit ? { ...anchor, quote: hit.quote } : anchor;
       });
       wordingQueue.current = wordingQueue.current.then(async () => {
-        for (const update of updates)
+        for (const update of updates) {
+          if (!scope.active) return;
           await agent.recordTraceMemory(notesFolder, memoryDocument, email, { kind: "reanchor", ...update });
+        }
         setMemoryVersion((value) => value + 1);
       }).catch((error) => { toast.error(agent.errorMessage(error)); });
     };
@@ -682,46 +758,48 @@ export function AgentProvider({
       clearTimeout(timer);
       editor.off("transaction", changed);
     };
-  }, [editor, notesFolder, noteId, email, memoryDocument, memory?.entries]);
+  }, [scope, editor, notesFolder, noteId, email, memoryDocument, memory?.entries]);
   const forgetMemory = useCallback(async (key: string) => {
-    if (!notesFolder || !email || !memory?.documentId) return;
+    if (!scope.active || !notesFolder || !email || !memory?.documentId) return;
     try {
       await agent.forgetMemory(notesFolder, memory.documentId, email, memory.revision, key);
+      if (!scope.active) return;
       reviewedPassages.current.passages = [];
     } catch (error) { toast.error(agent.errorMessage(error)); }
-    finally { setMemoryVersion(version => version + 1); }
-  }, [notesFolder, email, memory]);
+    finally { if (scope.active) setMemoryVersion(version => version + 1); }
+  }, [scope, notesFolder, email, memory]);
   const [history, setHistory] = useState<agent.ConversationSummary[]>([]);
   // The note whose history is showing; late list responses for other notes are dropped.
   const historyNote = useRef<string | null>(null);
   const refreshHistory = useCallback(async (noteId: string) => {
     const list = await agent.listConversations(noteId);
-    if (historyNote.current === noteId) setHistory(list);
+    if (scope.active && historyNote.current === noteId) setHistory(list);
     return list;
-  }, []);
+  }, [scope]);
   const saveConversation = useCallback(
     (noteId: string) => {
       const conversation = conversationsRef.current[noteId];
       if (!conversation?.sessionId || !conversation.items.length) return;
       transcriptQueue.current = transcriptQueue.current
         .then(async () => {
+          if (!scope.active) return;
           await agent.saveConversation(conversation.sessionId!, conversation.items);
-          if (historyNote.current) await refreshHistory(historyNote.current);
+          if (scope.active && historyNote.current) await refreshHistory(historyNote.current);
         })
         .catch((error) => {
           toast.error(`Couldn't save this conversation: ${agent.errorMessage(error)}`);
         });
     },
-    [refreshHistory],
+    [scope, refreshHistory],
   );
   const persist = useCallback((patch: Partial<Settings>) => {
     const folder = folderRef.current;
     persistQueue.current = persistQueue.current
       .catch(() => {})
       .then(async () => {
-        if (!folder || folderRef.current !== folder) return;
+        if (!scope.active || !folder || folderRef.current !== folder) return;
         const settings = await notes.getSettings();
-        if (folderRef.current === folder)
+        if (scope.active && folderRef.current === folder)
           await notes.updateSettings({ ...settings, ...patch });
       })
       .catch((error) => {
@@ -729,7 +807,7 @@ export function AgentProvider({
           `Couldn't save agent settings: ${agent.errorMessage(error)}`,
         );
       });
-  }, []);
+  }, [scope]);
   const refreshStatus = useCallback(async () => {
     setStatusLoading(true);
     setStatusError(null);
@@ -805,25 +883,7 @@ export function AgentProvider({
     updateFastEditorHandoff(true);
     setSavedFastEditorModel(null);
     setSavedCompanionModel(null);
-    setCoeditingSession(null);
-    setWritingSuggestion(null);
-    setWritingOffer(null);
-    setWritingFinding(null);
-    reviewVersion.current++;
-    setAssessingWriting(false);
-    reviewedPassages.current = { session: -1, passages: [] };
-    dismissedSuggestions.current = { session: -1, texts: [] };
     updateWidth(PANEL_DEFAULT);
-    conversationsRef.current = {};
-    setHistory([]);
-    setConversations({});
-    for (const [runId, run] of runs.current) {
-      releaseRunBinding(editorRef.current, run.binding);
-      if (!runId.startsWith("pending:"))
-        void agent.cancelRun(runId).catch(() => {});
-    }
-    runs.current.clear();
-    buffered.current = [];
     notes
       .getSettings()
       .then((settings) => {
@@ -856,7 +916,7 @@ export function AgentProvider({
     return () => {
       active = false;
     };
-  }, [notesFolder, editorRef]);
+  }, [notesFolder]);
   const documentSession: number | undefined = editor?.storage.scratchDocument.session;
   const writingStarters = starters && starters.documentSession === documentSession ? starters.items
     : (currentNote && startersByNote.current.get(currentNote.id)) || NO_STARTERS;
@@ -947,7 +1007,7 @@ export function AgentProvider({
     () => models.filter((item) => agent.modelProvider(item.id) === "chatgpt"),
     [models],
   );
-  const researchModel = codexModels.some((item) => item.id === savedResearchModel)
+  const researchModel = !researchAllowed ? "" : codexModels.some((item) => item.id === savedResearchModel)
     ? (savedResearchModel ?? "")
     : (codexModels.find((item) => item.id.includes("luna"))?.id ?? codexModels[0]?.id ?? "");
   const engineRoomModels = useMemo(
@@ -971,7 +1031,7 @@ export function AgentProvider({
     : "";
   const companionTarget = companionModel || model;
   const companionProvider = agent.modelProvider(companionTarget);
-  const canFollowAlong = !!companionTarget && providerReady(companionProvider);
+  const canFollowAlong = !!profile && !!companionTarget && providerReady(companionProvider);
   // An open panel follows quietly; a message, Resume or Pause decides it for this document.
   const coediting = documentSession !== undefined && canFollowAlong &&
     (coeditingSession?.documentSession === documentSession ? !coeditingSession.halted : open);
@@ -1033,13 +1093,14 @@ export function AgentProvider({
   memoryEntriesRef.current = memory?.entries;
   const recordTraceMemory = useCallback((record: agent.TraceMemory) => {
     const target = memoryTarget.current;
-    if (!target) return;
+    if (!scope.active || !target) return;
     void agent.recordTraceMemory(target.folder, target.documentId, target.email, record)
-      .then(() => setMemoryVersion(version => version + 1))
+      .then(() => { if (scope.active) setMemoryVersion(version => version + 1); })
       .catch(error => toast.error(`Couldn't save that to the note's memory: ${agent.errorMessage(error)}`));
-  }, []);
+  }, [scope]);
   /** Keeps a conversation's record, starting a saved conversation first if the note has none. */
   const keepConversation = useCallback(async (noteId: string, title: string) => {
+    if (!scope.active) return;
     if (!conversationsRef.current[noteId]?.sessionId) {
       try {
         const sessionId = await agent.beginConversation(noteId, title);
@@ -1050,7 +1111,7 @@ export function AgentProvider({
       }
     }
     saveConversation(noteId);
-  }, [updateConversation, saveConversation]);
+  }, [scope, updateConversation, saveConversation]);
   /** A map the writer asked for (or drew in chat) joins the conversation, and what it learned joins memory. */
   const recordTrace = useCallback((noteId: string, offerId: string, prepared: PreparedWritingOffer, delivered = false) => {
     const record = traceRecord(offerId, prepared, delivered);
@@ -1082,6 +1143,7 @@ export function AgentProvider({
   }, [publishWritingOffer]);
   const processEvent = useCallback(
     (payload: agent.AgentEventPayload) => {
+      if (!scope.active) return;
       const run = runs.current.get(payload.runId);
       if (!run) {
         if ([...runs.current.keys()].some((id) => id.startsWith("pending:"))) {
@@ -1375,10 +1437,11 @@ export function AgentProvider({
           refreshAccounts();
       }
     },
-    [editorRef, refreshAccounts, saveConversation, updateConversation, publishWritingOffer, recordTrace],
+    [scope, editorRef, refreshAccounts, saveConversation, updateConversation, publishWritingOffer, recordTrace],
   );
   const processTool = useCallback(
     async (request: agent.ToolRequest) => {
+      if (!scope.active) return;
       const run = runs.current.get(request.runId);
       if (!run) {
         if ([...runs.current.keys()].some((id) => id.startsWith("pending:"))) {
@@ -1473,6 +1536,7 @@ export function AgentProvider({
       } catch (error) {
         result = { ok: false, output: agent.errorMessage(error) };
       }
+      if (!scope.active || runs.current.get(request.runId) !== run) return;
       if (result.ok && result.change?.hunks.length) {
         const change = result.change;
         updateConversation(run.noteId, (conversation) => ({
@@ -1488,7 +1552,7 @@ export function AgentProvider({
         toast.error(`Couldn't answer the agent: ${agent.errorMessage(error)}`);
       }
     },
-    [editorRef, saveConversation, updateConversation],
+    [scope, editorRef, saveConversation, updateConversation],
   );
   useEffect(() => {
     let disposed = false;
@@ -1515,12 +1579,6 @@ export function AgentProvider({
     return () => {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
-      for (const [runId, run] of runs.current) {
-        releaseRunBinding(editorRef.current, run.binding);
-        if (!runId.startsWith("pending:"))
-          void agent.cancelRun(runId).catch(() => {});
-      }
-      runs.current.clear();
     };
   }, [editorRef, processEvent, processTool]);
   const prepareCompanionMessage = useCallback(() => {
@@ -1539,6 +1597,8 @@ export function AgentProvider({
   }, [currentNote, editorRef, updateConversation]);
   const send = useCallback(
     async (prompt: string, allowComputer = computerAccess, mode: "coedit" | "companion" = "coedit", options: SendOptions = {}) => {
+      if (!scope.active || !profile) return false;
+      allowComputer = computerAllowed && allowComputer;
       const checkIn = options.checkIn ?? false;
       const editor = editorRef.current;
       if (!editor || !currentNote || !prompt.trim() || !ready) return false;
@@ -1651,7 +1711,7 @@ export function AgentProvider({
       }));
       try {
         await listenersReady.current;
-        if (runs.current.get(temporaryId) !== run) return false;
+        if (!scope.active || runs.current.get(temporaryId) !== run) return false;
         // The main conversation never saw background runs that drew maps; also include an open map being discussed.
         const traces = readOnly ? null : pendingTraceContext(conversationsRef.current[binding.noteId]?.items ?? []);
         const openMapContext =
@@ -1664,6 +1724,7 @@ export function AgentProvider({
           ? "read_only"
           : (conversationsRef.current[binding.noteId]?.permissionOverride ?? permissionMode);
         const { runId } = await agent.startRun({
+          scopeToken: profile.token,
           readOnly,
           permissionMode: effectivePermission,
           model: routedModel || null,
@@ -1674,15 +1735,15 @@ export function AgentProvider({
           prompt: prefix ? `${prefix}\n\nThe writer's message:\n${prompt.trim()}` : prompt.trim(),
           computerAccess: readOnly ? false : allowComputer,
           webAccess: readOnly ? !!options.research && webAccess : webAccess,
-          researchModel: mode === "companion"
+          researchModel: !researchAllowed ? null : mode === "companion"
             ? (agent.modelProvider(routedModel) === "chatgpt" ? routedModel || null : researchModel || null)
             : researchModel || null,
           researchBrief,
-          ...(!readOnly && options.skill ? { skill: options.skill } : {}),
+          ...(!readOnly && (!profile.isolated || profile.skills) && options.skill ? { skill: options.skill } : {}),
           fastEditorModel: fastEditor,
           context,
         });
-        if (runs.current.get(temporaryId) !== run) {
+        if (!scope.active || runs.current.get(temporaryId) !== run) {
           await agent.cancelRun(runId);
           return false;
         }
@@ -1711,7 +1772,7 @@ export function AgentProvider({
             );
         return true;
       } catch (error) {
-        if (!runs.current.has(temporaryId)) return false;
+        if (!scope.active || !runs.current.has(temporaryId)) return false;
         runs.current.delete(temporaryId);
         setCoeditingSession(haltedSession(binding.documentSession));
         releaseRunBinding(editorRef.current, binding);
@@ -1727,6 +1788,7 @@ export function AgentProvider({
     },
     [
       currentNote,
+      scope, profile, computerAllowed, researchAllowed,
       computerAccess,
       permissionMode,
       editorRef,
@@ -2163,6 +2225,7 @@ export function AgentProvider({
   );
   const openConversation = useCallback(
     async (sessionId: string) => {
+      if (!scope.active || !profile) return;
       const noteId = currentNoteId;
       if (!noteId || conversationsRef.current[noteId]?.runId) return;
       setCoeditingSession(null);
@@ -2188,13 +2251,13 @@ export function AgentProvider({
         );
       }
     },
-    [currentNoteId, editorRef, updateConversation],
+    [scope, profile, currentNoteId, editorRef, updateConversation],
   );
   // Both agent surfaces use the note's history, independent of sidebar visibility.
   useEffect(() => {
     historyNote.current = currentNoteId;
     setHistory([]);
-    if (!currentNoteId || !notesFolder) return;
+    if (!profile || !currentNoteId || !notesFolder) return;
     const noteId = currentNoteId;
     let active = true;
     refreshHistory(noteId)
@@ -2219,7 +2282,7 @@ export function AgentProvider({
     return () => {
       active = false;
     };
-  }, [open, currentNoteId, notesFolder, refreshHistory, updateConversation]);
+  }, [profile, open, currentNoteId, notesFolder, refreshHistory, updateConversation]);
   const signIn = useCallback(async () => {
     setSigningIn(true);
     try {
@@ -2289,12 +2352,13 @@ export function AgentProvider({
   );
   const answerQuestion = useCallback(
     async (answer: QuestionAnswer) => {
-      if (!pendingQuestion || !runs.current.has(pendingQuestion.runId)) return;
+      if (!scope.active || !pendingQuestion || !runs.current.has(pendingQuestion.runId)) return;
       const run = runs.current.get(pendingQuestion.runId)!;
       const { display, output } = describeAnswer(answer);
       try {
         await agent.toolRespond(pendingQuestion.requestId, true, output);
       } catch (error) {
+        if (!scope.active) return;
         toast.error(`Couldn't send your answer: ${agent.errorMessage(error)}`);
         return;
       }
@@ -2307,7 +2371,7 @@ export function AgentProvider({
         ),
       }));
     },
-    [pendingQuestion, updateConversation],
+    [scope, pendingQuestion, updateConversation],
   );
   const companionChecking = assessingWriting || (!!conversation.runId && !!runs.current.get(conversation.runId)?.suggestion);
   // Before its run starts, an explicit request is the one requestWritingHelp is preparing;
@@ -2405,6 +2469,7 @@ export function AgentProvider({
   }, [currentSuggestion]);
   /** The cheap gate judged that the user's edit lets an earlier request go on. */
   const continueRequest = useCallback(async (route: agent.ModelRoute) => {
+    if (!scope.active) return;
     if (!pendingQuestion) {
       await send(
         "Document activity: the user edited the live note. Read it again and respect their changes. Continue an outstanding request if this edit helps you advance it. If the request is complete or the same blocker remains, finish silently.",
@@ -2427,10 +2492,11 @@ export function AgentProvider({
             : item),
       }));
     } catch (error) {
+      if (!scope.active) return;
       setCoeditingSession(haltedSession(run.binding.documentSession));
       toast.error(`Couldn't notify the agent: ${agent.errorMessage(error)}`);
     }
-  }, [pendingQuestion, send, computerAccess, updateConversation]);
+  }, [scope, pendingQuestion, send, computerAccess, updateConversation]);
   const undoAppliedSuggestion = useCallback(() => {
     if (!editor || !currentSuggestion?.applied) return;
     const tracked = appliedInitiativeEdit.current;
@@ -2441,7 +2507,7 @@ export function AgentProvider({
     dismissWritingSuggestion();
   }, [editor, currentSuggestion, dismissWritingSuggestion]);
   const reviewWriting = useCallback(async (whole = false) => {
-    if (!editor || editor.isDestroyed || !canFollowAlong || modelsLoading || modelsError || !companionTarget) return;
+    if (!scope.active || !editor || editor.isDestroyed || !canFollowAlong || modelsLoading || modelsError || !companionTarget) return;
     const document = editor.state.doc;
     const session = editor.storage.scratchDocument.session;
     const { passage, ranges } = writingPassage(editor, whole);
@@ -2546,7 +2612,7 @@ export function AgentProvider({
     } finally {
       if (version === reviewVersion.current) setAssessingWriting(false);
     }
-  }, [editor, canFollowAlong, companionTarget, companionProvider, modelsLoading, modelsError, conversation.items, send, currentNote, updateConversation,
+  }, [scope, editor, canFollowAlong, companionTarget, companionProvider, modelsLoading, modelsError, conversation.items, send, currentNote, updateConversation,
     notesFolder, email, memory, openRequest, continueRequest, pendingQuestion, engaged]);
   const showWritingOffer = useCallback(() => {
     if (!editor || !currentOffer || currentOffer.stale) return;
@@ -2691,7 +2757,7 @@ export function AgentProvider({
     } catch (error) { toast.error(agent.errorMessage(error)); }
   }, [editor, currentOffer, companionRequested, currentNote, prepareCompanionMessage, dismissWritingSuggestion]);
   const requestWritingHelp = useCallback(async (kind: WritingRequest, { answer, step, focus, whole = false }: WritingHelpOptions = {}) => {
-    if (!editor || !ready || modelsLoading || !model || explicitWritingRequest.current === reviewVersion.current) return;
+    if (!scope.active || !profile || !editor || !ready || modelsLoading || !model || explicitWritingRequest.current === reviewVersion.current) return;
     if (kind === "evidence" && !webAccess) {
       toast.error("Turn on internet access in agent settings to check sources.");
       return;
@@ -2837,17 +2903,17 @@ export function AgentProvider({
       if (version === reviewVersion.current) setAssessingWriting(false);
       if (explicitWritingRequest.current === version) explicitWritingRequest.current = -1;
     }
-  }, [editor, ready, codexReady, companionProvider, modelsLoading, model, webAccess, currentNote, currentOffer, conversation.items, prepareCompanionMessage, send,
+  }, [scope, profile, editor, ready, codexReady, companionProvider, modelsLoading, model, webAccess, currentNote, currentOffer, conversation.items, prepareCompanionMessage, send,
     updateConversation, saveConversation, keepConversation, recordTraceMemory]);
   const startCompanion = useCallback(async () => {
-    if (!editor || !canFollowAlong) return;
+    if (!scope.active || !editor || !canFollowAlong) return;
     const session = editor.storage.scratchDocument.session;
     setCoeditingSession((current) => current?.documentSession === session && !current.halted
       ? current : { documentSession: session, openRequest: false });
     if (currentNote) updateConversation(currentNote.id, (conversation) => ({ ...conversation, cancelled: false, error: null }));
     openingReview.current = session;
     if (!conversation.runId && !currentSuggestion) await reviewWriting(true);
-  }, [editor, canFollowAlong, conversation.runId, currentSuggestion, reviewWriting, currentNote, updateConversation]);
+  }, [scope, editor, canFollowAlong, conversation.runId, currentSuggestion, reviewWriting, currentNote, updateConversation]);
   // As soon as the agent is following a note it writes the starters, which the
   // writer sees first, and then takes its one look at the whole note.
   const openingReview = useRef<number | null>(null);
@@ -2867,6 +2933,7 @@ export function AgentProvider({
   useEffect(() => {
     if (startersDue === null || startersDue !== documentSession || !coediting || conversation.runId || assessingWriting) return;
     const timer = setTimeout(() => {
+      if (!scope.active) return;
       setStartersDue(null);
       if (!editor || editor.isDestroyed || startersSession.current === documentSession) return;
       const { passage } = writingPassage(editor, true);
@@ -2879,7 +2946,7 @@ export function AgentProvider({
       ].join("\n\n"), false, "companion", { checkIn: true, route: "fast", startersOnly: true });
     }, STARTERS_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [startersDue, documentSession, coediting, conversation.runId, assessingWriting, send, editor]);
+  }, [scope, startersDue, documentSession, coediting, conversation.runId, assessingWriting, send, editor]);
   const checkIn = useCallback(() => {
     if (!coediting || !editor || editor.isDestroyed) return;
     // Without an open request there is only an offer to make.
@@ -2900,6 +2967,7 @@ export function AgentProvider({
     !openRequest && companionProvider === "chatgpt");
   const value = useMemo<AgentContextValue>(
     () => ({
+      workspaceProfile: profile,
       open,
       toggle,
       close,
@@ -3035,6 +3103,7 @@ export function AgentProvider({
       editor,
     }),
     [
+      profile,
       open,
       toggle,
       close,

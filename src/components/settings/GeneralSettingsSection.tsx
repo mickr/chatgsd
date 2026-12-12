@@ -16,6 +16,7 @@ import {
   XIcon,
 } from "../icons";
 import type { Settings } from "../../types/note";
+import { WorkspaceProfileSettings } from "./WorkspaceProfileSettings";
 
 // Format remote URL for display - extract user/repo from full URL
 function formatRemoteUrl(url: string | null): string {
@@ -286,6 +287,13 @@ export function GeneralSettingsSection() {
 
       {/* Divider */}
       <div className="border-t border-border border-dashed" />
+
+      {notesFolder && (
+        <>
+          <WorkspaceProfileSettings folder={notesFolder} />
+          <div className="border-t border-border border-dashed" />
+        </>
+      )}
 
       {/* Folders Section */}
       <section className="pb-2">

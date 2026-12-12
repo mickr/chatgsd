@@ -366,6 +366,17 @@ fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|error| error.to_string())?.join("agent").join("engineroom"))
 }
 
+pub(crate) fn workspace_identity(app: &tauri::AppHandle) -> Result<Option<(String,String)>,String> {
+    match std::fs::read(root(app)?.join(STATE_FILE)) {
+        Ok(bytes) => {
+            let stored: Stored = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            Ok(stored.session.as_ref().map(|session| (stored.server_url(), session.account.email.clone())))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 async fn load(root: &Path) -> Result<Stored, String> {
     match tokio::fs::read(root.join(STATE_FILE)).await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("Couldn't read the Engine Room sign-in: {error}")),
@@ -460,6 +471,7 @@ pub async fn handle_unauthorized(app: &tauri::AppHandle, token: &str, notice: Op
     if let Ok(root) = root(app) {
         if let Ok((stored, cleared)) = end_session(&root, token, Some(notice.unwrap_or_else(|| EXPIRED.to_owned()))).await {
             if cleared {
+                super::super::scope::invalidate(app);
                 let _ = app.emit(SESSION_CHANGED_EVENT, stored.status());
             }
         }
@@ -493,6 +505,7 @@ pub async fn engineroom_status(app: tauri::AppHandle, refresh: Option<bool>) -> 
             .await
             .map(|(stored, cleared)| {
                 if cleared {
+                    super::super::scope::invalidate(&app);
                     let _ = app.emit(SESSION_CHANGED_EVENT, stored.status());
                 }
                 stored
@@ -526,12 +539,13 @@ pub async fn engineroom_sign_in(
     let device_name = stored.device_name();
     let reply = login(&server, &email, &password, &device_name).await?;
     let device_id = stored.device_id.clone();
-    Ok(update(&root, |stored| {
+    let stored = update(&root, |stored| {
         stored.device_id = device_id;
         stored.begin(server, reply);
     })
-    .await?
-    .status())
+    .await?;
+    super::super::scope::invalidate(&app);
+    Ok(stored.status())
 }
 
 #[tauri::command]
@@ -565,12 +579,13 @@ pub async fn engineroom_sign_up_verify(
     let device_name = stored.device_name();
     let reply = verify_sign_up(&server, &email, &code, &device_name).await?;
     let device_id = stored.device_id.clone();
-    Ok(update(&root, |stored| {
+    let stored = update(&root, |stored| {
         stored.device_id = device_id;
         stored.begin(server, reply);
     })
-    .await?
-    .status())
+    .await?;
+    super::super::scope::invalidate(&app);
+    Ok(stored.status())
 }
 
 /// Signs out here at once, then asks the gateway to revoke the token. Offline, that ask is skipped.
@@ -583,6 +598,7 @@ pub async fn engineroom_sign_out(app: tauri::AppHandle) -> Result<EngineRoomStat
         stored.notice = None;
     })
     .await?;
+    super::super::scope::invalidate(&app);
     if let Some(session) = ended {
         let url = endpoint(&stored.server_url(), LOGOUT);
         let _ = send(reqwest::Method::POST, &url, Some(&session.token), None, LOGOUT_TIMEOUT).await;

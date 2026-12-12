@@ -37,6 +37,7 @@ vi.mock("../../../services/agent", async (original) => ({
   listConversations: vi.fn().mockResolvedValue([]),
   getNoteMemory: vi.fn().mockResolvedValue(null),
   onAgentEvent: vi.fn().mockResolvedValue(() => {}),
+  onWorkspaceChanged: vi.fn().mockResolvedValue(() => {}),
   onToolRequest: vi.fn().mockResolvedValue(() => {}),
   onEngineRoomSessionChanged: vi.fn().mockResolvedValue(() => {}),
 }));

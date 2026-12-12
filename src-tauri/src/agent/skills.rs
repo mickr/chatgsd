@@ -581,6 +581,7 @@ fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// Paths of the files beside a skill's `SKILL.md`, sorted.
 fn bundled_files(folder: &Path) -> Vec<String> {
     let mut files: Vec<String> = walkdir::WalkDir::new(folder)
+        .follow_root_links(false)
         .into_iter()
         .flatten()
         .filter(|entry| entry.file_type().is_file())
@@ -596,6 +597,16 @@ async fn load(root: &Path, name: &str) -> Result<Skill, String> {
         return Err(format!("{name:?} isn't a skill name"));
     }
     let folder = root.join(name);
+    for path in [folder.clone(), folder.join("SKILL.md"), folder.join(META_FILE)] {
+        match tokio::fs::symlink_metadata(path).await {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!("The skill {name:?} contains a symbolic link"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Couldn't inspect the skill {name:?}: {error}")),
+        }
+    }
     let content = match tokio::fs::read_to_string(folder.join("SKILL.md")).await {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1014,7 +1025,13 @@ async fn read_in(root: &Path, name: &str, file: Option<&str>) -> Result<String, 
                     if skill.files.is_empty() { "none".to_owned() } else { skill.files.join(", ") }
                 )
             })?;
-        let text = tokio::fs::read_to_string(root.join(&skill.name).join(&path))
+        let folder = tokio::fs::canonicalize(root).await.map_err(|error| error.to_string())?.join(&skill.name);
+        let resolved = tokio::fs::canonicalize(folder.join(&path)).await
+            .map_err(|error| format!("Couldn't resolve {path}: {error}"))?;
+        if !resolved.starts_with(&folder) {
+            return Err(format!("{path} is outside the skill folder"));
+        }
+        let text = tokio::fs::read_to_string(resolved)
             .await
             .map_err(|error| format!("Couldn't read {path}: {error}"))?;
         let shown: String = text.chars().take(MAX_FILE_READ_CHARS).collect();
@@ -1296,6 +1313,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn installed_skills_cannot_link_to_another_store() {
+        let local = Store::new();
+        let other = Store::new();
+        install_in(&other.0, SKILL, None, &[]).await.unwrap();
+        let folder = local.0.join("trip-planning");
+        let target = other.0.join("trip-planning");
+        std::fs::create_dir_all(&local.0).unwrap();
+        std::os::unix::fs::symlink(&target, &folder).unwrap();
+        assert!(read_in(&local.0, "trip-planning", None).await.is_err());
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(target.join("SKILL.md"), folder.join("SKILL.md")).unwrap();
+        assert!(read_in(&local.0, "trip-planning", None).await.is_err());
+        assert!(read_in(&other.0, "trip-planning", None).await.is_ok());
     }
 
     #[tokio::test]
