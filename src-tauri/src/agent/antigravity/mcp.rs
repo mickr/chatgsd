@@ -163,7 +163,10 @@ pub(super) fn mcp_tool_list(
 }
 
 pub(super) fn subagent_mcp_tool_list(web_access: bool, can_edit: bool) -> (Vec<Value>, HashSet<String>) {
-    let specs = tools::subagent_catalog(web_access, can_edit);
+    spec_list(tools::subagent_catalog(web_access, can_edit))
+}
+
+pub(super) fn spec_list(specs: Vec<tools::ToolSpec>) -> (Vec<Value>, HashSet<String>) {
     let mut permitted = HashSet::with_capacity(specs.len());
     let mut list = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -393,6 +396,11 @@ async fn dispatch_rpc(
                 let out = tools::execute(&run.app, &run.ctx.run_id, name, args).await;
                 (out.ok, out.text)
             };
+            if run.ctx.investigation && crate::agent::scope::check(&run.app, &run.ctx).is_err() {
+                return Some(json!({"jsonrpc":"2.0","id":id,"result":{
+                    "isError":true,"content":[{"type":"text","text":"Workspace or account changed."}]
+                }}));
+            }
             if run.worker_progress.is_none() {
                 events::emit(
                     &run.app,
@@ -400,7 +408,7 @@ async fn dispatch_rpc(
                     AgentEvent::ToolResult {
                         call_id,
                         ok,
-                        output: events::recorded_output(name, &text),
+                        output: events::run_output(&run.ctx, name, &text),
                     },
                 );
             }

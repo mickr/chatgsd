@@ -84,6 +84,57 @@ pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> 
     tools
 }
 
+pub(super) fn web_fetch_spec() -> ToolSpec {
+    ToolSpec {
+        name: "web_fetch",
+        description: "Read a public web page as markdown. Pass url and nullable 1-based start_line/end_line (at most 400 lines) for long pages.",
+        parameters: json!({"type":"object","properties":{"url":{"type":"string"},"start_line":{"type":["integer","null"]},"end_line":{"type":["integer","null"]}},"required":["url","start_line","end_line"],"additionalProperties":false}),
+    }
+}
+
+pub(super) fn investigation_allows(ctx: &RunContext, name: &str, worker: bool) -> bool {
+    let name = canonical_tool_name(name);
+    if ctx.citation_review || !ctx.investigation || !ctx.read_only || !scope_allows(&ctx.scope, name) {
+        return false;
+    }
+    match name {
+        "research" | "web_fetch" => ctx.web_access && ctx.scope.research,
+        "spawn_subagents" => !worker && !super::engineroom::is_model(ctx.model.as_deref()),
+        "mcp_call" | "mcp_tools" => true,
+        _ => note_read(name),
+    }
+}
+
+pub(super) fn investigation_catalog(ctx: &RunContext, worker: bool) -> Vec<ToolSpec> {
+    let mut tools = catalog(ctx.web_access, false, false);
+    tools.push(web_fetch_spec());
+    tools.retain(|tool| investigation_allows(ctx, tool.name, worker));
+    for tool in &mut tools {
+        match tool.name {
+            "read_document" => tool.description = "Read the open note including unsaved text. Pass null for both line bounds for an overview.",
+            "read_notes" => {
+                tool.description = "Read one saved note or project passage by ID. Provide exactly one ID and nullable 1-based start_line and end_line.";
+                tool.parameters["properties"]["ids"]["maxItems"] = json!(1);
+            }
+            "mcp_call" => tool.description = "Read a connected service using an allowed read-only tool from mcp_tools. Use null for preview and confirm.",
+            "spawn_subagents" => {
+                tool.description = "Investigate independent questions in parallel. Each worker gets only its brief and the same read-only source access. Returns their reports together.";
+                tool.parameters = json!({
+                    "type":"object","properties":{
+                        "goal":{"type":"string"},
+                        "workers":{"type":"array","minItems":1,"maxItems":subagents::MAX_WORKERS_PER_SPAWN,
+                            "items":{"type":"object","properties":{
+                                "name":{"type":"string"},"role":{"type":"string"},"brief":{"type":"string"}
+                            },"required":["name","role","brief"],"additionalProperties":false}}
+                    },"required":["goal","workers"],"additionalProperties":false
+                });
+            }
+            _ => {}
+        }
+    }
+    tools
+}
+
 fn fast_edit_spec() -> ToolSpec {
     ToolSpec {
         name: "fast_edit",
@@ -159,23 +210,14 @@ fn swarm_message_spec() -> ToolSpec {
 }
 
 fn subagent_tool(name: &str, can_edit: bool) -> bool {
-    if can_edit && name == "edit_document" {
-        return true;
-    }
+    note_read(name) || matches!(name, "read_skill" | "research") || (can_edit && name == "edit_document")
+}
+
+pub(super) fn note_read(name: &str) -> bool {
     matches!(
         name,
-        "read_document"
-            | "search_notes"
-            | "list_notes"
-            | "read_notes"
-            | "find_in_note"
-            | "note_links"
-            | "list_projects"
-            | "search_projects"
-            | "semantic_search"
-            | "resolve_reference"
-            | "read_skill"
-            | "research"
+        "read_document" | "search_notes" | "list_notes" | "read_notes" | "find_in_note"
+            | "note_links" | "list_projects" | "search_projects" | "semantic_search" | "resolve_reference"
     )
 }
 
@@ -205,6 +247,9 @@ impl ToolOutput {
 /// Validate an optional passage in the bound live editor before persisting a checkpoint.
 pub async fn remember_work(app: &tauri::AppHandle, ctx: &RunContext, session: &str, account: &str, args: Value) -> Result<String, String> {
     super::scope::check(app, ctx)?;
+    if ctx.read_only {
+        return Err("Read-only runs cannot save working memory.".into());
+    }
     let update: super::memory::Update = serde_json::from_value(args)
         .map_err(|e| format!("Invalid working memory update: {e}"))?;
     if let Some(quote) = &update.entry.quote {
@@ -234,6 +279,19 @@ pub(crate) fn scope_allows(scope: &super::scope::WorkspaceProfile, name: &str) -
     }
 }
 
+fn authorize(ctx: &RunContext, name: &str) -> Result<(), &'static str> {
+    if !scope_allows(&ctx.scope, name) {
+        return Err("This tool is disabled for this workspace.");
+    }
+    if ctx.investigation && !investigation_allows(ctx, name, false) {
+        return Err("That tool is unavailable in a read-only investigation.");
+    }
+    if ctx.read_only && !ctx.investigation && !companion_tool(name) {
+        return Err("Writing check-ins can only read the current note, research when enabled, and offer a suggestion.");
+    }
+    Ok(())
+}
+
 pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Value) -> ToolOutput {
     let name = canonical_tool_name(name);
     let state = app.state::<AgentState>();
@@ -243,11 +301,8 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
     if let Err(error) = super::scope::check(app, &ctx) {
         return ToolOutput::error(error);
     }
-    if !scope_allows(&ctx.scope, name) {
-        return ToolOutput::error("This tool is disabled for this workspace.");
-    }
-    if ctx.read_only && !companion_tool(name) {
-        return ToolOutput::error("Writing check-ins can only read the current note, research when enabled, and offer a suggestion.");
+    if let Err(error) = authorize(&ctx, name) {
+        return ToolOutput::error(error);
     }
     let range = (line_arg(&args, "start_line"), line_arg(&args, "end_line"));
     match name {
@@ -315,7 +370,8 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
             },
             None => ToolOutput::error("name must be a string"),
         },
-        "mcp_tools" => super::mcp::describe(app, &args).await,
+        "web_fetch" if ctx.investigation => web::fetch_tool(web::PUBLIC, &mut web::Pages::default(), &args).await.0,
+        "mcp_tools" => super::mcp::describe(app, &args, ctx.investigation).await,
         // May wait for the user's approval, however long they take.
         "mcp_call" => super::mcp::call(app, &ctx, &args).await,
         "spawn_subagents" => subagents::spawn_tool(app, &ctx, args).await,
@@ -604,6 +660,9 @@ async fn list_notes(app: &tauri::AppHandle, ctx: &RunContext, args: &Value) -> T
 }
 
 async fn read_notes(app: &tauri::AppHandle, ctx: &RunContext, args: &Value, range: (Option<usize>, Option<usize>)) -> ToolOutput {
+    if ctx.investigation && args["ids"].as_array().is_none_or(|ids| ids.len() != 1) {
+        return ToolOutput::error("Read one note at a time so each passage has a single source.");
+    }
     let ids: Vec<&str> = args
         .get("ids")
         .and_then(Value::as_array)
@@ -734,6 +793,63 @@ async fn is_run_folder(configured: Option<String>, run_root: &std::path::Path) -
 #[cfg(test)]
 mod tests {
     use super::{catalog, companion_tool, is_run_folder, subagent_catalog};
+
+    #[test]
+    fn citation_review_rejects_every_read_even_when_the_workspace_allows_it() {
+        let ctx = crate::agent::RunContext {
+            citation_review: true, investigation: true, read_only: true, web_access: true, ..Default::default()
+        };
+        assert!(super::investigation_catalog(&ctx, false).is_empty());
+        assert!(super::investigation_catalog(&ctx, true).is_empty());
+        for name in ["read_document", "read_notes", "mcp_call", "web_fetch", "research", "spawn_subagents"] {
+            for prefix in ["", "scratch.", "mcp_scratch_"] {
+                let qualified = format!("{prefix}{name}");
+                assert!(super::authorize(&ctx, &qualified).is_err());
+                assert!(!super::investigation_allows(&ctx, &qualified, true));
+            }
+        }
+    }
+
+    #[test]
+    fn investigations_enforce_grants_on_discovery_and_dispatch() {
+        let mut ctx = crate::agent::RunContext {
+            read_only: true, investigation: true, web_access: true, ..Default::default()
+        };
+        let catalog = |ctx: &crate::agent::RunContext, worker| super::investigation_catalog(ctx, worker)
+            .into_iter().map(|tool| tool.name).collect::<Vec<_>>();
+        let tools = catalog(&ctx, false);
+        let read = super::investigation_catalog(&ctx, false).into_iter().find(|tool| tool.name == "read_notes").unwrap();
+        assert_eq!(read.parameters["properties"]["ids"]["maxItems"], 1);
+        for name in ["read_document", "read_notes", "search_notes", "list_projects", "search_projects",
+            "research", "web_fetch", "mcp_tools", "mcp_call", "spawn_subagents"] {
+            assert!(tools.contains(&name) && super::authorize(&ctx, name).is_ok(), "{name}");
+        }
+        assert!(!catalog(&ctx, true).contains(&"spawn_subagents"));
+        for name in ["remember_work", "edit_document", "replace_selection", "edit_note", "ask_user",
+            "offer_writing_help", "set_expression", "read_skill", "offer_skill", "fast_edit",
+            "claim_section", "swarm_message", "cua_click", "shell_command", "unknown"] {
+            assert!(!tools.contains(&name));
+            for prefix in ["", "scratch.", "mcp_scratch_"] {
+                let qualified = format!("{prefix}{name}");
+                assert!(super::authorize(&ctx, &qualified).is_err(), "{qualified}");
+                assert!(!super::investigation_allows(&ctx, &qualified, true), "{qualified}");
+            }
+        }
+        ctx.web_access = false;
+        assert!(super::authorize(&ctx, "web_fetch").is_err());
+        assert!(!catalog(&ctx, false).contains(&"research"));
+        ctx.web_access = true;
+        ctx.scope.isolated = true;
+        ctx.scope.projects = false;
+        ctx.scope.mcp = false;
+        ctx.scope.research = false;
+        let restricted = catalog(&ctx, false);
+        assert!(restricted.contains(&"read_notes"));
+        for name in ["list_projects", "search_projects", "semantic_search", "resolve_reference",
+            "research", "web_fetch", "mcp_tools", "mcp_call", "spawn_subagents"] {
+            assert!(!restricted.contains(&name) && super::authorize(&ctx, name).is_err(), "{name}");
+        }
+    }
 
     #[test]
     fn companion_runs_expose_only_current_note_observation() {

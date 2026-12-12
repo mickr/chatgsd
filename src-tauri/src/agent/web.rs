@@ -65,7 +65,7 @@ pub struct Fetched {
     pub url: Url,
     pub content_type: String,
     pub bytes: Vec<u8>,
-    /// The body was longer than the cap and was cut there.
+    /// The server supplied a partial response or the body exceeded the byte cap.
     pub truncated: bool,
 }
 
@@ -214,7 +214,7 @@ impl Fetcher {
                 .map(|value| value.trim().to_ascii_lowercase())
                 .unwrap_or_default();
             let mut bytes = Vec::new();
-            let mut truncated = false;
+            let mut truncated = status == reqwest::StatusCode::PARTIAL_CONTENT;
             while let Some(chunk) = response.chunk().await.map_err(|_| unreachable())? {
                 let room = max_bytes - bytes.len();
                 if chunk.len() > room {
@@ -297,7 +297,7 @@ impl Pages {
     }
 }
 
-async fn fetch_page(fetcher: Fetcher, key: &str) -> Result<Page, String> {
+pub(super) async fn fetch_page(fetcher: Fetcher, key: &str) -> Result<Page, String> {
     let fetched = fetcher
         .get(key, PAGE_ACCEPT, MAX_PAGE_BYTES)
         .await
@@ -644,6 +644,7 @@ mod tests {
             Route { path: "/away", status: 302, content_type: "text/plain", location: Some("file:///etc/passwd"), body: vec![] },
             page("/photo", "image/png", vec![0x89, b'P', b'N', b'G']),
             page("/big", "text/plain", "x".repeat(MAX_PAGE_BYTES + 10)),
+            Route { status: 206, ..page("/partial", "text/plain", "Only the first part") },
         ]);
         let mut pages = Pages::default();
         let (output, url) = fetch_tool(LOCAL, &mut pages, &json!({"url": format!("{base}/old")})).await;
@@ -662,6 +663,7 @@ mod tests {
         assert!(!photo.ok && photo.text.contains("image/png"));
         let big = fetch_tool(LOCAL, &mut pages, &json!({"url": format!("{base}/big")})).await.0;
         assert!(big.ok && big.text.contains("the rest is missing"));
+        assert!(fetch_page(LOCAL, &format!("{base}/partial")).await.unwrap().truncated);
     }
 
     #[tokio::test]

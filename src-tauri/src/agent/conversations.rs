@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex as AsyncMutex;
 
+pub mod ideas;
+
 /// Serializes index read-modify-write cycles across runs and note commands.
 static INDEX_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 const TITLE_CHARS: usize = 60;
@@ -869,12 +871,15 @@ pub async fn notes_deleted(app: &AppHandle, notes_folder: &Path, target: &str) {
         let store = Store::open(app, notes_folder).await?;
         let _lock = INDEX_LOCK.lock().await;
         let mut index = store.index().await?;
-        let documents = index.documents.len();
+        let documents: Vec<_> = index.documents.keys().cloned().collect();
         let removed = index.forget(target);
-        if index.documents.len() == documents {
+        if index.documents.len() == documents.len() {
             return Ok(());
         }
         store.write(&store.index_path(), &index).await?;
+        for document in documents.iter().filter(|id| !index.documents.contains_key(*id)) {
+            let _ = tokio::fs::remove_file(store.session_file(document, ".ideas")?).await;
+        }
         for session in removed {
             for suffix in ["", ".model", ".codex", ".compact"] {
                 let _ = tokio::fs::remove_file(store.session_file(&session, suffix)?).await;

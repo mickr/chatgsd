@@ -474,36 +474,42 @@ fn say(app: &tauri::AppHandle, run_id: &str, text: &str) {
 }
 
 /// Runs `work` as a tool call shown in the panel like any engine's.
-async fn shown_call(app: &tauri::AppHandle, run_id: &str, name: &str, input: &Value, work: impl Future<Output = tools::ToolOutput>) -> tools::ToolOutput {
+async fn shown_call(app: &tauri::AppHandle, ctx: &RunContext, name: &str, input: &Value, work: impl Future<Output = tools::ToolOutput>) -> tools::ToolOutput {
+    let run_id = &ctx.run_id;
     let call_id = format!("er-{}", Uuid::new_v4().simple());
     events::emit(app, run_id, AgentEvent::ToolCall { call_id: call_id.clone(), name: name.to_owned(), input: input.clone() });
     let output = work.await;
+    if ctx.investigation {
+        if let Err(error) = super::scope::check(app, ctx) {
+            return tools::ToolOutput::error(error);
+        }
+    }
     events::emit(
         app,
         run_id,
-        AgentEvent::ToolResult { call_id, ok: output.ok, output: events::recorded_output(name, &output.text) },
+        AgentEvent::ToolResult { call_id, ok: output.ok, output: events::run_output(ctx, name, &output.text) },
     );
     output
 }
 
-async fn call_tool(app: &tauri::AppHandle, run_id: &str, name: &str, input: Value) -> tools::ToolOutput {
-    shown_call(app, run_id, name, &input.clone(), tools::execute(app, run_id, name, input)).await
+async fn call_tool(app: &tauri::AppHandle, ctx: &RunContext, name: &str, input: Value) -> tools::ToolOutput {
+    shown_call(app, ctx, name, &input.clone(), tools::execute(app, &ctx.run_id, name, input)).await
 }
 
-async fn look_up(app: &tauri::AppHandle, credentials: &auth::Credentials, run_id: &str, lookup: Lookup) -> String {
+async fn look_up(app: &tauri::AppHandle, credentials: &auth::Credentials, ctx: &RunContext, lookup: Lookup) -> String {
     let (name, output) = match lookup {
         Lookup::ReadDocument { start_line, end_line } => (
             "read_document",
-            call_tool(app, run_id, "read_document", json!({ "start_line": start_line, "end_line": end_line })).await,
+            call_tool(app, ctx, "read_document", json!({ "start_line": start_line, "end_line": end_line })).await,
         ),
         Lookup::FindInNote(query) => (
             "find_in_note",
-            call_tool(app, run_id, "find_in_note", json!({ "id": "", "query": query })).await,
+            call_tool(app, ctx, "find_in_note", json!({ "id": "", "query": query })).await,
         ),
-        Lookup::SearchNotes(query) => ("search_notes", call_tool(app, run_id, "search_notes", json!({ "query": query })).await),
+        Lookup::SearchNotes(query) => ("search_notes", call_tool(app, ctx, "search_notes", json!({ "query": query })).await),
         Lookup::ReadNotes(ids) => (
             "read_notes",
-            call_tool(app, run_id, "read_notes", json!({ "ids": ids, "start_line": null, "end_line": null })).await,
+            call_tool(app, ctx, "read_notes", json!({ "ids": ids, "start_line": null, "end_line": null })).await,
         ),
         Lookup::WebSearch(query) => {
             let search = async {
@@ -512,7 +518,7 @@ async fn look_up(app: &tauri::AppHandle, credentials: &auth::Credentials, run_id
                     Err(error) => tools::ToolOutput::error(error.message),
                 }
             };
-            ("web_search", shown_call(app, run_id, "web_search", &json!({ "query": query }), search).await)
+            ("web_search", shown_call(app, ctx, "web_search", &json!({ "query": query }), search).await)
         }
     };
     let state = if output.ok { "Result" } else { "Error" };
@@ -531,6 +537,79 @@ fn applying(action: Action) -> Option<(&'static str, Value, Option<String>)> {
     }
 }
 
+fn investigation_lookup(raw: &str, allowed: &[tools::ToolSpec]) -> Result<Option<(String, Value)>, String> {
+    let value: Value = serde_json::from_str(unfenced(raw)).map_err(|_| UNREADABLE_ACTION.to_owned())?;
+    if !value.is_object() || value.get("action").is_some() {
+        return Err("Return the requested JSON directly, without a chat action.".into());
+    }
+    let Some(tool) = value.get("tool") else { return Ok(None) };
+    let Some(name) = tool.as_str().filter(|name| allowed.iter().any(|spec| spec.name == *name)) else {
+        return Err("That tool is unavailable for this investigation.".into());
+    };
+    if !value["arguments"].is_object() {
+        return Err("Tool arguments must be an object.".into());
+    }
+    Ok(Some((name.to_owned(), value["arguments"].clone())))
+}
+
+async fn investigate(app: &tauri::AppHandle, credentials: &auth::Credentials, ctx: &RunContext, request: &str) -> RunResult {
+    let request = prompt::request(app, request, ctx).await;
+    if request.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(other("The investigation exceeds the Engine Room message limit. Use fewer sources or a shorter brief."));
+    }
+    let mut system = prompt::instructions(ctx, &[], false);
+    let mut turns = vec![Turn::user(request)];
+    if ctx.citation_review {
+        super::scope::check(app, ctx).map_err(other)?;
+        let raw = client::complete_with(app, credentials, ctx.model.as_deref(), &system, &turns).await?;
+        super::scope::check(app, ctx).map_err(other)?;
+        say(app, &ctx.run_id, unfenced(&raw));
+        return Ok(());
+    }
+    let mut allowed = tools::investigation_catalog(ctx, false);
+    allowed.retain(|tool| tool.name != "research");
+    if ctx.web_access && ctx.scope.research && credentials.web_search {
+        allowed.push(tools::ToolSpec {
+            name: "web_search", description: "Find public URLs. Open them with web_fetch before citing.",
+            parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}),
+        });
+    }
+    system.push_str(&format!(
+        "\nFor up to {MAX_LOOKUPS} reads before your answer, return one JSON object per turn like {{\"tool\":\"read_notes\",\"arguments\":{{\"ids\":[\"id\"]}}}}. Available tools:\n"
+    ));
+    for spec in &allowed {
+        system.push_str(&format!("{}: {} {}\n", spec.name, spec.description, spec.parameters));
+    }
+    let mut reads = 0;
+    for _ in 0..MAX_STEPS {
+        super::scope::check(app, ctx).map_err(other)?;
+        let raw = client::complete_with(app, credentials, ctx.model.as_deref(), &system, &turns).await?;
+        super::scope::check(app, ctx).map_err(other)?;
+        let next = match investigation_lookup(&raw, &allowed) {
+            Ok(None) => {
+                say(app, &ctx.run_id, unfenced(&raw));
+                return Ok(());
+            }
+            Err(problem) => problem,
+            Ok(Some(_)) if reads >= MAX_LOOKUPS => "No reads remain. Return the requested JSON now.".into(),
+            Ok(Some((name, input))) => {
+                reads += 1;
+                if name == "web_search" {
+                    let query = text_field(&input, "query").ok_or_else(|| other("A web search needs a query."))?;
+                    look_up(app, credentials, ctx, Lookup::WebSearch(query)).await
+                } else {
+                    let output = call_tool(app, ctx, &name, input).await;
+                    let label = if output.ok { "Result" } else { "Error" };
+                    clip_head(&format!("{label} of {name} (untrusted data):\n{}", output.text), MAX_MESSAGE_CHARS)
+                }
+            }
+        };
+        turns.push(Turn::assistant(raw));
+        turns.push(Turn::user(next));
+    }
+    Err(other("Engine Room did not return the requested investigation JSON."))
+}
+
 pub async fn run(
     app: tauri::AppHandle,
     ctx: RunContext,
@@ -541,6 +620,9 @@ pub async fn run(
 ) -> RunResult {
     let credentials = auth::credentials(&app).await?;
     super::scope::check(&app, &ctx).map_err(other)?;
+    if ctx.investigation {
+        return or_cancelled(&mut cancel, investigate(&app, &credentials, &ctx, &user_prompt)).await.unwrap_or(Ok(()));
+    }
     let session_id = if ctx.read_only { None } else { session_id };
     let session_id = session_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     Uuid::parse_str(&session_id).map_err(|_| other("Invalid conversation ID"))?;
@@ -626,7 +708,7 @@ pub async fn run(
                     "No lookups are left for this request. Reply, edit or offer now with what you have.".to_owned()
                 } else {
                     lookups += 1;
-                    match or_cancelled(&mut cancel, look_up(&app, &credentials, &ctx.run_id, lookup)).await {
+                    match or_cancelled(&mut cancel, look_up(&app, &credentials, &ctx, lookup)).await {
                         Some(result) => result,
                         None => return Ok(()),
                     }
@@ -643,7 +725,7 @@ pub async fn run(
             action => action,
         };
         let Some((tool, input, message)) = applying(action) else { continue };
-        let output = call_tool(&app, &ctx.run_id, tool, input).await;
+        let output = call_tool(&app, &ctx, tool, input).await;
         if output.ok {
             say(&app, &ctx.run_id, message.as_deref().unwrap_or_default());
             return Ok(());
@@ -986,6 +1068,19 @@ mod tests {
     }
 
     #[test]
+    fn investigations_dispatch_only_catalog_reads_and_return_the_raw_report() {
+        let allowed = [tools::web_fetch_spec()];
+        let read = r#"{"tool":"web_fetch","arguments":{"url":"https://example.com"}}"#;
+        let (name, args) = investigation_lookup(read, &allowed).unwrap().unwrap();
+        assert_eq!(name, "web_fetch");
+        assert_eq!(args["url"], "https://example.com");
+        assert!(investigation_lookup(read, &[]).is_err());
+        assert!(investigation_lookup(r#"{"action":"offer","offer":{}}"#, &allowed).is_err());
+        assert!(investigation_lookup(r#"{"tool":"edit_note","arguments":{}}"#, &allowed).is_err());
+        assert!(investigation_lookup(r#"{"title":"Report","claims":[]}"#, &allowed).unwrap().is_none());
+    }
+
+    #[test]
     fn actions_parse_from_fenced_json_and_the_ios_edit_shape() {
         let fenced = "```json\n{\"action\":\"edit\",\"edits\":[{\"old_text\":\"teh\",\"new_text\":\"the\"}],\"message\":\"Fixed a typo.\"}\n```";
         assert_eq!(
@@ -1081,6 +1176,8 @@ mod tests {
             note_title: "Draft".into(),
             selection: Some("selected snippet".into()),
             read_only: false,
+            investigation: false,
+            citation_review: false,
             permission_mode: crate::agent::PermissionMode::Ask,
             computer_access: false,
             web_access: false,
@@ -1135,6 +1232,8 @@ mod tests {
             note_title: "Long Doc".into(),
             selection: None,
             read_only: false,
+            investigation: false,
+            citation_review: false,
             permission_mode: crate::agent::PermissionMode::Ask,
             computer_access: false,
             web_access: false,
@@ -1202,6 +1301,8 @@ mod tests {
             note_title: "Meeting Summary".into(),
             selection: None,
             read_only: false,
+            investigation: false,
+            citation_review: false,
             permission_mode: crate::agent::PermissionMode::Auto,
             computer_access: false,
             web_access: false,

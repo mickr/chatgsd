@@ -166,6 +166,14 @@ pub(crate) fn current(app: &AppHandle) -> Result<WorkspaceProfile, String> {
     Ok(snapshot(app, None)?.profile)
 }
 
+pub(super) fn idea_owner(app: &AppHandle, root: &Path, token: &str) -> Result<(String, WorkspaceProfile), String> {
+    let active = snapshot(app, Some(root))?;
+    if active.profile.token != token {
+        return Err("Workspace or account changed.".into());
+    }
+    Ok((active.key, active.profile))
+}
+
 pub(crate) fn search_scope(app: &AppHandle, root: &Path) -> Result<(bool, Option<String>), String> {
     let current = snapshot(app, Some(root))?;
     let projects = current.profile.projects;

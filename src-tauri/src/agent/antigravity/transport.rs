@@ -863,7 +863,7 @@ impl AcpClient {
 
     /// One reply from a session of its own that has no tools: the client's
     /// model answers `text` under `system_prompt`, and the session is closed.
-    pub async fn ask(&mut self, system_prompt: &str, text: &str) -> Result<String, String> {
+    pub async fn ask(&mut self, system_prompt: &str, text: &str, model: Option<&str>) -> Result<String, String> {
         let response = self
             .rpc(
                 "session/new",
@@ -879,6 +879,11 @@ impl AcpClient {
             .filter(|id| !id.is_empty())
             .ok_or_else(|| "Antigravity returned no session ID.".to_owned())?
             .to_owned();
+        if let Some(model) = model {
+            self.store_catalog(parse_models(&response));
+            self.apply_model(&session, model, None).await?;
+            self.apply_mode(&session, super::antigravity_acp_mode(crate::agent::PermissionMode::ReadOnly)).await?;
+        }
         let prompt_id = self.next_id();
         self.dirty = true;
         self.send(json!({
@@ -905,15 +910,20 @@ impl AcpClient {
                         "result": { "outcome": { "outcome": "cancelled" } },
                     }))
                     .await?;
-                    continue;
+                    return Err("Antigravity requested a tool during a tool-free turn.".into());
                 }
                 let update = &message["params"]["update"];
                 if message["method"].as_str() == Some("session/update")
                     && message["params"]["sessionId"].as_str() == Some(session.as_str())
-                    && update["sessionUpdate"].as_str() == Some("agent_message_chunk")
                 {
-                    if let Some(chunk) = update["content"]["text"].as_str() {
-                        reply.push_str(chunk);
+                    match update["sessionUpdate"].as_str() {
+                        Some("tool_call" | "tool_call_update") => return Err("Antigravity attempted a tool during a tool-free turn.".into()),
+                        Some("agent_message_chunk") => {
+                            if let Some(chunk) = update["content"]["text"].as_str() {
+                                reply.push_str(chunk);
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }

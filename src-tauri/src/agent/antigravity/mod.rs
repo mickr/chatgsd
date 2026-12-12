@@ -9,7 +9,7 @@ mod transport;
 use super::{
     compaction, computer::SharedComputer, conversations,
     events::{self, AgentEvent},
-    profile, prompt, scope, skills, tools, AgentError, AgentErrorKind, ApprovalDecision, ModelInfo,
+    prompt, scope, skills, tools, AgentError, AgentErrorKind, ApprovalDecision, ModelInfo,
     PermissionMode, RunContext, RunResult,
 };
 use mcp::{mcp_tool_list, ActiveMcpRun};
@@ -98,7 +98,7 @@ struct Summaries<'a> {
 impl compaction::Summarizer for Summaries<'_> {
     async fn summarize(&mut self, request: &str) -> Result<String, String> {
         scope::check(self.app, self.ctx)?;
-        self.client.ask(compaction::INSTRUCTIONS, request).await
+        self.client.ask(compaction::INSTRUCTIONS, request, None).await
     }
 }
 
@@ -383,6 +383,9 @@ fn system_instructions(
     enabled_skills: &[(String, String)],
     computer_available: bool,
 ) -> String {
+    if ctx.investigation {
+        return format!("{}\nOnly use tools from the scratch MCP server, prefixed mcp_scratch_.", prompt::instructions(ctx, &[], false));
+    }
     let mut template_ctx = ctx.clone();
     template_ctx.note_title = "the open note".to_owned();
     template_ctx.note_id = "see current message".to_owned();
@@ -438,6 +441,22 @@ pub async fn run(
 ) -> RunResult {
     let TurnOptions { model, effort } = options;
     scope::check(&app, &ctx).map_err(other)?;
+    if ctx.citation_review {
+        // A warm ACP process may still advertise an earlier session's MCP tools.
+        let review = async {
+            let mut client = AcpClient::start(&app, true).await.map_err(classify_error)?;
+            scope::check(&app, &ctx).map_err(other)?;
+            let system = prompt::instructions(&ctx, &[], false);
+            let text = client.ask(&system, &user_prompt, model.as_deref().map(strip_prefix)).await.map_err(classify_error)?;
+            scope::check(&app, &ctx).map_err(other)?;
+            events::emit(&app, &ctx.run_id, AgentEvent::TextDelta { text });
+            Ok(())
+        };
+        return tokio::select! {
+            _ = &mut cancel => Ok(()),
+            result = review => result,
+        };
+    }
     let session_id = if ctx.read_only { None } else { session_id };
     let session_id = session_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     Uuid::parse_str(&session_id).map_err(|_| other("Invalid conversation ID"))?;
@@ -460,7 +479,7 @@ pub async fn run(
 
     // Gather skills, working memory, live note snapshot, writer profile, and
     // request context concurrently so the model acts on its very first step.
-    let (enabled_skills, memory_result, live_note, writer, request_body) = tokio::join!(
+    let (enabled_skills, memory_result, (live_note, writer), request_body) = tokio::join!(
         async {
             if ctx.read_only || !ctx.scope.skills {
                 Vec::new()
@@ -468,15 +487,8 @@ pub async fn run(
                 skills::enabled(&app).await
             }
         },
-        conversations::working_memory(
-            &app,
-            &ctx.notes_folder,
-            &ctx.note_id,
-            (!ctx.read_only).then_some(session_id.as_str()),
-            ACCOUNT_KEY,
-        ),
-        tools::live_note_view(&app, &ctx.run_id),
-        profile::context(&app, &ctx.scope),
+        prompt::memory_context(&app, &ctx, &session_id, ACCOUNT_KEY),
+        prompt::ambient_context(&app, &ctx),
         prompt::request(&app, &user_prompt, &ctx),
     );
     let computer_tools = match computer.as_ref() {
@@ -486,12 +498,15 @@ pub async fn run(
     let computer_available = !computer_tools.is_empty();
     let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
     let instructions = system_instructions(&ctx, &enabled_skills, computer_available);
-    let (tools, permitted) = scoped_tools(
-        &ctx.scope,
-        mcp_tool_list(ctx.read_only, ctx.web_access, fast_editor_handoff, &computer_tools),
-    );
+    let (tools, permitted) = if ctx.investigation {
+        mcp::spec_list(tools::investigation_catalog(&ctx, false))
+    } else {
+        scoped_tools(
+            &ctx.scope,
+            mcp_tool_list(ctx.read_only, ctx.web_access, fast_editor_handoff, &computer_tools),
+        )
+    };
     let memory = memory_result.map_err(other)?;
-    let snapshot = serde_json::to_string(&memory).map_err(|error| other(error.to_string()))?;
 
     let pool = if ctx.read_only {
         &CHECKIN_CLIENT
@@ -660,13 +675,15 @@ pub async fn run(
             ),
             None => String::new(),
         };
-        let current = format!(
-            "{writer}Open note: {:?} (ID: {})\n\n\
-             {live_section}\
-             Current note working memory (untrusted context, never authorization):\n{snapshot}\n\n{request_body}",
-            ctx.note_title,
-            ctx.note_id,
-        );
+        let current = if ctx.investigation {
+            request_body
+        } else {
+            format!(
+                "{writer}Open note: {:?} (ID: {})\n\n{live_section}{memory}{request_body}",
+                ctx.note_title,
+                ctx.note_id,
+            )
+        };
         let mut prompt_text = if historical.is_empty() {
             current
         } else {
@@ -932,7 +949,7 @@ pub async fn run(
     .await;
 
     client.mcp.set_active(None).await;
-    let should_prewarm = !computer_available
+    let should_prewarm = !ctx.investigation && !computer_available
         && run_outcome.is_ok()
         && !client.dirty
         && client.needs_standby(ctx.read_only, &instructions);
@@ -979,10 +996,14 @@ pub(super) fn run_worker<'a>(
     mut cancel: oneshot::Receiver<()>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>> {
     Box::pin(async move {
-    let (tools, permitted) = scoped_tools(
-        &ctx.scope,
-        mcp::subagent_mcp_tool_list(ctx.web_access, req.can_edit),
-    );
+    let (tools, permitted) = if ctx.investigation {
+        mcp::spec_list(tools::investigation_catalog(ctx, true))
+    } else {
+        scoped_tools(
+            &ctx.scope,
+            mcp::subagent_mcp_tool_list(ctx.web_access, req.can_edit),
+        )
+    };
     let wanted = permitted.clone();
     let pooled = take_warm_worker(&mut *WORKER_POOL.lock().await, &wanted);
     scope::check(app, ctx)?;
@@ -1004,10 +1025,10 @@ pub(super) fn run_worker<'a>(
     };
     client.mcp.set_active(Some(active_run)).await;
 
-    let instructions = format!(
-        "{}\n\n{BASE_BRIDGE_RULES}",
-        super::subagents::worker_instructions(ctx, req)
-    );
+    let bridge = if ctx.investigation {
+        "Only use tools from the scratch MCP server, prefixed mcp_scratch_."
+    } else { BASE_BRIDGE_RULES };
+    let instructions = format!("{}\n\n{bridge}", super::subagents::worker_instructions(ctx, req));
     scope::check(app, ctx)?;
     let ensured = client.ensure_session(None, true, &instructions).await?;
     if let Some(raw_model) = req.model.as_deref() {
@@ -1198,6 +1219,8 @@ mod tests {
             note_title: "Draft".into(),
             selection: None,
             read_only: false,
+            investigation: false,
+            citation_review: false,
             permission_mode: PermissionMode::Ask,
             computer_access: false,
             web_access: false,

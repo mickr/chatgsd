@@ -1,5 +1,6 @@
 pub mod antigravity;
 mod bridge;
+pub mod capture;
 pub mod codex;
 mod compaction;
 mod computer;
@@ -45,14 +46,19 @@ pub enum PermissionMode {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct RunContext {
     pub scope: scope::WorkspaceProfile,
     pub run_id: String,
     pub note_id: String,
     pub note_title: String,
     pub selection: Option<String>,
-    /// Background writing suggestions can only read the current document.
+    /// Ephemeral turn with no chat history, native shell, or document edits.
     pub read_only: bool,
+    /// User-initiated investigation with scoped source reads and a JSON reply.
+    pub investigation: bool,
+    /// An independent investigation confined to the supplied evidence.
+    pub citation_review: bool,
     /// Harness permission mode for interactive turns; forced to `ReadOnly` on check-ins.
     pub permission_mode: PermissionMode,
     pub computer_access: bool,
@@ -186,6 +192,10 @@ pub struct StartRunRequest {
     #[serde(default)]
     read_only: bool,
     #[serde(default)]
+    investigation: bool,
+    #[serde(default)]
+    citation_review: bool,
+    #[serde(default)]
     permission_mode: PermissionMode,
     #[serde(default)]
     computer_access: bool,
@@ -198,6 +208,28 @@ pub struct StartRunRequest {
     #[serde(default)]
     fast_editor_model: Option<String>,
     context: RequestContext,
+}
+impl StartRunRequest {
+    fn restrict_investigation(mut self) -> Self {
+        if self.citation_review {
+            self.investigation = true;
+            self.web_access = false;
+            self.research_model = None;
+            self.research_brief = None;
+            self.context.note_title.clear();
+            self.context.selection = None;
+            self.ui_guide.clear();
+        }
+        if self.investigation {
+            self.read_only = true;
+            self.permission_mode = PermissionMode::ReadOnly;
+            self.session_id = None;
+            self.computer_access = false;
+            self.fast_editor_model = None;
+            self.skill = None;
+        }
+        self
+    }
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -370,6 +402,7 @@ pub async fn agent_start_run(
     request: StartRunRequest,
     state: State<'_, AgentState>,
 ) -> Result<StartRunResponse, String> {
+    let request = request.restrict_investigation();
     if request.prompt.trim().is_empty() {
         return Err("Enter a message first".into());
     }
@@ -409,6 +442,8 @@ pub async fn agent_start_run(
         note_title: request.context.note_title,
         selection: request.context.selection,
         read_only: request.read_only,
+        investigation: request.investigation,
+        citation_review: request.citation_review,
         permission_mode,
         computer_access: scope.computer && request.computer_access && !request.read_only && provider != Provider::EngineRoom,
         web_access: scope.research && request.web_access,
@@ -587,6 +622,44 @@ mod tests {
         assert_eq!(provider_for(Some("agy:gemini-3-pro")), Provider::Antigravity);
         assert_eq!(provider_for(Some("gpt-5.5")), Provider::Codex);
         assert_eq!(provider_for(None), Provider::Codex);
+    }
+
+    #[test]
+    fn investigation_cannot_inherit_chat_permissions_or_history() {
+        let mut wire = serde_json::json!({
+            "scopeToken": "bound", "uiGuide": "", "prompt": "Check this", "sessionId": "saved",
+            "permissionMode": "full_access", "computerAccess": true, "fastEditorModel": "er:default",
+            "skill": "author", "context": {"noteId":"one", "noteTitle":"One"}
+        });
+        let parse = |wire| serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_investigation();
+        let normal = parse(wire.clone());
+        assert!(!normal.investigation && !normal.read_only && normal.computer_access);
+        assert_eq!(normal.session_id.as_deref(), Some("saved"));
+
+        wire["investigation"] = serde_json::json!(true);
+        let run = parse(wire);
+        assert!(run.read_only && !run.computer_access);
+        assert_eq!(run.permission_mode, PermissionMode::ReadOnly);
+        assert!(run.session_id.is_none() && run.skill.is_none() && run.fast_editor_model.is_none());
+    }
+
+    #[test]
+    fn citation_review_locks_down_a_request_even_when_the_caller_omits_investigation() {
+        let wire = serde_json::json!({
+            "scopeToken": "bound", "uiGuide": "custom", "prompt": "Check this", "sessionId": "saved",
+            "permissionMode": "full_access", "computerAccess": true, "fastEditorModel": "er:default",
+            "webAccess": true, "researchModel": "research", "researchBrief": "custom", "skill": "author",
+            "citationReview": true, "model": "chosen", "context": {"noteId":"one", "noteTitle":"One", "selection":"private"}
+        });
+        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_investigation();
+        assert!(run.citation_review && run.investigation && run.read_only);
+        assert_eq!(run.permission_mode, PermissionMode::ReadOnly);
+        assert!(!run.web_access && !run.computer_access);
+        assert!(run.session_id.is_none() && run.skill.is_none() && run.fast_editor_model.is_none());
+        assert!(run.research_model.is_none() && run.research_brief.is_none());
+        assert!(run.ui_guide.is_empty() && run.context.note_title.is_empty() && run.context.selection.is_none());
+        assert_eq!(run.model.as_deref(), Some("chosen"));
+        assert_eq!(run.context.note_id, "one");
     }
 
     #[test]

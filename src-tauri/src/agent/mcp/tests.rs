@@ -397,6 +397,32 @@ impl Asker for Person {
 }
 
 #[tokio::test]
+async fn investigation_dispatches_a_read_and_observes_permission_changes() {
+    let fixture = serve();
+    fixture.fixture.lock().unwrap().valid.push("fixture-token".into());
+    let (home, id) = Home::with_server(&format!("{}/mcp", fixture.base), true).await;
+    store::update(&home.0, |store| {
+        store.credentials.entry(id.clone()).or_default().token = Some("fixture-token".into());
+        Ok(())
+    }).await.unwrap();
+    let state = McpState::default();
+    connect_in(&state, &home.0, &id).await.unwrap();
+    let server = investigation_admission(&home.0, "fixture-tracker", "search_issues").await.map_err(|error| error.text).unwrap();
+    let result = invoke(&state, &home.0, &server, "search_issues", &json!({"text":"launch plan"})).await.unwrap();
+    assert_eq!(text(&result), "\"search_issues\" saw \"launch plan\"");
+
+    store::update(&home.0, |store| {
+        let server = store.server_mut(&id)?;
+        server.policies.insert("search_issues".into(), Policy::Ask);
+        server.policies.insert("create_issue".into(), Policy::Allow);
+        Ok(())
+    }).await.unwrap();
+    for name in ["search_issues", "create_issue"] {
+        assert!(investigation_admission(&home.0, "fixture-tracker", name).await.is_err());
+    }
+}
+
+#[tokio::test]
 async fn always_allow_on_the_first_of_a_burst_lets_the_queued_calls_run_without_asking() {
     let fixture = serve();
     fixture.fixture.lock().unwrap().valid.push("pasted-token".into());

@@ -89,19 +89,32 @@ pub fn emit(app: &tauri::AppHandle, run_id: &str, event: AgentEvent) {
     let seq = NEXT_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
     let _ = app.emit("agent:event", EventEnvelope { run_id, seq, event });
 }
-// ChatGSD's own reads of notes and projects: the panel only needs a glimpse.
-const NOTE_TOOLS: [&str; 10] = [
-    "read_document", "read_notes", "find_in_note", "search_notes", "list_notes", "note_links", "list_projects", "search_projects",
-    "semantic_search", "resolve_reference",
-];
-
 /// What the panel keeps of a tool's result. A long one keeps its opening and its
 /// end, where research lists the pages it opened. Work outside the notes (a
 /// connected service, a command, an engine's own tools) keeps enough for the
 /// panel to check what the agent quotes from it, a whole source file or meeting
 /// summary included.
 pub fn recorded_output(tool: &str, text: &str) -> String {
-    let (head, tail) = if NOTE_TOOLS.contains(&tool) { (1_500, 1_000) } else { (18_000, 12_000) };
+    if super::tools::note_read(tool) {
+        return excerpt(text, 1_500, 1_000);
+    }
+    source_excerpt(text)
+}
+
+pub(super) fn run_output(ctx: &super::RunContext, tool: &str, text: &str) -> String {
+    if ctx.investigation {
+        // Reads are already paged. A second cut can remove evidence the model saw.
+        text.to_owned()
+    } else {
+        recorded_output(tool, text)
+    }
+}
+
+fn source_excerpt(text: &str) -> String {
+    excerpt(text, 18_000, 12_000)
+}
+
+fn excerpt(text: &str, head: usize, tail: usize) -> String {
     let count = text.chars().count();
     if count <= head + tail {
         return text.to_owned();
@@ -120,6 +133,17 @@ pub fn canonical_tool_name(raw: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn investigation_keeps_the_end_of_a_full_read() {
+        let ctx = crate::agent::RunContext {
+            investigation: true,
+            read_only: true,
+            ..Default::default()
+        };
+        let note = format!("{}\nAn exception applies.", "a".repeat(33_000));
+        assert_eq!(super::run_output(&ctx, "read_notes", &note), note);
+    }
+
     #[test]
     fn outside_work_keeps_enough_to_check_quotes_and_note_reads_keep_a_glimpse() {
         let meeting = "Decision: ship the clone.\n".repeat(600);

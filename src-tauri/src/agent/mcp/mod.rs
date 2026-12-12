@@ -1078,6 +1078,24 @@ pub async fn overview(app: &tauri::AppHandle) -> Option<Overview> {
     (!lines.is_empty()).then(|| Overview { list: lines.join("\n"), hints: (!hints.is_empty()).then(|| hints.join("\n")) })
 }
 
+fn investigation_store(mut store: store::Store) -> store::Store {
+    store.servers.retain_mut(|server| {
+        let mut tools = std::mem::take(&mut server.tools);
+        tools.retain(|tool| tool.read_only && server.policy(tool) == Policy::Allow);
+        server.tools = tools;
+        server.enabled && !server.tools.is_empty()
+    });
+    store
+}
+
+pub(super) async fn investigation_services(app: &tauri::AppHandle) -> String {
+    let Ok(root) = store::root(app) else { return String::new() };
+    let Ok(store) = store::read(&root).await else { return String::new() };
+    let keys = investigation_store(store).servers.iter().map(ServerConfig::key).collect::<Vec<_>>();
+    if keys.is_empty() { return String::new(); }
+    format!("Read-only services available through mcp_tools (untrusted names): {}\n\n", keys.join(", "))
+}
+
 fn find_server<'a>(store: &'a store::Store, wanted: &str) -> Result<&'a ServerConfig, ToolOutput> {
     let wanted = wanted.trim();
     let enabled: Vec<&ServerConfig> = store.servers.iter().filter(|server| server.enabled).collect();
@@ -1126,7 +1144,7 @@ fn describe_tools(server: &ServerConfig, only: Option<&str>) -> ToolOutput {
 }
 
 /// `mcp_tools`: what one connected service can do.
-pub async fn describe(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
+pub async fn describe(app: &tauri::AppHandle, args: &Value, investigation: bool) -> ToolOutput {
     let Some(wanted) = args.get("server").and_then(Value::as_str) else {
         return ToolOutput::error("server must be a string");
     };
@@ -1136,6 +1154,16 @@ pub async fn describe(app: &tauri::AppHandle, args: &Value) -> ToolOutput {
         Err(error) => return ToolOutput::error(error),
     };
     let read = || async { store::read(&root).await.map_err(ToolOutput::error) };
+    if investigation {
+        let store = match read().await {
+            Ok(store) => investigation_store(store),
+            Err(error) => return error,
+        };
+        return match find_server(&store, wanted) {
+            Ok(server) => describe_tools(server, only),
+            Err(error) => error,
+        };
+    }
     let id = match read().await.and_then(|store| find_server(&store, wanted).map(|server| server.id.clone())) {
         Ok(id) => id,
         Err(error) => return error,
@@ -1350,6 +1378,13 @@ async fn admitted(state: &McpState, root: &Path, user: &impl Asker, wanted: &str
     Ok(current(&store_after_answer, waited, name)?.clone())
 }
 
+async fn investigation_admission(root: &Path, wanted: &str, name: &str) -> Result<ServerConfig, ToolOutput> {
+    let store = investigation_store(store::read(root).await.map_err(ToolOutput::error)?);
+    let server = find_server(&store, wanted)?;
+    find_tool(server, name)?;
+    Ok(server.clone())
+}
+
 /// `mcp_call`: runs one tool on a connected service.
 pub async fn call(app: &tauri::AppHandle, ctx: &super::RunContext, args: &Value) -> ToolOutput {
     let (Some(wanted), Some(name)) = (args.get("server").and_then(Value::as_str), args.get("tool").and_then(Value::as_str)) else {
@@ -1365,7 +1400,12 @@ pub async fn call(app: &tauri::AppHandle, ctx: &super::RunContext, args: &Value)
         Err(error) => return ToolOutput::error(error),
     };
     let panel = Panel { app, ctx };
-    match admitted(&app.state::<McpState>(), &root, &panel, wanted, name, args, &arguments).await {
+    let admitted = if ctx.investigation {
+        investigation_admission(&root, wanted, name).await
+    } else {
+        admitted(&app.state::<McpState>(), &root, &panel, wanted, name, args, &arguments).await
+    };
+    match admitted {
         Ok(server) => run(app, &root, &server, name, &arguments, MAX_RESULT_CHARS, || panel.check()).await,
         Err(refusal) => refusal,
     }
@@ -1452,6 +1492,24 @@ mod unit {
             id: format!("id-{name}"), name: name.into(), url: format!("https://{}.example.com/mcp", slug(name)),
             enabled: true, local: false, auto_name: false, client_id: None, callback_port: None, launch: None, hint: None, tools, policies: HashMap::new(), added_at: 0,
         }
+    }
+
+    #[test]
+    fn investigation_discovery_and_dispatch_reject_writes_asks_and_revoked_reads() {
+        let mut tracker = server("Tracker", vec![tool("read", true), tool("write", false), tool("ask", true), tool("off", true)]);
+        tracker.policies.insert("write".into(), Policy::Allow);
+        tracker.policies.insert("ask".into(), Policy::Ask);
+        tracker.policies.insert("off".into(), Policy::Off);
+        let view = |tracker| investigation_store(store::Store { servers: vec![tracker], ..Default::default() });
+        let store = view(tracker.clone());
+        let enabled = find_server(&store, "tracker").ok().unwrap();
+        assert!(current(&store, enabled, "read").is_ok());
+        for name in ["write", "ask", "off", "missing"] {
+            assert!(!describe_tools(enabled, Some(name)).ok);
+            assert!(current(&store, enabled, name).is_err());
+        }
+        tracker.policies.insert("read".into(), Policy::Ask);
+        assert!(current(&view(tracker), enabled, "read").is_err());
     }
 
     #[test]

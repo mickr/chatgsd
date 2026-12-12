@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use url::Url;
 use super::{account, dynamic_tool, other, turn_result, transport::Server};
-use super::super::{events::{self, AgentEvent}, profile, prompt, scope, skills, tools::{scope_allows, ToolOutput}, web, AgentError, RunContext};
+use super::super::{events::{self, AgentEvent}, profile, prompt, scope, skills, tools::{scope_allows, web_fetch_spec, ToolOutput}, web, AgentError, RunContext};
 
 const MAX_SITES: usize = 6;
 const MAX_STEPS: usize = 80;
@@ -43,7 +43,7 @@ pub(in crate::agent) struct Research {
 impl Research {
     /// Runs one `research` call. `model` is a Codex model, or `None` for the account's default.
     pub async fn ask(&mut self, app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call_id: &str, args: &Value) -> Result<ToolOutput, AgentError> {
-        if ctx.read_only && self.asked {
+        if ctx.read_only && !ctx.investigation && self.asked {
             return Ok(ToolOutput::error("Background writing help permits one focused research request."));
         }
         self.asked = true;
@@ -123,13 +123,17 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
     let mut server = Server::acquire(app, false).await.map_err(other)?;
     if account::read_cached(&mut server).await.map_err(other)?.is_none() { return Err(super::auth("Sign in with ChatGPT to research")); }
     scope::check(app, ctx).map_err(other)?;
-    let fetch = dynamic_tool("web_fetch", "Read a public web page as markdown. Pass url and nullable 1-based start_line/end_line (at most 400 lines) for long pages.", json!({"type":"object","properties":{"url":{"type":"string"},"start_line":{"type":["integer","null"]},"end_line":{"type":["integer","null"]}},"required":["url","start_line","end_line"],"additionalProperties":false}));
+    let spec = web_fetch_spec();
+    let fetch = dynamic_tool(spec.name, spec.description, spec.parameters);
     let started = server.rpc("thread/start", json!({"model":model,"cwd":server.cwd,"ephemeral":true,"sandbox":"read-only","approvalPolicy":"on-request","environments":[],"baseInstructions":prompt::research_instructions(ctx.research_brief.as_deref()),"config":{"web_search":"live"},"dynamicTools":[fetch]})).await.map_err(other)?;
     let thread = started["thread"]["id"].as_str().ok_or_else(|| other("Codex returned no research thread ID"))?.to_owned();
-    let question = if ctx.read_only {
+    let companion = ctx.read_only && !ctx.investigation;
+    let question = if ctx.investigation {
+        format!("{question}\n\nOpen primary sources with web_fetch. Include exact supporting excerpts and URLs, conflicting evidence and gaps. Do not discover skills.")
+    } else if companion {
         format!("{question}\n\nThis is a focused background writing check. Use at most six search/page-read steps. Open the primary pages with web_fetch before relying on them. Return a short report with source URLs, what each establishes, and what remains uncertain. Do not discover skills.")
     } else { question.to_owned() };
-    let question = format!("{}{question}", profile::context(app, &ctx.scope).await);
+    let question = if ctx.investigation { question } else { format!("{}{question}", profile::context(app, &ctx.scope).await) };
     scope::check(app, ctx).map_err(other)?;
     let started = server.rpc("turn/start", json!({"threadId":thread,"input":[{"type":"text","text":question,"text_elements":[]}],"sandboxPolicy":{"type":"readOnly","networkAccess":false},"approvalPolicy":"on-request"})).await.map_err(other)?;
     let turn = started["turn"]["id"].as_str().ok_or_else(|| other("Codex returned no research turn ID"))?.to_owned();
@@ -137,12 +141,12 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
     let mut sites = Vec::new();
     let mut report = String::new();
     let mut sources = Vec::new();
-    let limit = step_limit(ctx.read_only);
+    let limit = step_limit(companion);
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     let mut steps = 0;
     let mut calls = std::collections::HashSet::new();
     loop {
-        let message = if ctx.read_only {
+        let message = if companion {
             tokio::time::timeout_at(deadline, server.next()).await
                 .map_err(|_| other("The background evidence check reached its time limit."))?
                 .map_err(other)?
@@ -170,7 +174,8 @@ async fn run(app: &tauri::AppHandle, ctx: &RunContext, model: Option<&str>, call
                     record_source(&mut sources, requested);
                 }
             }
-            events::emit(app, &ctx.run_id, AgentEvent::ToolResult { call_id: event_id, ok: result.ok, output: result.text.chars().take(2000).collect() });
+            let output = if ctx.investigation { events::run_output(ctx, "web_fetch", &result.text) } else { result.text.chars().take(2000).collect() };
+            events::emit(app, &ctx.run_id, AgentEvent::ToolResult { call_id: event_id, ok: result.ok, output });
             server.send(json!({"id":message["id"],"result":{"success":result.ok,"contentItems":[{"type":"inputText","text":result.text}]}})).await.map_err(other)?;
             continue;
         }
