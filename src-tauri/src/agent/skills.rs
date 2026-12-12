@@ -1613,6 +1613,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn research_journal_is_an_optional_instruction_only_skill() {
+        let store = Store::new();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/research-journal/SKILL.md");
+        let found = local_offers(path.to_owned()).await.unwrap();
+        let offer = &found.offers[0];
+        assert_eq!(offer.name, "research-journal");
+        assert!(offer.files.is_empty());
+        install_in(&store.0, &offer.content, None, &[]).await.unwrap();
+        assert!(list_in(&store.0).await.unwrap()[0].enabled);
+        assert!(read_in(&store.0, &offer.name, None).await.unwrap().ends_with(&offer.content));
+        set_enabled_in(&store.0, &offer.name, false).await.unwrap();
+        assert!(read_in(&store.0, &offer.name, None).await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_saved_skill_can_be_turned_off_replaced_and_removed() {
         let store = Store::new();
         assert!(list_in(&store.0).await.unwrap().is_empty());

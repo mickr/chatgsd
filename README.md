@@ -97,6 +97,12 @@ Enabled skills are exposed through Codex's native skill discovery. ChatGSD keeps
 installation and enablement under your control; disabled skills are excluded,
 and skill scripts and dependency installers are not executed.
 
+For an optional offline research journal, open **Settings → Skills**, choose
+the Mac file option, select [SKILL.md](docs/research-journal/SKILL.md), review
+the instructions and save. Try “Capture: Two buyers asked for an export.”
+The agent drafts Markdown in chat. Ask it to append the entry to save it.
+Switch the skill off in Skills to stop discovery. Existing entries stay put.
+
 Scratch keeps document editing on its direct TipTap transaction tools. The agent
 has a separate caret that follows its work while your selection stays yours.
 Edits land immediately, with a subtle highlight on the agent's current edit,
