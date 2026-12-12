@@ -1074,7 +1074,7 @@ export function AgentProvider({
     // Asking to trace the argument, correcting a trace, or mapping from chat opens the map.
     const firstStep = prepared.offer.trace.length ? tracePlaybackOrder(prepared.offer.trace)[0] ?? 0 : 0;
     const autoOpen = prepared.requested === "question" || prepared.requested === "realign" ||
-      prepared.requested === "outcome" || prepared.requested === "chat";
+      prepared.requested === "outcome" || prepared.requested === "challenge" || prepared.requested === "chat";
     setArgumentMapView(prepared.offer.trace.length && autoOpen
       ? { id, active: firstStep, playing: true } : null);
     setWritingOfferDraft(prepared.offer.kind === "rewrite" ? prepared.offer.replacement : "");
@@ -1463,7 +1463,7 @@ export function AgentProvider({
           if (key != null && run.thoughtReview && !run.thoughtReview.memory.entries.some(item =>
             item.key === key && item.kind === "thought" && item.status === "waiting"))
             throw new Error("Choose a waiting thought from this note’s current memory.");
-          const fallbackLedger = run.suggestion?.ledger
+          const fallbackLedger = run.suggestion?.requested === "challenge" ? [] : run.suggestion?.ledger
             ?? provenanceLedger(conversationsRef.current[run.noteId]?.items ?? [], String(args.quote ?? ""));
           const requested = run.suggestion
             ? run.suggestion.requested
@@ -1478,6 +1478,8 @@ export function AgentProvider({
           );
           if (!run.suggestion && !prepared.requested && isConvergentTrace(prepared.offer.trace))
             prepared.requested = "chat";
+          if (requested === "challenge" && !run.suggestion?.web && prepared.offer.sources.length)
+            throw new Error("Web access is off. Return reasoning only, without sources.");
           run.offer = prepared;
           if (run.thoughtReview && typeof key === "string") run.returnedThought = key;
           await agent.toolRespond(request.requestId, true, `Writing offer prepared with id ${request.runId}. It will appear when this response finishes${run.suggestion ? "" : ` (or compose it in a spec block with WritingSuggestion id "${request.runId}" or TraceStep/TraceOutcome offerId "${request.runId}")`}. No document changes were made. Finish now; do not repeat the card in prose.`);
@@ -2823,18 +2825,22 @@ export function AgentProvider({
         read_as: previous.offer.question ?? "",
       });
     }
-    prepareCompanionMessage();
-    const version = ++reviewVersion.current;
-    explicitWritingRequest.current = version;
     const session = editor.storage.scratchDocument.session;
     const doc = editor.state.doc;
     const effectiveFocus = focus ?? (checkedStep ? (previous?.trace[step!] ?? previous?.source ?? null) : null);
-    const highlight = effectiveFocus && effectiveFocus.from < effectiveFocus.to && effectiveFocus.to <= doc.content.size
+    const highlight = effectiveFocus && effectiveFocus.from >= 0 && effectiveFocus.from < effectiveFocus.to && effectiveFocus.to <= doc.content.size
       ? doc.textBetween(effectiveFocus.from, Math.min(effectiveFocus.to, effectiveFocus.from + 4000), "\n").trim() : "";
     if (kind === "outcome" && !highlight) return;
+    if (kind === "challenge" && (!focus || !highlight || focus.to - focus.from > 4000)) {
+      toast.error("Select a claim of up to 4,000 characters to challenge.");
+      return;
+    }
+    prepareCompanionMessage();
+    const version = ++reviewVersion.current;
+    explicitWritingRequest.current = version;
     const wholeNote = whole && !highlight;
-    const { passage } = writingPassage(editor, wholeNote, highlight ? effectiveFocus!.to : undefined);
-    const offerKind = answering || kind === "compare" ? "rewrite" : kind === "readback" || kind === "outcome" ? "question" : kind;
+    const passage = kind === "challenge" ? highlight : writingPassage(editor, wholeNote, highlight ? effectiveFocus!.to : undefined).passage;
+    const offerKind = kind === "challenge" ? "evidence" : answering || kind === "compare" ? "rewrite" : kind === "readback" || kind === "outcome" ? "question" : kind;
     // Companion offers and traces draw on what this conversation already answered, researched, or edited.
     const latestItems = (currentNote && conversationsRef.current[currentNote.id]?.items) ?? conversation.items;
     const requiredIds = kind === "realign" && previous
@@ -2843,9 +2849,10 @@ export function AgentProvider({
     const ledgerFocus = kind === "outcome" || checkedStep ? (highlight || checkedStep?.quote || passage)
       : kind === "realign" ? (previous?.outcome?.text ?? previous?.offer.quote ?? passage)
       : passage;
-    const builtLedger = provenanceLedger(latestItems, ledgerFocus, requiredIds);
+    const builtLedger = kind === "challenge" ? [] : provenanceLedger(latestItems, ledgerFocus, requiredIds);
     const ledger = builtLedger.length ? builtLedger : (kind === "realign" ? previous?.ledger : undefined);
     const requests = {
+      challenge: "Challenge only the selected claim. Quote it exactly in the offer and a tensions trace step. Give the strongest counterargument, weakest assumption and one observation that would change the conclusion. For market claims consider substitutes and willingness to pay. " + (webAccess ? "Separate reasoning from facts from pages opened this run. State exactly what each conflicting source contradicts." : "Reasoning only. No research or citations. Return sources: []."),
       compare: "Propose two genuinely different ways to write the same passage. Provide both replacement and alternative so I can read each in context. Preserve my intent.",
       readback: "Speak as the intended reader. In explanation give the one-sentence takeaway you actually got. Quote the passage that led you there and ask whether that is what I meant.",
       rewrite: "Show me a better version of one rough sentence or passage in my voice. Propose it without applying it.",
@@ -2866,7 +2873,7 @@ export function AgentProvider({
     setAssessingWriting(true);
     try {
       const route: agent.ModelRoute =
-        codexReady && companionProvider === "chatgpt"
+        kind !== "challenge" && codexReady && companionProvider === "chatgpt"
           ? (
               await agent.classifyInlineContext({
                 title: editor.storage.scratchDocument.title.slice(0, 500),
@@ -2882,7 +2889,7 @@ export function AgentProvider({
               })
             ).route
           : "deep";
-      if (version !== reviewVersion.current || editor.isDestroyed || editor.storage.scratchDocument.session !== session) return;
+      if (version !== reviewVersion.current || editor.isDestroyed || editor.storage.scratchDocument.session !== session || (kind === "challenge" && editor.state.doc !== doc)) return;
       setWritingSuggestion(null);
       setWritingOffer(null);
       await send([
@@ -2893,10 +2900,10 @@ export function AgentProvider({
           ...(ledger?.length ? { ledger: ledger.map(({ itemId: _itemId, ...entry }) => entry) } : {}), ...(answering && previous ? { earlierQuestion: previous.offer.question, quote: previous.offer.quote, answer } : {}),
           ...(corrected && previous ? { earlierOffer: { kind: previous.offer.kind, quote: previous.offer.quote, explanation: previous.offer.explanation,
             question: previous.offer.question, trace: previous.offer.trace }, correctedStep: step! + 1, correction: answer } : {}) }),
-      ].join("\n\n"), false, "companion", { checkIn: true, route, research: kind === "evidence",
+      ].join("\n\n"), false, "companion", { checkIn: true, route, research: kind === "evidence" || (kind === "challenge" && webAccess),
         requested: kind === "realign" || kind === "outcome" ? kind : answering ? "rewrite" : kind,
         ...(ledger?.length ? { ledger } : {}),
-        ...(kind === "outcome" ? { outcome: { ...effectiveFocus!, text: highlight } } : {}) });
+        ...(kind === "outcome" || kind === "challenge" ? { outcome: { ...effectiveFocus!, text: highlight } } : {}) });
     } catch (error) {
       if (version === reviewVersion.current) toast.error(`Couldn't prepare that suggestion: ${agent.errorMessage(error)}`);
     } finally {

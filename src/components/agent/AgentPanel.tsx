@@ -132,6 +132,7 @@ const SELECTION_ACTIONS: ActionDefinition[] = [
   { label: "Tighten", title: "Tighten it against the rest of the note", icon: FoldIcon, kind: "tighten", doing: "Tightening" },
   { label: "Ask me questions", title: "Ask me questions, then improve it", icon: HelpCircleIcon, kind: "interview", doing: "Thinking of questions" },
   { label: "Check claim", title: "Check a claim", icon: SearchIcon, kind: "evidence", doing: "Checking the claim" },
+  { label: "Challenge", title: "Challenge this claim", icon: HelpCircleIcon, kind: "challenge", doing: "Challenging the claim" },
   { label: "Read back", title: "Read it back as your reader", icon: EyeIcon, kind: "readback", doing: "Reading as your reader" },
 ];
 /** How long a reply may pause before the panel shows the agent working instead of a caret. */
@@ -736,6 +737,20 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
     return null;
   }, [conversation.items]);
   const offer = agent.writingOffer;
+  useEffect(() => {
+    if (!visible || contextOpen || offer?.prepared.requested !== "challenge") return;
+    // Selection actions can leave keyboard focus in the note or on the WebView body.
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      const target = event.target;
+      if (target !== document.body && !(target instanceof Element && target.closest(".ProseMirror, .agent-panel button"))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      agent.dismissWritingSuggestion();
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [visible, contextOpen, offer, agent.dismissWritingSuggestion]);
   const offerControls: WritingOfferControls | null = offer ? {
     id: offer.id, offer: offer.prepared, stale: offer.stale,
     busy: writerRun || agent.companionRequested || sending || waiting || !!reason,
@@ -1288,6 +1303,10 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
+                  if (offer?.prepared.requested === "challenge") {
+                    agent.dismissWritingSuggestion();
+                    return;
+                  }
                   clearSelection();
                   agent.editor?.commands.focus();
                 } else if (

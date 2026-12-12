@@ -484,7 +484,7 @@ function OfferView(controls: WritingOfferControls) {
   };
   const revealed = useProposalReveal(offer.kind === "rewrite" ? draft : "", editing);
   const unavailable = stale || busy;
-  const title = prepared.requested === "outcome" ? "How we got here"
+  const title = prepared.requested === "challenge" ? "Challenge" : prepared.requested === "outcome" ? "How we got here"
     : prepared.requested === "readback" ? "What I took from this passage"
     : offer.alternative ? "Two ways to say it" : TITLES[offer.kind];
   const showLabel = offer.kind === "move" ? "Preview move" : "Show passage";
@@ -509,7 +509,7 @@ function OfferView(controls: WritingOfferControls) {
     onMouseEnter={() => look?.(true)} onMouseLeave={() => look?.(false)}
     onFocus={() => look?.(true)}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) look?.(false); }}>
-    <header><span className="writing-offer-kind">{offer.kind === "move" ? "Structure" : offer.kind === "rewrite" ? "A version to try" : offer.kind === "question" ? "One question" : "Source check"}</span>
+    <header><span className="writing-offer-kind">{offer.kind === "move" ? "Structure" : offer.kind === "rewrite" ? "A version to try" : offer.kind === "question" ? "One question" : offer.sources.length ? "Source check" : "Reasoning only"}</span>
       <h4>{title}</h4></header>
     <p className="writing-offer-explanation">{offer.explanation}</p>
     {offer.kind === "rewrite" && <>
@@ -558,7 +558,7 @@ function OfferView(controls: WritingOfferControls) {
     </form>}
     {offer.kind === "evidence" && <>
       {passage}
-      <ul className="writing-offer-sources" aria-label="Sources for this passage">
+      {offer.sources.length > 0 && <ul className="writing-offer-sources" aria-label="Sources for this passage">
         {offer.sources.slice(0, 3).map((source, index) => {
           const url = safeSourceUrl(source.url);
           return <li key={`${source.url}:${index}`}>
@@ -566,7 +566,7 @@ function OfferView(controls: WritingOfferControls) {
             <p>{source.excerpt}</p>
           </li>;
         })}
-      </ul>
+      </ul>}
     </>}
     {offer.kind === "move" && <>
       <div className="writing-offer-move" aria-label="Proposed paragraph order">

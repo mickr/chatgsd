@@ -233,6 +233,18 @@ it("lets a trace step cite the conversation ledger, but only with that entry's o
   expect(() => prepareWritingOffer(editor, { ...traced, trace: [{ ...traced.trace[0], quote: "opened in 1950" }] }, "outcome", ledger)).toThrow();
 });
 
+it("rejects ambiguous, unrelated and ungrounded challenges", () => {
+  const quote = "A rough sentence.";
+  const focus = { from: 1, to: quote.length + 1, text: quote };
+  const evidence = { ...rewrite(quote), kind: "evidence", replacement: null, sources: [],
+    trace: [{ quote, reading: "An assumption.", sure: false, role: "tensions" }] };
+  const editor = open(`<p>${quote}</p><p>Unrelated.</p>`);
+  expect(() => prepareWritingOffer(open(`<p>${quote}</p><p>${quote}</p>`), evidence, "challenge", [], focus)).toThrow();
+  expect(() => prepareWritingOffer(editor, evidence, "challenge", [], {from: 20, to: 30, text: "Unrelated."})).toThrow();
+  expect(() => prepareWritingOffer(editor, {...evidence, trace: []}, "challenge", [], focus)).toThrow();
+  expect(writingOfferChatText(prepareWritingOffer(editor, evidence, "challenge", [], focus))).not.toContain("Sources:");
+});
+
 it("ends an outcome trace on the whole highlight while it still holds the text it was asked about", () => {
   const editor = open("<p>First point.</p><p>Second point, the one I mean.</p>");
   const block = { from: 0, to: editor.state.doc.content.size };

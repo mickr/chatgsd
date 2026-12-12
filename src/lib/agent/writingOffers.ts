@@ -47,7 +47,7 @@ export type WritingOffer = OfferBase & (
 /** realign: the writer corrected one step of a trace and asked the agent to think again.
  * outcome: the writer highlighted a passage to work back from to how it got there.
  * chat: the main conversation drew or updated an argument map directly. */
-export type WritingRequest = WritingOffer["kind"] | "compare" | "readback" | "realign" | "outcome" | "chat";
+export type WritingRequest = WritingOffer["kind"] | "compare" | "readback" | "realign" | "outcome" | "chat" | "challenge";
 export interface WritingRange { from: number; to: number }
 export interface PreparedWritingOffer {
   offer: WritingOffer;
@@ -237,7 +237,7 @@ function parseTraceView(candidate: unknown, traceLength: number): Spec | null {
   return spec;
 }
 
-function parseOffer(args: unknown): WritingOffer {
+function parseOffer(args: unknown, requested?: WritingRequest): WritingOffer {
   // Suggested answers and custom views are optional: most offers have none.
   const input = object(args, OFFER_FIELDS, "The writing offer", ["options", "alternative", "view"]);
   const suggested = input.options ?? [];
@@ -279,7 +279,7 @@ function parseOffer(args: unknown): WritingOffer {
   });
   const view = parseTraceView(input.view, trace.length);
   if (!Array.isArray(input.sources) || input.sources.length > 3 ||
-      (kind === "evidence" ? !input.sources.length : input.sources.length))
+      (kind === "evidence" ? !input.sources.length && requested !== "challenge" : input.sources.length))
     throw new Error("An evidence offer needs one to three sources; other offers cannot include sources.");
   const sources = input.sources.map(value => {
     const source = object(value, ["title", "url", "excerpt"], "A source");
@@ -481,12 +481,16 @@ function prepareIn(doc: ProseMirrorNode, editor: Editor, args: unknown, requeste
   relocate?: StepRelocation): PreparedWritingOffer {
   const scope = editor.storage.scratchDocument;
   if (editor.isDestroyed || !scope?.noteId) throw new Error("Open a note before reviewing a writing offer.");
-  const offer = parseOffer(args);
+  const offer = parseOffer(args, requested);
   if (requested === "compare" && (offer.kind !== "rewrite" || !offer.alternative || offer.replacement === offer.quote))
     throw new Error("The writer requested two distinct rewrites. Provide both replacement and alternative for this passage.");
   if (requested === "readback" && offer.kind !== "question")
     throw new Error("Give the reader’s takeaway in a question card anchored to this passage.");
   const source = locateWithMarkdownFallback(doc, offer.quote);
+  if (requested === "challenge" && (offer.kind !== "evidence" || !outcome || !outcomeRange(doc, outcome) ||
+      source.text.from < outcome.from || source.text.to > outcome.to ||
+      !offer.trace.some(step => step.role === "tensions" && !step.source && step.quote === offer.quote)))
+    throw new Error("Challenge the selected claim with a tensions step quoting that same passage.");
   let destination: WritingRange | null = null;
   if (offer.kind === "move") {
     const target = locateWithMarkdownFallback(doc, offer.destination);
@@ -629,7 +633,7 @@ export function writingOfferChatText(prepared: PreparedWritingOffer, draft?: str
       return `${index + 1}. ${entry ? `${entry.label}: ` : ""}"${step.quote}"${link}\n${role}${step.sure ? "" : "(unsure) "}${step.reading}`;
     }).join("\n")}`);
   }
-  if (offer.kind === "evidence") parts.push(`Sources:\n${offer.sources.map(source =>
+  if (offer.kind === "evidence" && offer.sources.length) parts.push(`Sources:\n${offer.sources.map(source =>
     `${source.title}\n${source.url}\n${source.excerpt}`).join("\n\n")}`);
   return parts.join("\n\n");
 }

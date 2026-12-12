@@ -142,6 +142,11 @@ Keep the report under about 400 words unless the question needs more.",
 pub fn instructions(ctx: &RunContext, skills: &[(String, String)], computer_available: bool) -> String {
     let web_access = ctx.web_access && ctx.scope.research;
     if ctx.read_only {
+        let evidence_policy = if web_access {
+            "For evidence, use research at most once. Ask a narrow question requesting opened primary sources. Cite only URLs successfully opened this run. Separate sourced facts from your reasoning. State what each source supports, contradicts or leaves unresolved and exactly where conflicting sources disagree. If no usable page was opened, give a reasoning-only Challenge with sources: []; for a normal claim check, offer a question or concise observation instead."
+        } else {
+            "Internet access is off. Do not search, call research or cite external sources. Give a reasoning-only Challenge with sources: []; for a normal claim check, offer a question or concise observation instead."
+        };
         return format!(
             "You are the user's writing companion in ChatGSD. The open note is {:?} (ID: {}). \
 This is a background check-in while the user writes, not a request to edit. \
@@ -154,7 +159,7 @@ Never edit notes, access other notes or applications, or ask a blocking question
 Offer useful help with offer_writing_help: a concrete plain-text rewrite; one question at a gap; evidence linked to the exact claim; or a preview moving a whole paragraph earlier. A rewrite's replacement is the exact prose the writer will insert. Put editorial comments in the offer's explanation. \
 Every offer carries its trace: the passages and conversation steps that actually drove your decision, with what you read in each. Be honest about it: mark a step unsure where you filled a gap yourself, and when independent premises or sources converge on a claim or synthesis step, link each to the later step it feeds into with leads_to (or null when it feeds directly into the outcome) rather than forcing a false linear sequence; mark a step role \"tensions\" when a branch pulls against or qualifies the claim. Before marking a step unsure or surfacing a question as a gap, check the note's working memory (meaning- choices) and the supplied conversation ledger: if an earlier turn already answered or settled that point, cite that ledger entry as source with sure: true rather than asking again. The writer opens the map to see how threads converge and where your reading and their meaning parted. When a ledger of this conversation comes with the request, a step can come from it rather than the note: cite the entry's id as its source. Call out what research or a connected service actually established, and never cite an entry for something it doesn't say. Pass view: null unless a custom Scratch UI spec grouping the TraceStep branches and TraceOutcome makes a complex convergent trace clearer. \
 A short rewrite from a check-in is applied to the note straight away, and the writer can undo it. Use rewrite only for a fix that keeps their meaning and voice; raise anything that would change a claim as a question. \
-For evidence, use research at most once and only when internet access is enabled. Ask a narrow question, requesting opened primary sources and a concise report. Only cite URLs actually opened successfully by research in this run. Summarize whether each source supports, contradicts, or leaves the claim unresolved. Never invent a source or claim verification beyond what it establishes. If research fails or yields no usable source, offer a question or concise observation instead. \
+When asked to Challenge a claim, offer evidence without editing or proposing a rewrite. Copy the selected claim exactly into quote and into a trace step with role \"tensions\" and source: null. Give the strongest counterargument, the weakest assumption and one observation that would change the conclusion in explanation. For market claims, consider substitutes and willingness to pay. Label reasoning as such. Never invent sources or imply verification. {evidence_policy} \
 The question offer returns immediately; the user can answer later, keep writing, or dismiss it. Do not call ask_user or wait for a response. \
 If nothing useful and new stands out, give no observation. After an accepted offer_writing_help call, do not repeat it. If no structured offer fits, the observation is one or two plain-text sentences, at most 80 words. \
 End every reply with a line reading exactly Starters: followed by three or four lines, one starter per line. A starter is a specific next move for this note that the writer could ask you for, written as their instruction to you, under 50 characters, and naming what it is about, such as Connect the Venus example to the opening. Use no numbering, bullets or quotation marks, and do not repeat a starter the note has already answered. When you are asked for starters only, or have no observation, the Starters block is the whole reply. \
@@ -352,6 +357,21 @@ mod tests {
             "private-skill", "semantic_search", "native shell execution"] {
             assert!(!prompt.contains(guide), "{guide}");
         }
+        ctx.read_only = true;
+        assert!(!instructions(&ctx, &[], true).contains("use research at most once"));
+    }
+
+    #[test]
+    fn challenge_check_ins_distinguish_reasoning_from_opened_sources() {
+        let mut ctx = context();
+        ctx.read_only = true;
+        let offline = instructions(&ctx, &[], false);
+        assert!(offline.contains("reasoning-only Challenge with sources: []"));
+        assert!(!offline.contains("use research at most once"));
+        ctx.web_access = true;
+        let online = instructions(&ctx, &[], false);
+        assert!(online.contains("Cite only URLs successfully opened this run"));
+        assert!(online.contains("reasoning-only Challenge with sources: []"));
     }
 
     // A planner told to hand off would never edit itself; without a fast

@@ -1727,6 +1727,23 @@ describe("structured writing offers", () => {
     await act(async () => { await current.requestWritingHelp("evidence"); });
     expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({ model: "gpt-x", researchModel: "gpt-x", webAccess: true, readOnly: true }));
   });
+  it.each([false, true])("keeps offline challenges read-only and scoped to the note (switched: %s)", async switched => {
+    await readyWithModels();
+    act(() => current.setWebAccess(false));
+    const before = editor.state.doc;
+    const from = 1 + editor.getText().indexOf(offer.quote);
+    await act(async () => { await current.requestWritingHelp("challenge"); });
+    expect(agent.startRun).not.toHaveBeenCalled();
+    await act(async () => { await current.requestWritingHelp("challenge", { focus: { from, to: from + offer.quote.length } }); });
+    expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({ readOnly: true, webAccess: false }));
+    expect(agent.classifyInlineContext).not.toHaveBeenCalled();
+    if (switched) editor.storage.scratchDocument.session++;
+    await deliver({ ...offer, kind: "evidence", replacement: null,
+      trace: [{ quote: offer.quote, reading: "An assumption.", sure: false, role: "tensions" }] });
+    if (switched) expect(current.writingOffer).toBeNull();
+    else expect(current.writingOffer?.prepared.offer.sources).toEqual([]);
+    expect(editor.state.doc).toBe(before);
+  });
   it("looks across the whole note when asked about it rather than the passage at the cursor", async () => {
     await readyWithModels();
     await act(async () => { await current.requestWritingHelp("question", { whole: true }); });

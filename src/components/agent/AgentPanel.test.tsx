@@ -120,6 +120,21 @@ function nextFrame() {
   act(() => vi.advanceTimersByTime(20));
 }
 
+it.each(["composer", "document", "editor"])("dismisses a challenge from the %s without applying an edit", (focus) => {
+  const quote = "A note that must not become a quote.";
+  const prepared = prepareWritingOffer(editor, { kind: "evidence", quote, replacement: null,
+    explanation: "A reader could disagree.", question: null, destination: null, sources: [],
+    trace: [{ quote, reading: "An assumption.", sure: false, role: "tensions" }] }, "challenge", [],
+    { from: 1, to: quote.length + 1, text: quote });
+  state.agent.writingOffer = { id: "offer", prepared, stale: false };
+  openPanel();
+  expect(container.textContent).not.toContain("Source check");
+  const target = focus === "composer" ? container.querySelector("textarea")! : focus === "editor" ? editor.view.dom : document.body;
+  act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(state.agent.dismissWritingSuggestion).toHaveBeenCalledOnce();
+  expect(state.agent.acceptWritingOffer).not.toHaveBeenCalled();
+});
+
 it("shares the current proposal and stages Add to chat in the sidebar without sending", () => {
   const prepared = prepareWritingOffer(editor, { kind: "rewrite", quote: "A note that must not become a quote.",
     replacement: "An improved sentence.", explanation: "Keep the thought direct.", question: null,
@@ -679,7 +694,7 @@ it("docks a highlight on the composer and points every action at that passage, n
   // The highlight's own actions replace the general starters, with the trace leading.
   expect(container.querySelector('[aria-label="Work on the whole note"]')).toBeNull();
   const actions = [...card.querySelectorAll('[role="group"] button')];
-  expect(actions.map(item => item.getAttribute("aria-label"))).toEqual(["Trace this argument", "Tighten it against the rest of the note", "Ask me questions, then improve it", "Check a claim", "Read it back as your reader"]);
+  expect(actions.map(item => item.getAttribute("aria-label"))).toEqual(["Trace this argument", "Tighten it against the rest of the note", "Ask me questions, then improve it", "Check a claim", "Challenge this claim", "Read it back as your reader"]);
   expect(actions[0].hasAttribute("data-primary")).toBe(true);
   expect(container.querySelector("textarea")!.placeholder).toBe("Ask about this passage…");
   // Once the writer starts asking, the passage steps back to a line.
@@ -689,6 +704,8 @@ it("docks a highlight on the composer and points every action at that passage, n
   type(container.querySelector("textarea")!, "");
   act(() => button("Read back").click());
   expect(state.agent.requestWritingHelp).toHaveBeenCalledExactlyOnceWith("readback", { focus: { from: 3, to: 7 } });
+  act(() => button("Challenge").click());
+  expect(state.agent.requestWritingHelp).toHaveBeenLastCalledWith("challenge", { focus: { from: 3, to: 7 } });
   // Clearing lets go of the passage and brings the general starters back.
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="Clear selection"]')!.click());
   expect(composerBox.querySelector('[aria-label="Selected passage"]')).toBeNull();

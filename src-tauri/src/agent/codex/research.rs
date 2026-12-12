@@ -62,8 +62,17 @@ impl Research {
 /// A model-authored summary is still a claim to assess, not proof of support.
 fn validate_evidence_sources(args: &Value, opened: &[String]) -> Result<(), String> {
     if args["kind"] != "evidence" { return Ok(()); }
-    let sources = args["sources"].as_array().filter(|items| (1..=3).contains(&items.len()))
+    let sources = args["sources"].as_array().filter(|items| items.len() <= 3)
         .ok_or("Evidence needs one to three sources opened by research in this run.")?;
+    if sources.is_empty() {
+        let claim = args["quote"].as_str().filter(|quote| !quote.trim().is_empty());
+        if claim.is_some() && args["trace"].as_array().is_some_and(|steps| steps.iter().any(|step| {
+            step["role"] == "tensions" && step["source"].is_null() && step["quote"].as_str() == claim
+        })) {
+            return Ok(());
+        }
+        return Err("Only a reasoning-only Challenge can omit sources. Mark the exact claim in the note as a tensions step.".into());
+    }
     for source in sources {
         let key = source["url"].as_str().and_then(source_key)
             .ok_or("An evidence source needs a valid HTTP or HTTPS URL.")?;
@@ -224,6 +233,25 @@ mod tests {
         assert!(validate_evidence_sources(&json!({"kind":"evidence","sources":[]}), &opened).is_err());
         assert!(validate_evidence_sources(&json!({"kind":"question","sources":[]}), &[]).is_ok());
         assert!(validate_evidence_sources(&offer("https://example.com/study"), &[]).is_err(), "a fresh run has no inherited proof");
+    }
+
+    #[test]
+    fn reasoning_only_challenges_require_a_tension_at_the_claim_and_never_bypass_the_ledger() {
+        let mut offer = json!({"kind":"evidence","quote":"Buyers will pay.","sources":[],
+            "trace":[{"quote":"Buyers will pay.","source":null,"role":"tensions"}]});
+        let mut research = Research::default();
+        assert!(research.admits(&offer).is_ok());
+        for invalid in [json!({"quote":"Other claim.","role":"tensions"}),
+            json!({"quote":"Buyers will pay.","role":"supports"}),
+            json!({"quote":"Buyers will pay.","role":"tensions","source":"turn-1"})] {
+            let mut other = offer.clone();
+            other["trace"][0] = invalid;
+            assert!(research.admits(&other).is_err());
+        }
+        offer["sources"] = json!([{"url":"https://example.com/study"}]);
+        assert!(research.admits(&offer).is_err());
+        record_source(&mut research.opened, "https://example.com/study");
+        assert!(research.admits(&offer).is_ok());
     }
 
     #[test]
