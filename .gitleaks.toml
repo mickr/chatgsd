@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+# SHA-256 of the reading lens v1 tokenizer. The correction stores token IDs,
+# so the trainer and the app both pin the exact vocabulary.
+[[allowlists]]
+description = "Reading lens v1 tokenizer digest"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '^evals/reading-lens/distil/assumptions\.py$',
+  '^src-tauri/src/agent/lens_model/assumption\.json$',
+]
+regexes = ['^1856c502772b55bb5c454079dbc67eeed25f88f6f13a8ee3368c6166cee07dc0$']
