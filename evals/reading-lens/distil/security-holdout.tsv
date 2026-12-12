@@ -1,0 +1,72 @@
+assumption	The retention design assumes customers will never share a recovery address.
+assumption	For sizing purposes we take every export to be smaller than a megabyte.
+assumption	Since all tablets stay inside the clinic, there is no need to support offline revocation.
+assumption	Our estimate presumes the backup site has the same capacity as the main one.
+support	The prototype asks for a second signature on transfers above the limit.
+support	In Tuesday's walkthrough a guest could still see the old project name.
+support	Three of the four departments submitted diagrams before the meeting.
+support	The proposed retention period is six weeks.
+support	The review log records the assumption about shared devices as unresolved.
+support	Because the design committee rejected that draft on Monday, we removed it from the release packet.
+support	The second prototype hides the download button from visitors.
+claim	The extra approval step creates more delay than protection.
+claim	Delegating the decision to each site makes a consistent policy impossible.
+claim	This is the weakest part of the proposed architecture.
+hedge	Mobile users may need a different enrollment flow.
+hedge	A shorter retention period would probably suit smaller offices.
+commitment	Product will bring the revised diagram to the next review.
+commitment	Alex to confirm which screens display full names.
+recommendation	Require an owner for each exception before rollout.
+recommendation	The approval screen should show the exact data requested.
+question	Can a reviewer withdraw approval after a transfer starts?
+question	Who takes responsibility when an owner changes teams?
+padding	There is a lot to think about here.
+padding	That brings us to the end of the design discussion.
+assumption	The incident team assumes every affected person contacted the service desk.
+assumption	Assuming the two clusters were equally busy, we lost about half the day's traffic.
+assumption	We took it for granted that the queue was empty before the outage.
+assumption	Our reconstruction relies on the wall clock having been accurate throughout the night.
+support	The first request for help was recorded just after midnight.
+support	The duty manager withdrew the all-clear twelve minutes later.
+support	Two customers reported missing receipts after the repair.
+support	The log for the second site ended at 18:06.
+support	An engineer ruled out the initial assumption about a full disk.
+support	Since the incident, the team has held two follow-up meetings.
+support	A comparison of the two exports found nine duplicate rows.
+claim	The handover gap explains the delay in contacting customers.
+claim	The response exposed a serious weakness in our escalation process.
+claim	A successful retry is poor evidence of a lasting recovery.
+hedge	The increase could reflect a change in how complaints are counted.
+hedge	We may have overstated the length of the interruption.
+commitment	I'll call the two remaining customers this afternoon.
+commitment	The incident lead will publish a revised timeline by noon.
+recommendation	Keep the initial estimate in the record alongside its correction.
+recommendation	Separate confirmed effects from reports that still need checking.
+question	When did the first delayed message reach its destination?
+question	Whether any weekend orders were lost remains unclear.
+padding	It has been quite a week for everyone involved.
+padding	There are several lessons we can learn from this.
+assumption	Our risk score assumes all partner offices follow the headquarters policy.
+assumption	Given that every supplier keeps its records in English, translation costs can be ignored.
+assumption	For the renewal forecast, we're assuming that each unanswered item will pass.
+assumption	The annual loss figure rests on the premise that the sample represents every region.
+support	The signed certificate expires on the last day of March.
+support	Procurement supplied a list of eleven subcontractors.
+support	Of the thirty files inspected, six lacked a review date.
+support	The auditor asked the supplier to justify its sampling assumption.
+support	The report lists Spain and Italy as exceptions to the scope.
+support	The provider describes its approval process on page seven.
+support	Two renewals have been signed since our last assessment.
+claim	The supplier's answer is too vague to justify closing the finding.
+claim	A policy document alone offers little assurance about daily practice.
+claim	The sample gives an unfair picture of the smaller sites.
+hedge	The missing entries might be in an earlier version of the register.
+hedge	It appears that the assessor used last year's questionnaire.
+commitment	Finance will send the outstanding receipts on Tuesday.
+commitment	The vendor will repeat the exercise next quarter.
+recommendation	Obtain evidence for the two omitted sites before accepting the result.
+recommendation	The contract must specify who can approve an extension.
+question	How often does an independent party examine these records?
+question	Which contract version governed the review period?
+padding	Turning now to the rest of our findings.
+padding	I'd like to finish with a few general comments.

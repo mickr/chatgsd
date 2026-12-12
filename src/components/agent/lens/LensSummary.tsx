@@ -111,6 +111,7 @@ export function LensSummary({
   rolesReady,
   rolesLoading = false,
   localReady = false,
+  localOnly = false,
   rating,
   canWorkThroughRisks = true,
   onWorkThroughRisks,
@@ -125,6 +126,7 @@ export function LensSummary({
   rolesReady: boolean;
   rolesLoading?: boolean;
   localReady?: boolean;
+  localOnly?: boolean;
   /** Present when the note has role results to rate. */
   rating?: MarksRatingControl;
   canWorkThroughRisks?: boolean;
@@ -162,7 +164,9 @@ export function LensSummary({
           {workThroughRisksLabel(counts.risks!)}
         </button>
       )}
-      {showSignedOut && <span>Sign in with ChatGPT and confirm plan use to find main ideas and risks.</span>}
+      {showSignedOut && <span>{localOnly
+        ? "Install the reading lens model in Settings → Integrations to label sentences on this device."
+        : "Sign in with ChatGPT and confirm plan use to find main ideas and risks."}</span>}
       {showOptIn && (
         <>
           <span>

@@ -256,6 +256,31 @@ describe("labelBlocks", () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith("Engine Room is busy (429).");
   });
 
+  it("does not cache a partial response as a batch of mostly unmarked sentences", async () => {
+    const blocks = [blockWithSentences(4, "Incomplete")];
+    const onError = vi.fn();
+    const row = { label: "support", agreeing: 3 };
+    invoke.mockResolvedValueOnce([row]).mockResolvedValueOnce([row, row, row, row]);
+    expect(await labelBlocks(blocks, "general", { onError })).toEqual([]);
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("Incomplete"));
+    expect(await labelBlocks(blocks, "general")).toHaveLength(4);
+    expect(invoke.mock.calls[1][1].sentences).toHaveLength(4);
+  });
+
+  it("retries a full batch with an invalid label or inconsistent agreement", async () => {
+    const blocks = [blockWithSentences(3, "Invalid")];
+    const good = { label: "assumption", agreeing: 3 };
+    for (const bad of [{ label: "approved", agreeing: 3 }, { label: null, agreeing: 1 }, { ...good, agreeing: 0 }]) {
+      const onError = vi.fn();
+      invoke.mockResolvedValueOnce([good, bad, good]);
+      expect(await labelBlocks(blocks, "general", { onError })).toEqual([]);
+      expect(onError).toHaveBeenCalledOnce();
+    }
+    invoke.mockResolvedValueOnce([good, good, good]);
+    expect(await labelBlocks(blocks, "general")).toHaveLength(3);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  });
+
   it("retains succeeding later batches after a middle batch fails", async () => {
     const blocks = [
       blockWithSentences(8, "First"),

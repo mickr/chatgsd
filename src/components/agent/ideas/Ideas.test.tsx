@@ -39,6 +39,62 @@ const click = async (label: string) => {
   await act(async () => { button(label)!.click(); });
   await vi.waitFor(() => expect(button("Stop")).toBeUndefined());
 };
+
+function fillLocal(id: string, value: string) {
+  const field = container.querySelector<HTMLTextAreaElement>("#local-" + id)!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("keeps a local check out of the provider, library, editor and saved Ideas", async () => {
+  state.investigate.mockClear();
+  const saved = JSON.stringify(entries);
+  state.invoke.mockClear().mockImplementation(async command => {
+    if (command === "evidence_model_status") return { installed: true, bytes: 100, progress: null };
+    if (command === "evidence_check") return ["unknown"];
+    return [];
+  });
+  await click("Local check");
+  expect(button("Develop")).toBeUndefined();
+  fillLocal("claim", "The review happened.");
+  fillLocal("passage", "A review was requested.");
+  await click("Check locally");
+  expect(container.textContent).toContain("Not established");
+  expect(state.invoke).toHaveBeenCalledWith("evidence_check", {
+    token: profile.token, pairs: [{ claim: "The review happened.", passage: "A review was requested." }],
+  });
+  fillLocal("passage", "The request was withdrawn.");
+  expect(container.textContent).not.toContain("Not established");
+  await click("‹ Ideas");
+  expect(container.textContent).not.toContain("The review happened.");
+  expect(container.querySelector<HTMLTextAreaElement>("#idea-input")?.value).toBe(original);
+  expect(state.investigate).not.toHaveBeenCalled();
+  expect(JSON.stringify(entries)).toBe(saved);
+  expect(serializeDocument(editor)).toBe(original);
+  expect(JSON.stringify(state.invoke.mock.calls.filter(([cmd]) => cmd !== "evidence_check"))).not.toContain("The review happened.");
+});
+
+it("discards a late local verdict after an edit and never retries on the selected provider", async () => {
+  let finish!: (v: string[]) => void;
+  state.investigate.mockClear();
+  state.invoke.mockImplementation(async command => {
+    if (command === "evidence_model_status") return { installed: true, bytes: 100, progress: null };
+    if (command === "evidence_check") return new Promise<string[]>(resolve => { finish = resolve; });
+    return [];
+  });
+  await click("Local check");
+  fillLocal("passage", "The auditor reviewed the sample.");
+  act(() => button("Check locally")!.click());
+  fillLocal("claim", "The auditor reviewed every item.");
+  await act(async () => { finish(["supports"]); });
+  expect(container.textContent).not.toContain("Appears supported");
+  state.invoke.mockRejectedValueOnce("Evidence model unavailable");
+  await click("Check locally");
+  expect(container.textContent).toContain("Evidence model unavailable");
+  expect(state.investigate).not.toHaveBeenCalled();
+});
 async function mount() {
   await act(async () => {
     root.render(<Ideas editor={editor} noteId="pilot" profile={profile} folder="/work"
@@ -56,6 +112,7 @@ beforeEach(async () => {
   Object.assign(editor.storage.scratchDocument, { noteId: "pilot", title: "Pilot", session: 3 });
   state.getWorkspaceProfile.mockResolvedValue(profile);
   state.invoke.mockImplementation(async (command, args) => {
+    if (command === "evidence_model_status") return { installed: false, bytes: 878832551, progress: null };
     if (command === "resolve_note_references") {
       return [{ ...args.tokens[0], source: "note", title: "Review time", startLine: 1, endLine: 1, totalLines: 1, exactExcerpt: "1: " + passage }];
     }
@@ -97,6 +154,27 @@ it("persists the draft separately, then inserts the design, map and quotes as on
   expect(editor.getText()).toContain("“" + quote + "”");
   act(() => { expect(editor.commands.undo()).toBe(true); });
   expect(serializeDocument(editor)).toBe(original);
+});
+
+it("withholds a supported claim in the saved review when the local check disagrees", async () => {
+  const baseInvoke = state.invoke.getMockImplementation()!;
+  state.invoke.mockImplementation(async (command, args) => {
+    if (command === "evidence_model_status") return { installed: true, bytes: 878832551, progress: null };
+    if (command === "evidence_check") return ["unknown"];
+    return baseInvoke(command, args);
+  });
+  state.investigate.mockResolvedValueOnce({
+    text: JSON.stringify({ markdown: "Compare the median.", claims: entries[0].report.claims }),
+    sources: [], failures: [],
+  });
+  await click("Verify");
+  expect(state.invoke).toHaveBeenCalledWith("evidence_check", {
+    token: profile.token, pairs: [{ claim: "The median was 18 minutes.", passage: quote }],
+  });
+  expect(entries[1].report.claims[0]).toMatchObject({
+    status: "unsupported", citations: [{ quote, review: { verdict: "inconclusive" } }],
+  });
+  expect(entries[0].report.claims[0].status).toBe("supported");
 });
 
 it("rechecks a passage that changed after the preview, just before inserting", async () => {
@@ -155,6 +233,7 @@ it("previews a relevant passage deep in a page and keeps its link through a revi
   const page = { ...source, id: "url-123", kind: "url" as const, origin: "https://example.com/metrics",
     text: "Unrelated opening. ".repeat(5555) + "\n## Review time\n" + rule };
   state.invoke.mockImplementation(async (command, args) => {
+    if (command === "evidence_model_status") return { installed: false, bytes: 878832551, progress: null };
     if (command !== "agent_ideas") return [];
     if (args.action.kind === "library") return [page];
     if (args.action.kind === "save") entries = [...entries, args.action.entry];

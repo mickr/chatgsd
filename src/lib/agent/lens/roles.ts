@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { z } from "zod";
 import type { LineLens, RatedLine } from "./feedback";
-import { certaintyFor, RUNS_PER_VOTE } from "./meaning";
+import { certaintyFor, RUNS_PER_VOTE, voteCount } from "./meaning";
 import { formatLensError, inTurn, resetGatewayQueue } from "./queue";
 import type { LensBlock, LensHeading, LensMark, LensModelRole, LensSentence } from "./types";
 
@@ -59,7 +60,9 @@ export interface NoteLines {
 const cache = new Map<string, LensRoled[]>();
 const windowCache = new Map<string, LensRoled[]>();
 
-const EMPTY_ROLED: LensRoled = { role: null, agreeing: 0, dropped: false, riskAgreeing: 0 };
+const readings = z.array(z.object({
+  role: z.string().nullable(), agreeing: voteCount, dropped: z.boolean(), riskAgreeing: voteCount,
+}));
 
 /** Clears the session whole-note role cache (intended for tests). */
 export function clearRolesCache(): void {
@@ -118,10 +121,6 @@ function rememberIn(store: Map<string, LensRoled[]>, limit: number, key: string,
     if (oldest !== undefined) store.delete(oldest);
   }
   store.set(key, results);
-}
-
-function normalizeWindowResults(results: readonly LensRoled[] | undefined, length: number): LensRoled[] {
-  return Array.from({ length }, (_, i) => results?.[i] ?? EMPTY_ROLED);
 }
 
 function headingsForWindow(
@@ -411,8 +410,9 @@ export async function labelRoles(
           windows.length === 1
             ? { sentences: slice, headings: window.headings, notes }
             : { sentences: slice, headings: window.headings, notes, offset: window.start, size: texts.length };
-        const results = await invoke<LensRoled[]>("lens_roles", payload);
-        rememberIn(windowCache, MAX_WINDOW_CACHE_ENTRIES, wKey, normalizeWindowResults(results, slice.length));
+        const results = readings.length(slice.length).safeParse(await invoke<unknown>("lens_roles", payload));
+        if (!results.success) throw new Error("Incomplete main idea or risk checks. Try again.");
+        rememberIn(windowCache, MAX_WINDOW_CACHE_ENTRIES, wKey, results.data);
       });
     } catch (error) {
       errorMessage = formatLensError(error);

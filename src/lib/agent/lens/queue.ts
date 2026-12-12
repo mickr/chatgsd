@@ -1,19 +1,22 @@
 let gatewayTurn: Promise<unknown> = Promise.resolve();
+let localTurn: Promise<unknown> = Promise.resolve();
 
 /**
- * One lens labelling call at a time across both meaning and whole-note roles.
- * Each call is already three gateway requests, and rapid edits or scrolling
- * would otherwise hit Engine Room's per-minute limit.
+ * Keep provider calls serialized across meaning and whole-note roles. A
+ * CPU-only batch can run while an earlier gateway request winds down.
  */
-export function inTurn<T>(task: () => Promise<T>): Promise<T> {
-  const run = gatewayTurn.then(task, task);
-  gatewayTurn = run.catch(() => undefined);
+export function inTurn<T>(task: () => Promise<T>, target: "local" | "gateway" = "gateway"): Promise<T> {
+  const run = (target === "local" ? localTurn : gatewayTurn).then(task, task);
+  const done = run.then(() => undefined, () => undefined);
+  if (target === "local") localTurn = done;
+  else gatewayTurn = done;
   return run;
 }
 
 /** Resets the shared gateway queue (intended for tests). */
 export function resetGatewayQueue(): void {
   gatewayTurn = Promise.resolve();
+  localTurn = Promise.resolve();
 }
 
 export function formatLensError(error: unknown): string {

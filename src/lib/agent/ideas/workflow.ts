@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EvidenceCheck } from "../../../services/evidence";
 import { boundedReviewText } from "../writingReview";
 import { reviewCitations } from "./citationReview";
 import { passageSearch } from "./passages";
@@ -375,6 +376,7 @@ async function ask(investigate: Investigate, prompt: string, signal: AbortSignal
 
 export async function runIdea(
   input: IdeaInput, investigate: Investigate, signal: AbortSignal, onProgress: (progress: IdeaProgress) => void,
+  localCheck?: EvidenceCheck,
 ): Promise<{ report: IdeaReport; sources: Source[] }> {
   throwIfAborted(signal);
   const evidence = sourceBook(input.sources);
@@ -403,7 +405,7 @@ export async function runIdea(
         // A reviewer may only judge the evidence supplied to it.
         if (!reply || reply.sources.length || reply.failures.length) return;
         return reply.value;
-      });
+      }, localCheck);
       throwIfAborted(signal);
       if (claims.some(c => c.citations.some(q => q.review?.verdict === "unchecked"))) {
         failures.push("Some citations could not be independently checked. Run Verify to retry.");

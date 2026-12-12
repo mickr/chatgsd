@@ -7,6 +7,7 @@ mod computer;
 pub mod computer_permissions;
 pub mod conversations;
 pub mod engineroom;
+pub mod evidence;
 pub mod events;
 pub mod expression;
 pub mod hypotheses;

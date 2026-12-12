@@ -17,6 +17,51 @@ function answer(verdict: string, covered = true) {
   return { checks: [{ id: "C1", covered, citations: [{ id: "C1.1", verdict, reason: "Only in test." }] }] };
 }
 
+describe("on-device evidence check", () => {
+  const approved = async () => answer("supports");
+
+  it("checks the exact quote only, and withholds support on disagreement", async () => {
+    const check = vi.fn(async () => ["contradicts" as const]);
+    const [result] = await reviewCitations([fact], [source], approved, check);
+    expect(check).toHaveBeenCalledWith([{ claim: fact.text, passage: quote }]);
+    expect(result.status).toBe("unsupported");
+    expect(result.reason).toContain("possible conflict");
+    expect(result.citations[0].review?.verdict).toBe("inconclusive");
+    expect(fact.status).toBe("supported");
+  });
+
+  it("leaves the existing review intact when absent or in agreement", async () => {
+    const normal = await reviewCitations([fact], [source], approved);
+    for (const outcome of [null, ["supports" as const]]) {
+      expect(await reviewCitations([fact], [source], approved, async () => outcome)).toEqual(normal);
+    }
+  });
+
+  it("never upgrades a weaker review or grades a joint claim one quote at a time", async () => {
+    const check = vi.fn(async () => ["supports" as const]);
+    for (const verdict of ["partial", "contradicts", "inconclusive", "unrelated"]) {
+      const [claim] = await reviewCitations([fact], [source], async () => answer(verdict), check);
+      expect(claim.status).not.toBe("supported");
+    }
+    const joint = { ...fact, citations: [...fact.citations, { sourceId: source.id, quote: "Only on the test cluster." }] };
+    const [claim] = await reviewCitations([joint], [source], async () => ({ checks: [
+      { id: "C1", covered: true, citations: ["C1.1", "C1.2"].map(id => ({ id, verdict: "partial", reason: "One part." })) },
+    ] }), check);
+    expect(claim.status).toBe("supported");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("marks a missing, failed or oversized local result unchecked and propagates cancellation", async () => {
+    for (const check of [async () => [], async () => ["tooLong" as const], async () => { throw new Error("load failed"); }]) {
+      const [claim] = await reviewCitations([fact], [source], approved, check);
+      expect(claim.status).toBe("unsupported");
+      expect(claim.citations[0].review?.verdict).toBe("unchecked");
+    }
+    const abort = new DOMException("Canceled", "AbortError");
+    await expect(reviewCitations([fact], [source], approved, async () => { throw abort; })).rejects.toBe(abort);
+  });
+});
+
 describe("independent citation review", () => {
   it("cannot borrow a missing fact from nearby sentences even when the contextual reviewer approves", async () => {
     const nearby = "No cached sentence has a reliable source mapping.";

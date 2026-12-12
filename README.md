@@ -103,6 +103,28 @@ the instructions and save. Try “Capture: Two buyers asked for an export.”
 The agent drafts Markdown in chat. Ask it to append the entry to save it.
 Switch the skill off in Skills to stop discovery. Existing entries stay put.
 
+### Check a claim on this device
+
+In a saved note, open **Ideas → Local check** in the agent panel. Install the
+optional evidence model there or in **Settings → Integrations**. The 879 MB
+download comes from Hugging Face. After installation the check runs offline.
+
+Enter one claim and paste the source passage, including any exceptions. For
+example, a vendor may say it reviews access every month. That statement alone
+doesn't establish that an auditor verified the reviews. **Check locally**
+compares the wording, sends neither field to a provider and saves neither to
+Ideas history. Check dates, attribution and scope yourself before relying on a
+result. [See the evaluation and limits](evals/document-analysis/README.md).
+
+Other Ideas actions still use your selected provider. If the model is installed,
+it also checks claims the reviewer supported with one quote. It can flag them
+for another look. It cannot turn a disputed or unsupported claim into a fact.
+
+For on-device sentence labels, choose **Settings → Integrations → Reading lens
+→ Local model only**. This separate, smaller model uses general labels even
+on notes with citations. That setting skips the hosted main idea and risk
+checks. It applies to the lens, leaving chat and other agent features unchanged.
+
 ### Develop an idea
 
 1. Open a saved note. Select a passage and choose **Develop this idea**, or open

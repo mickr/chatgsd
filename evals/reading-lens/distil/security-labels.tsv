@@ -1,0 +1,60 @@
+assumption	The capacity model assumes all six clinics will submit their reports at different times.
+assumption	We assume the new service will enforce the same access rules as the existing one.
+assumption	Our assessment takes it for granted that every member of staff knows how to report a lost pass.
+assumption	Assuming the inventory is complete, the sample covers every device type we use.
+assumption	The plan rests on the vendor continuing to supply quarterly evidence.
+assumption	Given that only employees use this entrance, we can stop checking delivery passes here.
+assumption	Since the archives never change, a yearly comparison should suffice.
+assumption	The risk calculation treats each outage as independent of the last.
+assumption	The incident timeline assumes the clocks on both systems agree.
+assumption	This estimate relies on all former employees having returned their badges.
+assumption	We are counting on support staff to notice missing messages before customers do.
+assumption	Our claim depends on the supplier following the written policy in every office.
+padding	To begin with, I want to say a few words about the review.
+padding	Now that we have that out of the way, let's get into the details.
+padding	I won't spend too much time on this next point.
+padding	There are a couple of things worth mentioning here.
+padding	We had a very productive discussion about the issue.
+padding	Thanks to everybody who made time for the meeting.
+padding	I have a few more thoughts to add here.
+padding	Before I begin, a little background is in order.
+support	The incident desk logged the first notification at 10:12.
+support	The supplier's statement covers the period from April to August.
+support	The team confirmed that the two archived copies had the same contents.
+support	Last week three contractors requested access to the reporting system.
+support	The committee signed the revised agreement on Friday.
+support	The auditor found two missing approvals in a sample of fifty requests.
+support	We reviewed invoices for each site before accepting the statement.
+support	The register lists five owners and two deputies.
+support	Every account in the sample had a named manager.
+support	The metrics report contains a count for each customer group.
+claim	The design leaves one part of the approval process unaccounted for.
+claim	The central weakness of this plan is its reliance on a single supplier.
+claim	The absence of a record tells us very little about what actually happened.
+claim	The quarterly report is insufficient evidence of daily checks.
+claim	This control is too difficult to operate consistently.
+claim	The current process gives us a false sense of certainty.
+hedge	The issue may also affect older versions of the client.
+hedge	A backlog could explain some of the delay.
+hedge	I suspect the first estimate includes several duplicate cases.
+hedge	It seems likely that a second notice will be necessary.
+hedge	The estimate is probably too low.
+hedge	We might have missed some of the earlier requests.
+recommendation	Request a separate example for each business unit.
+recommendation	The review board should reopen the exception.
+recommendation	Use the original event record to establish the sequence.
+recommendation	We should ask for a copy of the exercise report.
+recommendation	Keep the two sets of findings separate.
+recommendation	Compare the supplier's answer with the signed agreement.
+question	Do we know which accounts are still in use?
+question	How will the inspector verify that the records were deleted?
+question	Who owns the response if both sites are unavailable?
+question	Has the supplier agreed to provide last year's evidence?
+question	What would show that this change worked?
+question	Which of these reports was reviewed independently?
+commitment	We will send the amended risk assessment to the board tomorrow.
+commitment	The audit team will deliver the sample on Thursday.
+commitment	I will check the retention period with the service owner before lunch.
+commitment	Operations will run a second exercise next month.
+commitment	The review lead will follow up with procurement on Friday.
+commitment	I'll add the missing dates to the incident report today.

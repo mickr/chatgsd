@@ -386,7 +386,7 @@ export function canLabelMeaning({
   labeller: LensLabeller;
   modelInstalled: boolean;
 }): boolean {
-  return labelsAllowed && (engineRoomReady || (labeller === "local" && modelInstalled));
+  return labelsAllowed && (labeller === "local" ? modelInstalled : engineRoomReady);
 }
 
 function ActiveNoteReadingLens({
@@ -403,13 +403,16 @@ function ActiveNoteReadingLens({
   const conversationItems = agent.conversation?.items ?? EMPTY_ITEMS;
   const itemsKey = useMemo(() => backingItemsKey(conversationItems), [conversationItems]);
   const labelsAllowed = agent.lensLabels;
-  const engineRoomReady = agent.engineRoomStatus?.status === "ready";
-  const rolesReady = agent.status?.status === "ready" && Boolean(agent.status.account?.planNoticeSeen);
   const labeller = agent.lensLabeller ?? DEFAULT_LENS_LABELLER;
+  // Whole-note roles use ChatGPT even when sentence labels run on the CPU.
+  // Local mode must not schedule either remote path, even during a reinstall.
+  const localOnly = labeller === "local";
+  const engineRoomReady = !localOnly && agent.engineRoomStatus?.status === "ready";
+  const rolesReady = !localOnly && agent.status?.status === "ready" && Boolean(agent.status.account?.planNoticeSeen);
   const modelInstalled = Boolean(agent.lensModelStatus?.installed);
   const canLabel = canLabelMeaning({ labelsAllowed, engineRoomReady, labeller, modelInstalled });
   const canLabelRoles = labelsAllowed && rolesReady;
-  const localReady = labeller === "local" && modelInstalled;
+  const localReady = localOnly && modelInstalled;
   const writerRun = Boolean(agent.conversation?.runId) && !agent.companionChecking;
   const canCheck =
     !writerRun &&
@@ -522,7 +525,7 @@ function ActiveNoteReadingLens({
       const blocks = blocksInDoc(doc);
       const backing = backingMarks(blocks, itemsRef.current as TranscriptItem[]);
       const meaning = canLabelRef.current
-        ? cachedMeaningMarks(blocks, pickVocabulary(doc), labelModeRef.current)
+        ? cachedMeaningMarks(blocks, pickVocabulary(doc, labelModeRef.current.labeller), labelModeRef.current)
         : [];
       blocksRef.current = blocks;
       backingRef.current = backing;
@@ -569,8 +572,8 @@ function ActiveNoteReadingLens({
       return;
     }
 
-    const vocabulary = pickVocabulary(doc);
     const mode = labelModeRef.current;
+    const vocabulary = pickVocabulary(doc, mode.labeller);
     const visible = visibleBlockIndices(editor, scrollContainerRef?.current ?? null, blocks);
     if (!hasUncachedSentences(blocks, vocabulary, visible, mode)) {
       meaningRef.current = cachedMeaningMarks(blocks, vocabulary, mode);
@@ -892,7 +895,7 @@ function ActiveNoteReadingLens({
     ) {
       meaningRef.current = cachedMeaningMarks(
         blocksRef.current,
-        pickVocabulary(editor.state.doc),
+        pickVocabulary(editor.state.doc, labeller),
         { labeller, modelInstalled },
       );
       applyPluginMarks();
@@ -1061,6 +1064,7 @@ function ActiveNoteReadingLens({
         rolesReady={rolesReady}
         rolesLoading={canLabelRoles && roleEligibility === "ok" && rolesPass === null && !rolesError}
         localReady={localReady}
+        localOnly={localOnly}
         canWorkThroughRisks={canCheck}
         onWorkThroughRisks={handleWorkThroughRisks}
         onEnableLabels={handleEnableLabels}

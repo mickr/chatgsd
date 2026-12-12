@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { z } from "zod";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { DEFAULT_LENS_LABELLER, type LensLabeller } from "../../../services/agent";
 import { formatLensError, inTurn, resetGatewayQueue } from "./queue";
@@ -73,6 +74,12 @@ function isLensLabel(value: string | null | undefined): value is LensLabel {
 }
 
 export const RUNS_PER_VOTE = 3;
+export const voteCount = z.number().int().min(0).max(RUNS_PER_VOTE);
+const labels = z.array(z.object({
+  label: z.string().refine(isLensLabel).nullable(),
+  agreeing: voteCount,
+  settledBy: z.enum(["vote", "model"]).optional(),
+}).refine(row => (row.label === null) === (row.agreeing === 0)));
 
 /**
  * The single rule mapping vote agreement to mark certainty: solid when every
@@ -88,9 +95,12 @@ export function certaintyFor(agreeing: number): "solid" | "dotted" | null {
 /**
  * Chooses the labelling vocabulary for a note: `"research"` when the note has
  * three or more links (link marks or bare URLs) or `[n]` citation markers,
- * otherwise `"general"`.
+ * otherwise `"general"`. The offline classifier only learned the general
+ * vocabulary. Keep it usable on notes with references without relabelling
+ * its claim/support predictions as conclusions/reported facts.
  */
-export function pickVocabulary(doc: PMNode): LensVocabulary {
+export function pickVocabulary(doc: PMNode, labeller?: LensLabeller): LensVocabulary {
+  if (labeller === "local") return "general";
   let refs = 0;
 
   doc.descendants((node) => {
@@ -209,20 +219,19 @@ async function fetchBatch(
     if (signal?.aborted) return;
     const needed = sentences.filter((text) => !cache.has(cacheKey(vocabulary, mode, text)));
     if (!needed.length) return;
-    const results = await invoke<LensLabelled[]>("lens_label", {
+    const raw = await invoke<unknown>("lens_label", {
       sentences: needed,
       context,
       vocabulary,
       labeller: mode.labeller,
     });
-    const fallbackSettledBy: LensSettledBy = mode.labeller === "local" ? "model" : "vote";
+    // Missing rows are failed work, not a decision to leave a line blank.
+    const results = labels.length(needed.length).safeParse(raw);
+    if (!results.success) throw new Error("Incomplete reading lens labels. Try again.");
     for (let i = 0; i < needed.length; i++) {
-      remember(
-        cacheKey(vocabulary, mode, needed[i]),
-        results[i] ?? { label: null, agreeing: 0, settledBy: fallbackSettledBy },
-      );
+      remember(cacheKey(vocabulary, mode, needed[i]), results.data[i]);
     }
-  });
+  }, mode.labeller === "local" ? "local" : "gateway");
 }
 
 /** Builds meaning marks synchronously from labels already cached for `vocabulary` and `mode`. */

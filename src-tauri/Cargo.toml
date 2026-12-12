@@ -52,6 +52,8 @@ candle-transformers = "0.11"
 tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Use Apple's vector and matrix routines for both local document models.
+candle-core = { version = "0.11", features = ["accelerate"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVSpeechSynthesis", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
@@ -72,4 +74,7 @@ opt-level = 3
 [profile.dev.package.gemm-f32]
 opt-level = 3
 [profile.dev.package.pulp]
+opt-level = 3
+# The evidence checkpoint is verified on every cold load, including in dev.
+[profile.dev.package.sha2]
 opt-level = 3

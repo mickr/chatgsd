@@ -1,4 +1,4 @@
-use super::{filter_roles_at, parse_roles_reply, vote_roles, LensRoled, PROMPT_ROLES};
+use super::{filter_roles_at, parse_roles_reply, vote_roles, LensRoled};
 use crate::agent::codex::classifier;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -72,11 +72,16 @@ fn document(sentences: &[String], headings: &[Heading]) -> Result<String, String
 
 fn parse(reply: &str, sentences: &[String]) -> Option<(Vec<Option<String>>, Vec<bool>)> {
     let value: Value = serde_json::from_str(super::unfenced(reply)).ok()?;
-    for row in value.get("roles")?.as_array()? {
-        let n = row.get("n")?.as_u64()? as usize;
-        if n == 0 || n > sentences.len() || !PROMPT_ROLES.contains(&row.get("role")?.as_str()?) { return None; }
-    }
     let roles = parse_roles_reply(reply, sentences.len())?;
+    // The indexed parser keeps the first valid entry per sentence. A whole-note
+    // vote must account for every row and respect the prompt's selection limits.
+    let assigned = roles.iter().flatten();
+    if assigned.clone().count() != value.get("roles")?.as_array()?.len()
+        || assigned.clone().filter(|role| *role == "main").count() > 1
+        || assigned.filter(|role| *role != "supporting").count() > 6
+    {
+        return None;
+    }
     let mut risks = vec![false; sentences.len()];
     let mut seen = vec![false; sentences.len()];
     for row in value.get("risks")?.as_array()? {
@@ -162,6 +167,28 @@ mod tests {
         assert_eq!(visible(&["x".repeat(3_000)]).unwrap()[0].len(), MAX_VISIBLE_SENTENCE_UTF16);
         assert!(visible(&["😀".repeat(2_000)]).unwrap()[0].encode_utf16().count() <= MAX_VISIBLE_SENTENCE_UTF16);
         assert!(visible(&["x".repeat(MAX_INPUT_SENTENCE_UTF16 + 1)]).is_err());
+    }
+
+    #[test]
+    fn invalid_or_duplicate_roles_cannot_cast_a_whole_note_vote() {
+        let sentences = vec!["An invented review.".to_owned(); 8];
+        let valid = |roles: Vec<(u8, &str)>| {
+            let rows = roles
+                .into_iter()
+                .map(|(n, role)| serde_json::json!({ "n": n, "role": role }))
+                .collect::<Vec<_>>();
+            parse(
+                &serde_json::json!({ "roles": rows, "risks": [] }).to_string(),
+                &sentences,
+            )
+            .is_some()
+        };
+        assert!(!valid(vec![(1, "cornerstone"), (1, "main")]));
+        assert!(!valid(vec![(1, "main"), (2, "main")]));
+        assert!(!valid(vec![(2, "unsupported_role")]));
+        assert!(!valid(vec![(9, "key_fact")]));
+        assert!(!valid((1..=7).map(|n| (n, "key_fact")).collect()));
+        assert!(valid(vec![(1, "main"), (2, "supporting"), (3, "key_fact")]));
     }
 
     #[test]

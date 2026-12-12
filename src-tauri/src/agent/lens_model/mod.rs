@@ -9,6 +9,7 @@ use candle_core::{DType, Device, Tensor};
 use candle_nn::{Linear, Module, VarBuilder};
 use candle_transformers::models::bert::{BertModel, Config as BertConfig};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -21,6 +22,18 @@ pub const MODEL_SHA256: &str =
     "e203275bc857ddc33c3a13550791ff872eadf3893a8e763c1a3b65974ea0751a";
 pub const MODEL_ARCHIVE_BYTES: u64 = 61_477_375;
 pub const NUM_CLASSES: usize = 9;
+const CLASS_ORDER: [&str; NUM_CLASSES] = [
+    "support",
+    "recommendation",
+    "claim",
+    "commitment",
+    "assumption",
+    "hedge",
+    "question",
+    "padding",
+    "-",
+];
+const ASSUMPTION: usize = 4;
 
 const BATCH_SIZE: usize = 16;
 const ENV_MODEL_DIR: &str = "CHATGSD_LENS_MODEL_DIR";
@@ -71,6 +84,60 @@ struct LoadedModel {
     classifier: Linear,
     tokenizer: Tokenizer,
     labels: LabelConfig,
+    assumption: Option<AssumptionHead>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Local,
+    Assisted,
+}
+
+#[derive(Deserialize)]
+struct AssumptionHead {
+    base_sha256: String,
+    tokenizer_sha256: String,
+    weight: Vec<f32>,
+    pieces: Vec<(u32, f32)>,
+}
+
+impl AssumptionHead {
+    fn shift(&self, first: &[f32], tokens: &[u32]) -> f32 {
+        let dense: f32 = first.iter().zip(&self.weight).map(|(x, w)| x * w).sum();
+        // Like the training matrix, give each word piece at most one vote.
+        let mut ids = tokens.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let sparse: f32 = ids
+            .iter()
+            .filter_map(|id| {
+                let index = self
+                    .pieces
+                    .binary_search_by_key(id, |&(token, _)| token)
+                    .ok()?;
+                Some(self.pieces[index].1)
+            })
+            .sum();
+        dense + sparse
+    }
+}
+
+// The additive logit correction becomes a multiplier on the original odds.
+// Keep every solid v1 decision and only adopt a solid assumption.
+fn refine_assumption(row: &mut [f32; NUM_CLASSES], shift: f32, solid: f32) {
+    if !shift.is_finite() || row.iter().any(|&p| p >= solid) {
+        return;
+    }
+    let prior = row[ASSUMPTION] as f64;
+    let adjusted = prior * (shift as f64).exp();
+    let scale = 1.0 - prior + adjusted;
+    let posterior = (adjusted / scale) as f32;
+    if posterior.is_finite() && posterior >= solid.max(0.8) {
+        for p in row.iter_mut() {
+            *p = (*p as f64 / scale) as f32;
+        }
+        row[ASSUMPTION] = posterior;
+    }
 }
 
 struct CachedModel {
@@ -133,11 +200,17 @@ pub(crate) fn read_label_config(dir: &Path) -> Result<LabelConfig, String> {
             config.labels.len()
         ));
     }
-    if config.max_tokens == 0 {
+    if CLASS_ORDER
+        .iter()
+        .any(|label| !config.labels.iter().any(|value| value == label))
+    {
+        return Err("Unknown or repeated class in labels.json.".into());
+    }
+    if !(3..=512).contains(&config.max_tokens) {
         return Err("Invalid max_tokens in labels.json.".into());
     }
-    if !config.solid_at.is_finite()
-        || !config.dotted_at.is_finite()
+    if !(0.0..=1.0).contains(&config.solid_at)
+        || !(0.0..=1.0).contains(&config.dotted_at)
         || config.dotted_at > config.solid_at
     {
         return Err("Invalid confidence thresholds in labels.json.".into());
@@ -186,11 +259,42 @@ impl LoadedModel {
         let bert_config: BertConfig = serde_json::from_slice(&config_bytes)
             .map_err(|error| format!("Cannot parse model config.json: {error}"))?;
 
-        let tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
+        let tokenizer_bytes = std::fs::read(dir.join("tokenizer.json"))
+            .map_err(|error| format!("Cannot read model tokenizer.json: {error}"))?;
+        let tokenizer = Tokenizer::from_bytes(&tokenizer_bytes)
             .map_err(|error| format!("Cannot load model tokenizer.json: {error}"))?;
+        if labels.max_tokens > bert_config.max_position_embeddings
+            || tokenizer.get_truncation().map(|t| t.max_length) != Some(labels.max_tokens)
+            || tokenizer.get_padding().is_none()
+        {
+            return Err("Reading lens tokenizer does not match the model limits.".into());
+        }
 
         let weights_bytes = std::fs::read(dir.join("model.safetensors"))
             .map_err(|error| format!("Cannot read model weights: {error}"))?;
+        let head: AssumptionHead = serde_json::from_str(include_str!("assumption.json"))
+            .map_err(|error| format!("Invalid reading lens correction: {error}"))?;
+        // A developer can point the app at a different checkpoint. Its first
+        // token features need not have the same meaning as v1's.
+        let assumption = if format!("{:x}", Sha256::digest(&weights_bytes)) == head.base_sha256 {
+            if labels.labels != CLASS_ORDER
+                || head.weight.len() != bert_config.hidden_size
+                || head.tokenizer_sha256 != format!("{:x}", Sha256::digest(&tokenizer_bytes))
+                || !head.pieces.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                || head
+                    .pieces
+                    .iter()
+                    .any(|&(id, w)| id as usize >= bert_config.vocab_size || !w.is_finite())
+                || !head.weight.iter().all(|w| w.is_finite())
+            {
+                return Err(
+                    "Reading lens labels or dimensions do not match the checkpoint.".into(),
+                );
+            }
+            Some(head)
+        } else {
+            None
+        };
         let device = Device::Cpu;
         // `from_buffered_safetensors` casts each F16 weight tensor to F32 on load.
         let vb = VarBuilder::from_buffered_safetensors(weights_bytes, DType::F32, &device)
@@ -210,10 +314,15 @@ impl LoadedModel {
             classifier,
             tokenizer,
             labels,
+            assumption,
         })
     }
 
-    fn classify_chunk(&self, sentences: &[String]) -> Result<Vec<[f32; NUM_CLASSES]>, String> {
+    fn classify_chunk(
+        &self,
+        sentences: &[String],
+        mode: Mode,
+    ) -> Result<Vec<[f32; NUM_CLASSES]>, String> {
         if sentences.is_empty() {
             return Ok(Vec::new());
         }
@@ -227,8 +336,8 @@ impl LoadedModel {
             .first()
             .map(|encoding| encoding.get_ids().len())
             .unwrap_or(0);
-        if seq_len == 0 {
-            return Err("Tokenizer returned empty sequences.".into());
+        if batch_size != sentences.len() || seq_len < 2 || seq_len > self.labels.max_tokens {
+            return Err("Tokenizer returned an invalid batch.".into());
         }
 
         let mut ids = Vec::with_capacity(batch_size * seq_len);
@@ -276,12 +385,35 @@ impl LoadedModel {
             .to_vec2()
             .map_err(|error| format!("Cannot read model probabilities: {error}"))?;
 
+        if rows.len() != batch_size {
+            return Err("Incomplete reading lens predictions.".into());
+        }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let arr: [f32; NUM_CLASSES] = row
                 .try_into()
                 .map_err(|_| "Unexpected probability vector width.".to_owned())?;
+            if !arr.iter().all(|p| (0.0..=1.0).contains(p))
+                || (arr.iter().sum::<f32>() - 1.0).abs() > 0.001
+            {
+                return Err("Invalid reading lens probabilities.".into());
+            }
             out.push(arr);
+        }
+        if let Some(head) = self.assumption.as_ref().filter(|_| mode == Mode::Local) {
+            // The original classifier uses the mean. The correction was
+            // trained on the first word piece following the CLS token.
+            let first = hidden
+                .narrow(1, 1, 1)
+                .and_then(|h| h.squeeze(1))
+                .and_then(|h| h.to_vec2::<f32>())
+                .map_err(|e| format!("Cannot read assumption features: {e}"))?;
+            for ((row, features), input) in out.iter_mut().zip(first).zip(&encodings) {
+                if input.get_overflowing().is_empty() {
+                    let shift = head.shift(&features, input.get_ids());
+                    refine_assumption(row, shift, self.labels.solid_at);
+                }
+            }
         }
         Ok(out)
     }
@@ -290,10 +422,11 @@ impl LoadedModel {
         &self,
         sentences: &[String],
         batch_size: usize,
+        mode: Mode,
     ) -> Result<Vec<[f32; NUM_CLASSES]>, String> {
         let mut results = Vec::with_capacity(sentences.len());
         for chunk in sentences.chunks(batch_size.max(1)) {
-            results.extend(self.classify_chunk(chunk)?);
+            results.extend(self.classify_chunk(chunk, mode)?);
         }
         Ok(results)
     }
@@ -334,6 +467,7 @@ async fn load_or_get(dir: PathBuf) -> Result<Arc<LoadedModel>, String> {
 pub async fn classify(
     app: &tauri::AppHandle,
     sentences: Vec<String>,
+    mode: Mode,
 ) -> Result<Classification, String> {
     let Some((dir, _)) = resolve_installed_dir(app) else {
         return Err(
@@ -355,7 +489,7 @@ pub async fn classify(
 
     let runner = Arc::clone(&model);
     let probabilities =
-        tokio::task::spawn_blocking(move || runner.classify_all(&sentences, BATCH_SIZE))
+        tokio::task::spawn_blocking(move || runner.classify_all(&sentences, BATCH_SIZE, mode))
             .await
             .map_err(|error| format!("Local classification task failed: {error}"))??;
 
@@ -414,6 +548,92 @@ mod tests {
     }
 
     #[test]
+    fn refuses_an_ambiguous_label_map_or_invalid_thresholds() {
+        let dir = std::env::temp_dir().join(format!("lens-labels-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let valid = serde_json::json!({
+            "version": "1", "labels": CLASS_ORDER, "max_tokens": 96, "solid_at": 0.8, "dotted_at": 0.5,
+        });
+        for (field, value) in [("dotted_at", -0.1), ("solid_at", 1.01), ("dotted_at", 0.9)] {
+            let mut config = valid.clone();
+            config[field] = value.into();
+            std::fs::write(dir.join("labels.json"), config.to_string()).unwrap();
+            assert!(read_label_config(&dir).is_err());
+        }
+        let mut duplicate = valid;
+        duplicate["labels"][ASSUMPTION] = "claim".into();
+        std::fs::write(dir.join("labels.json"), duplicate.to_string()).unwrap();
+        assert!(read_label_config(&dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_assumption_head_counts_a_repeated_piece_only_once() {
+        let head: AssumptionHead = serde_json::from_str(include_str!("assumption.json")).unwrap();
+        let &(id, shift) = head.pieces.first().unwrap();
+        let first = vec![0.0; head.weight.len()];
+        assert_eq!(head.shift(&first, &[0, id, id, 0]), shift);
+        assert_eq!(head.shift(&first, &[0, 101, 102]), 0.0);
+    }
+
+    #[test]
+    fn assumption_correction_only_adds_a_solid_mark_to_an_uncertain_line() {
+        let mut row = [0.0; NUM_CLASSES];
+        row[0] = 0.8;
+        row[ASSUMPTION] = 0.2;
+        let before = row;
+        refine_assumption(&mut row, 10.0, 0.8);
+        assert_eq!(row, before);
+        row[0] = 0.7;
+        row[ASSUMPTION] = 0.3;
+        let before = row;
+        refine_assumption(&mut row, 1.0, 0.8);
+        assert_eq!(row, before);
+        refine_assumption(&mut row, f32::NAN, 0.8);
+        assert_eq!(row, before);
+        refine_assumption(&mut row, 4.0, 0.8);
+        assert!(row[ASSUMPTION] >= 0.8);
+        assert!((row.iter().sum::<f32>() - 1.0).abs() < 0.00001);
+    }
+
+    #[test]
+    #[ignore = "requires the v1 checkpoint at CHATGSD_LENS_MODEL_DIR"]
+    fn local_security_sentences_match_offline_evaluation() {
+        let model = LoadedModel::load_from_dir(&env_override_dir().unwrap()).unwrap();
+        let score = |rows: &str, mode| {
+            let (expected, texts): (Vec<_>, Vec<_>) = rows
+                .lines()
+                .map(|line| {
+                    let (label, sentence) = line.split_once('\t').unwrap();
+                    (label, sentence.to_owned())
+                })
+                .unzip();
+            let rows = model.classify_all(&texts, 12, mode).unwrap();
+            let (mut right, mut solid, mut assumptions) = (0, 0, 0);
+            for (row, label) in rows.iter().zip(&expected) {
+                for (i, value) in row.iter().enumerate() {
+                    if *value >= model.labels.solid_at {
+                        solid += 1;
+                        right += usize::from(CLASS_ORDER[i] == *label);
+                        assumptions += usize::from(i == ASSUMPTION && *label == "assumption");
+                    }
+                }
+            }
+            (right, solid, assumptions)
+        };
+        let development = include_str!("../../../../evals/reading-lens/distil/security-labels.tsv");
+        let prior_check =
+            include_str!("../../../../evals/reading-lens/distil/security-holdout.tsv");
+        let holdout = include_str!("../../../../evals/reading-lens/distil/security-final.tsv");
+        assert_eq!(score(development, Mode::Assisted), (32, 33, 0));
+        assert_eq!(score(development, Mode::Local), (40, 41, 8));
+        assert_eq!(score(prior_check, Mode::Assisted), (37, 37, 0));
+        assert_eq!(score(prior_check, Mode::Local), (46, 46, 9));
+        assert_eq!(score(holdout, Mode::Assisted), (45, 46, 0));
+        assert_eq!(score(holdout, Mode::Local), (56, 57, 11));
+    }
+
+    #[test]
     #[ignore = "requires an unpacked lens model at CHATGSD_LENS_MODEL_DIR"]
     fn parity_against_pytorch_export() {
         let dir = env_override_dir().expect("set CHATGSD_LENS_MODEL_DIR to the unpacked model dir");
@@ -427,7 +647,7 @@ mod tests {
 
         let texts: Vec<String> = parity.rows.iter().map(|row| row.text.clone()).collect();
         let probs = model
-            .classify_all(&texts, parity.batch_size)
+            .classify_all(&texts, parity.batch_size, Mode::Assisted)
             .expect("classify parity rows");
         assert_eq!(probs.len(), parity.rows.len());
 
@@ -466,7 +686,9 @@ mod tests {
         let mut times_ms = Vec::with_capacity(5);
         for _ in 0..5 {
             let start = Instant::now();
-            let _ = model.classify_chunk(&sample_12).expect("classify 12");
+            let _ = model
+                .classify_chunk(&sample_12, Mode::Local)
+                .expect("classify 12");
             times_ms.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         times_ms.sort_by(|a, b| a.total_cmp(b));

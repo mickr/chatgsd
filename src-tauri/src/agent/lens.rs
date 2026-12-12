@@ -680,7 +680,7 @@ pub async fn lens_label(
                     .into(),
             );
         }
-        let classification = lens_model::classify(&app, sentences).await?;
+        let classification = lens_model::classify(&app, sentences, lens_model::Mode::Local).await?;
         return Ok(classification
             .probabilities
             .iter()
@@ -728,7 +728,7 @@ pub async fn lens_label(
         .iter()
         .map(|&i| sentences[i].clone())
         .collect();
-    let Ok(classification) = lens_model::classify(&app, split_sentences).await else {
+    let Ok(classification) = lens_model::classify(&app, split_sentences, lens_model::Mode::Assisted).await else {
         return Ok(vote_assisted(&runs, count, vocabulary, None));
     };
     if classification.probabilities.len() != split_indices.len() {

@@ -1,0 +1,90 @@
+support	The kiosk trial ran in two libraries for nine business days.
+assumption	The kiosk design assumes a patron always leaves by the staffed exit.
+claim	That assumption is the weakest part of the case for expanding the pilot.
+question	Why are we assuming that visitors travel alone?
+support	The designers withdrew their assumption about queue length after observing the evening shift.
+recommendation	Don't assume a child will have a personal email address.
+assumption	Given that everybody has access to a printer, we can retire the paper slips.
+commitment	The accessibility team will check the new screens in both languages.
+support	Two participants needed help finding the privacy notice.
+claim	The consent prompt gives visitors too little information to make a choice.
+hedge	The warning might be hard to read in direct sunlight.
+support	The review board deferred its vote until the next session.
+recommendation	Display the intended recipient beside each document before delivery.
+assumption	We're counting on the session closing itself when a visitor walks away.
+support	The display remains active for 90 seconds after the last interaction.
+question	Has anyone checked the idle period on the older units?
+hedge	The new stands could make the side panel easier to see.
+assumption	Our design treats two people holding the same ticket as members of the same household.
+padding	A little more context would probably be helpful at this point.
+commitment	Pat to bring the revised consent flow to the working group.
+support	The team demonstrated a reset using a loan unit at the annex.
+recommendation	Remove the patron's name from the printed stub.
+claim	A common screen for staff and patrons makes an accidental disclosure more likely.
+support	The internal register identifies the librarian as the service owner.
+assumption	The launch decision rests on the premise that staff will recognise every returning visitor.
+question	Can the library show that a reset clears the last visitor's details?
+hedge	The trial results may understate the number of abandoned sessions.
+commitment	I'll circulate the signed decision next Tuesday.
+support	At the review, the architect repeated the condition for extending the trial.
+padding	That concludes the overview of our proposal.
+support	The overnight desk logged the first late shipment at 01:18.
+assumption	We assume the handheld scanners were showing local time that night.
+support	The duty officer checked the clock assumption against the delivery manifest.
+question	Is the initial volume estimate still the working assumption?
+support	Four depots reported missing confirmation messages.
+claim	The first update overstated the impact on deliveries.
+recommendation	List the events in the order they occurred, with the time zone for each entry.
+hedge	The backlog could have begun during the shift change.
+assumption	For our reconstruction, we take the loading bay register to be complete.
+support	The next morning, dispatch amended the total from 17 to 14.
+commitment	The depot manager will reconcile outstanding entries before the afternoon shift.
+support	The supervisor assumed control of dispatch at 02:00.
+claim	Closure was premature given the number of parcels still unaccounted for.
+assumption	Assuming each delayed shipment represents a separate order, fourteen customers need a call.
+recommendation	Test the assumption that cancellation notices reach temporary staff.
+question	When did the regional desk first see a delay?
+padding	We learned a great deal from the experience.
+support	The debrief minutes record no decision on weekend cover.
+assumption	The loss estimate relies on every unclaimed parcel being written off in full.
+hedge	There might have been more than one cause of the delay.
+commitment	Operations will replay the notification exercise in March.
+support	The engineers ruled out the proposed cause after comparing depot logs.
+assumption	Since the couriers always check the morning bulletin, a second notice would be unnecessary.
+claim	The reliance on verbal handovers made the scope harder to establish.
+question	Who can confirm the number of packages returned unopened?
+support	We have had two follow-up calls since the review.
+recommendation	Treat the first alert time and the start of the interruption as separate entries.
+hedge	The customer count is probably still too high.
+commitment	Samira to send an amended summary to the regional desks.
+padding	There is plenty for all of us to reflect on.
+support	The assessor examined ten disposal receipts from the central office.
+claim	The receipts do little to establish what happens at smaller branches.
+assumption	The funding request assumes each subcontractor will pay for its own inspections.
+question	Did anyone challenge the premise that collection dates and disposal dates coincide?
+hedge	It appears the certificate covers only the previous owner.
+recommendation	Ask the supplier for its sample selection method.
+support	The firm's assurance letter explicitly rejects the assumption of continuous supervision.
+assumption	Because all branches use identical procedures, reviewing the central office alone should suffice.
+commitment	The contract owner will ask about custody records during the next visit.
+support	The disposal log has no entries for the last week of August.
+padding	There are a few things to bear in mind as we go through this.
+assumption	Our cost model takes it for granted that a driver can serve six offices in one day.
+claim	A verbal assurance carries too little weight to close this issue.
+support	The supplier returned a spreadsheet with two worksheets and a covering letter.
+question	Does the sample include records from the new provider?
+recommendation	Do not rely on a forecast as evidence of past performance.
+hedge	The wording could refer to the parent company.
+support	Two reviewers signed the renewal form on different dates.
+assumption	For risk planning we presume every container is filled to the legal limit.
+commitment	Legal will check the renewal clause with the buyer tomorrow.
+support	The report sets out three assumptions about the collection process.
+question	What would disprove the supplier's assumption about volume?
+claim	The review leaves a material gap in the evidence for offsite storage.
+assumption	The risk register counts a missed collection as harmless on the assumption that spare space is always available.
+recommendation	Obtain separate disposal records for the two satellite offices.
+support	The second reviewer marked the original premise as untested.
+hedge	The missing signatures may have been provided on paper.
+commitment	I'll add the unresolved storage question to the next agenda.
+support	The vendor's internal audit ran from May through July.
+padding	Thank you for taking the time to read this assessment.

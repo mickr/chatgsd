@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useAgent } from "../../../context/AgentContext";
 import { getWorkspaceProfile, errorMessage } from "../../../services/agent";
+import { checkEvidence, evidenceModelStatus } from "../../../services/evidence";
+import { LocalCheck } from "./LocalCheck";
 import { captureRunBinding, executeDocumentTool, releaseRunBinding, serializeDocument, serializeSelection } from "../../../lib/agent/documentTools";
 import { capture, changedPassages, completeReads, fingerprint, history, library, recheck, relatedCaptures, relatedNotes, sourceChoices,
   type CaptureInput, type History, type IdeaEntry } from "../../../lib/agent/ideas/sources";
@@ -76,6 +78,7 @@ export function Ideas({ editor, noteId, folder, profile, blocked, onClose, captu
   const [excluded, setExcluded] = useState<string[]>([]);
   const [captureText, setCaptureText] = useState("");
   const [captureOpen, setCaptureOpen] = useState(captureFirst);
+  const [local, setLocal] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<IdeaProgress>();
@@ -259,7 +262,12 @@ export function Ideas({ editor, noteId, folder, profile, blocked, onClose, captu
         const reply = await agent.investigate(prompt, abort, name => setActivity(tools[name] ?? name), review);
         if (review || !reply.sources.length) return reply;
         return { ...reply, sources: await completeReads(reply.sources, evidence, profile, web, abort) };
-      }, signal, next => { setProgress(next); setActivity(""); });
+      }, signal, next => { setProgress(next); setActivity(""); }, async pairs => {
+        signal.throwIfAborted();
+        if (!(await evidenceModelStatus()).installed) return null;
+        setActivity("Checking quotes locally");
+        return checkEvidence(token, pairs, signal);
+      });
       signal.throwIfAborted();
       if (!valid()) throw new Error("The original note closed. Nothing was inserted.");
       const record: IdeaEntry = {
@@ -313,6 +321,7 @@ export function Ideas({ editor, noteId, folder, profile, blocked, onClose, captu
     setExcluded(previous => checked ? previous.filter(item => item !== id) : [...previous, id]);
   };
   const disabled = busy || !!blocked || !saved || !idea.trim() || !docHash;
+  if (local) return <LocalCheck token={token} initialClaim={idea.length < 3200 ? idea : ""} onClose={() => setLocal(false)} />;
   return (
     <section className="ideas" aria-label="Develop an idea" onKeyDown={event => {
       if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); }
@@ -342,6 +351,7 @@ export function Ideas({ editor, noteId, folder, profile, blocked, onClose, captu
           <select aria-label="Document type" value={artifact} onChange={event => setArtifact(event.target.value as Artifact)} disabled={busy}>
             {Object.entries(formats).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
           </select>
+          <button type="button" className="agent-panel-link" disabled={busy} onClick={() => setLocal(true)}>Local check</button>
           <button type="button" className="agent-panel-link" disabled={busy} onClick={() => {
             setCaptureOpen(!captureOpen);
             if (!captureOpen) requestAnimationFrame(() => request.current?.focus());

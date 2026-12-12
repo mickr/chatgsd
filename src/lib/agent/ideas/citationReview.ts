@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EvidenceCheck, EvidenceVerdict } from "../../../services/evidence";
 import { citationSection, passageSearch } from "./passages";
 import type { CitationReview, Claim, Source } from "./types";
 
@@ -100,6 +101,7 @@ function applyCheck(claim: Claim, id: string, passes: unknown[][]): Claim {
 
 export async function reviewCitations(
   claims: Claim[], sources: Source[], request: (prompt: string) => Promise<unknown>,
+  localCheck?: EvidenceCheck,
 ): Promise<Claim[]> {
   const byId = new Map(sources.map(s => [s.id, s]));
   const result = [...claims];
@@ -132,5 +134,37 @@ export async function reviewCitations(
     size += length;
   }
   await flush();
+  if (localCheck) await crossCheck(result, localCheck);
   return result;
+}
+
+// Only check a supported claim with a single exact quote. Complementary
+// partial quotes need the joint coverage judgment above. A local prediction
+// cannot establish a fact, overrule a dispute or turn a gap into a conflict.
+async function crossCheck(claims: Claim[], check: EvidenceCheck) {
+  const eligible = claims.flatMap((claim, index) =>
+    claim.status === "supported" && claim.citations.length === 1 && claim.citations[0].review?.verdict === "supports"
+      ? [{ index, claim: claim.text, passage: claim.citations[0].quote }] : []);
+  if (!eligible.length) return;
+  let answers: EvidenceVerdict[] | null;
+  try {
+    answers = await check(eligible.map(({ claim, passage }) => ({ claim, passage })));
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    answers = [];
+  }
+  if (answers === null) return; // No local model installed.
+  for (const [i, { index }] of eligible.entries()) {
+    const answer = answers.length === eligible.length ? answers[i] : undefined;
+    if (answer === "supports") continue;
+    const claim = claims[index];
+    const review: CitationReview = answer === "contradicts"
+      ? { verdict: "inconclusive", reason: "The local check found a possible conflict with this quote. Review the wording and scope." }
+      : answer === "unknown"
+        ? { verdict: "inconclusive", reason: "The local check could not confirm the whole claim from this quote alone." }
+        : { verdict: "unchecked", reason: answer === "tooLong"
+          ? "This claim and quote exceed the local model’s limit. Try a shorter passage."
+          : "The local evidence check did not finish." };
+    claims[index] = { ...claim, status: "unsupported", reason: review.reason, citations: [{ ...claim.citations[0], review }] };
+  }
 }

@@ -803,10 +803,10 @@ describe("NoteReadingLens", () => {
     ).toBe(false);
   });
 
-  it("labels sentences locally without cloud accounts and skips whole-note roles", async () => {
+  it.each([true, false])("keeps local sentence checks on device with cloud accounts ready=%s", async signedIn => {
     vi.useFakeTimers();
     const { editor, host } = openNote(
-      "First sentence states a finding clearly. Second sentence backs it up with numbers. Third sentence suggests what to do next. Fourth sentence adds detail. Fifth sentence closes the note.",
+      "The audit covered one site [1]. The count excludes temporary staff [2]. What happened at the other site [3]? Fourth sentence adds detail. Fifth sentence closes the note.",
     );
     mocks.invoke.mockImplementation(async (_cmd: string, args: { sentences: string[] }) =>
       args.sentences.map((_, i) => ({
@@ -820,8 +820,8 @@ describe("NoteReadingLens", () => {
       lensLabels: true,
       lensLabeller: "local",
       lensModelStatus: { installed: true, version: "1", source: "installed", archiveBytes: 61_477_375 },
-      engineRoomStatus: { status: "signed_out" },
-      status: { status: "signed_out", account: null },
+      engineRoomStatus: { status: signedIn ? "ready" : "signed_out" },
+      status: signedIn ? { status: "ready", account: { planNoticeSeen: true } } : { status: "signed_out", account: null },
     });
 
     await act(async () => {
@@ -834,9 +834,23 @@ describe("NoteReadingLens", () => {
     expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_roles")).toHaveLength(0);
     const labelCalls = mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_label");
     expect(labelCalls).toHaveLength(1);
-    expect(labelCalls[0][1]).toMatchObject({ labeller: "local" });
+    expect(labelCalls[0][1]).toMatchObject({ labeller: "local", vocabulary: "general" });
     expect(host.querySelector(".lens-mark.lens-question-solid")).not.toBeNull();
     expect(host.querySelector(".lens-mark.lens-hedge-dotted")).toBeNull();
+  });
+
+  it("does not fall back to either provider if the local model is removed", async () => {
+    vi.useFakeTimers();
+    const { editor } = openNote(
+      "An auditor requested evidence. The owner supplied a screenshot. It names one system. The other systems are unknown. Ask for their records.",
+    );
+    mocks.agent = makeAgent({
+      readingLens: true, lensLabels: true, lensLabeller: "local",
+      lensModelStatus: { installed: false, source: "none" },
+    });
+    await act(async () => root.render(<NoteReadingLens editor={editor} noteId="note-1" />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === "lens_label" || cmd === "lens_roles")).toEqual([]);
   });
 });
 

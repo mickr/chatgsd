@@ -1,0 +1,594 @@
+{
+  "split": "final",
+  "sha256": {
+    "final": "5426204e911bfcd149ab7c531e4eb2e29531e76ba7bbd6895cb4582522220fe7",
+    "contrasts": "00f5f7e918a758d311c0476cd01c73caa3c5ef08e9ccc4814369daf7971365fd",
+    "challenge": "16bb9f378a9b325c497f6e6c7b4817ec1c54cff71af8683f79915bac043c3854",
+    "train": "a49d10695228a0e0dd5b7ea0f822703ec9e040aef0db380a510a3134ae56cc47",
+    "tuning": "c8bc9658f6104ac818913d6a5c7cc66324b1d9fbd12e3a05dbf15422dc2cb1f9",
+    "holdout": "3b6d214073bf43d1c4f62f856d9f61e076a6e771f1da0f80c7c1dd087cfb29ea"
+  },
+  "small": {
+    "top": {
+      "all": {
+        "correct": 60,
+        "total": 108,
+        "false_support": 3,
+        "true_support": 13,
+        "false_conflict": 22
+      },
+      "design": {
+        "correct": 20,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 3,
+        "false_conflict": 9
+      },
+      "incident": {
+        "correct": 19,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 4,
+        "false_conflict": 5
+      },
+      "assurance": {
+        "correct": 21,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 6,
+        "false_conflict": 8
+      }
+    },
+    "gated": {
+      "all": {
+        "correct": 54,
+        "total": 108,
+        "false_support": 3,
+        "true_support": 8,
+        "false_conflict": 22
+      },
+      "design": {
+        "correct": 19,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 2,
+        "false_conflict": 9
+      },
+      "incident": {
+        "correct": 16,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 2,
+        "false_conflict": 5
+      },
+      "assurance": {
+        "correct": 19,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 4,
+        "false_conflict": 8
+      }
+    }
+  },
+  "base": {
+    "top": {
+      "all": {
+        "correct": 91,
+        "total": 108,
+        "false_support": 7,
+        "true_support": 36,
+        "false_conflict": 8
+      },
+      "design": {
+        "correct": 34,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 28,
+        "total": 36,
+        "false_support": 5,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "assurance": {
+        "correct": 29,
+        "total": 36,
+        "false_support": 2,
+        "true_support": 12,
+        "false_conflict": 4
+      }
+    },
+    "gated": {
+      "all": {
+        "correct": 94,
+        "total": 108,
+        "false_support": 5,
+        "true_support": 36,
+        "false_conflict": 7
+      },
+      "design": {
+        "correct": 34,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 29,
+        "total": 36,
+        "false_support": 4,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "assurance": {
+        "correct": 31,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 12,
+        "false_conflict": 3
+      }
+    }
+  },
+  "modern": {
+    "top": {
+      "all": {
+        "correct": 88,
+        "total": 108,
+        "false_support": 11,
+        "true_support": 36,
+        "false_conflict": 8
+      },
+      "design": {
+        "correct": 32,
+        "total": 36,
+        "false_support": 2,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 28,
+        "total": 36,
+        "false_support": 6,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "assurance": {
+        "correct": 28,
+        "total": 36,
+        "false_support": 3,
+        "true_support": 12,
+        "false_conflict": 4
+      }
+    },
+    "gated": {
+      "all": {
+        "correct": 79,
+        "total": 108,
+        "false_support": 1,
+        "true_support": 21,
+        "false_conflict": 8
+      },
+      "design": {
+        "correct": 29,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 8,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 27,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 8,
+        "false_conflict": 2
+      },
+      "assurance": {
+        "correct": 23,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 5,
+        "false_conflict": 4
+      }
+    }
+  },
+  "large": {
+    "top": {
+      "all": {
+        "correct": 95,
+        "total": 108,
+        "false_support": 7,
+        "true_support": 36,
+        "false_conflict": 6
+      },
+      "design": {
+        "correct": 34,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 30,
+        "total": 36,
+        "false_support": 5,
+        "true_support": 12,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 31,
+        "total": 36,
+        "false_support": 2,
+        "true_support": 12,
+        "false_conflict": 3
+      }
+    },
+    "gated": {
+      "all": {
+        "correct": 96,
+        "total": 108,
+        "false_support": 6,
+        "true_support": 36,
+        "false_conflict": 6
+      },
+      "design": {
+        "correct": 34,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 30,
+        "total": 36,
+        "false_support": 5,
+        "true_support": 12,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 32,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 12,
+        "false_conflict": 3
+      }
+    },
+    "paragraphs": {
+      "all": {
+        "correct": 93,
+        "total": 108,
+        "false_support": 3,
+        "true_support": 31,
+        "false_conflict": 6
+      },
+      "design": {
+        "correct": 32,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 10,
+        "false_conflict": 2
+      },
+      "incident": {
+        "correct": 29,
+        "total": 36,
+        "false_support": 3,
+        "true_support": 9,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 32,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 3
+      }
+    }
+  },
+  "adapted": {
+    "top": {
+      "all": {
+        "correct": 99,
+        "total": 108,
+        "false_support": 6,
+        "true_support": 36,
+        "false_conflict": 3
+      },
+      "design": {
+        "correct": 35,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 1
+      },
+      "incident": {
+        "correct": 30,
+        "total": 36,
+        "false_support": 5,
+        "true_support": 12,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 34,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 12,
+        "false_conflict": 1
+      }
+    },
+    "gated": {
+      "all": {
+        "correct": 97,
+        "total": 108,
+        "false_support": 5,
+        "true_support": 33,
+        "false_conflict": 3
+      },
+      "design": {
+        "correct": 35,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 12,
+        "false_conflict": 1
+      },
+      "incident": {
+        "correct": 29,
+        "total": 36,
+        "false_support": 4,
+        "true_support": 10,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 33,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 11,
+        "false_conflict": 1
+      }
+    },
+    "agreement": {
+      "all": {
+        "correct": 98,
+        "total": 108,
+        "false_support": 3,
+        "true_support": 32,
+        "false_conflict": 3
+      },
+      "design": {
+        "correct": 34,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 11,
+        "false_conflict": 1
+      },
+      "incident": {
+        "correct": 31,
+        "total": 36,
+        "false_support": 2,
+        "true_support": 10,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 33,
+        "total": 36,
+        "false_support": 1,
+        "true_support": 11,
+        "false_conflict": 1
+      }
+    },
+    "app": {
+      "all": {
+        "correct": 96,
+        "total": 108,
+        "false_support": 2,
+        "true_support": 31,
+        "false_conflict": 3
+      },
+      "design": {
+        "correct": 32,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 10,
+        "false_conflict": 1
+      },
+      "incident": {
+        "correct": 31,
+        "total": 36,
+        "false_support": 2,
+        "true_support": 10,
+        "false_conflict": 1
+      },
+      "assurance": {
+        "correct": 33,
+        "total": 36,
+        "false_support": 0,
+        "true_support": 11,
+        "false_conflict": 1
+      }
+    }
+  },
+  "head_sha256": "562048205342c28232b3f87b7b51beb97cdd078199ce342c92d325bcca80b984",
+  "app_verdicts": {
+    "single-copy": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "one-region": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "change-review": [
+      "unknown",
+      "contradicts",
+      "contradicts"
+    ],
+    "endpoint-plans": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "joining": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "workflow-splits": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "storefront": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "download-draft": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "service-zone": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "document-numbers": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "audience": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "old-events": [
+      "supports",
+      "unknown",
+      "unknown"
+    ],
+    "case-time": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "distribution": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "restore-log": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "handoff-dispatch": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "customer-estimate": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "review-chain": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "service-bulletin": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "mailbag": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "brief-gap": [
+      "supports",
+      "supports",
+      "contradicts"
+    ],
+    "retry-report": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "interruption": [
+      "supports",
+      "contradicts",
+      "contradicts"
+    ],
+    "review-update": [
+      "supports",
+      "supports",
+      "contradicts"
+    ],
+    "claims-identity": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "badge-vs-safety": [
+      "supports",
+      "contradicts",
+      "contradicts"
+    ],
+    "identities": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "work-sample": [
+      "supports",
+      "unknown",
+      "unknown"
+    ],
+    "archived-messages": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "certificate-coverage": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "supervisor": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "operations-record": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "outsource": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "minimum-term": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "closure-dates": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "claims-independent": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ]
+  }
+}

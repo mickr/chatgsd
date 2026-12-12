@@ -1,0 +1,18 @@
+{
+  "repository": "MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli",
+  "revision": "b3546ea6b0346eb6f8d5d68b13c7dc6d0376b3d7",
+  "files": {
+    "config.json": {
+      "bytes": 1056,
+      "sha256": "7f9d420b616691c5b575bab8839719aefbddc656d8e1316519414b097ce43e3d"
+    },
+    "tokenizer.json": {
+      "bytes": 8648889,
+      "sha256": "7aa118770f066a74530d161c7d0b994d0629cc0ff3a0df213f184192773f960a"
+    },
+    "model.safetensors": {
+      "bytes": 870182606,
+      "sha256": "c03cd208bf920b4fbbb182a0535859a566e8acc3477d2b536bf87b769978524b"
+    }
+  }
+}

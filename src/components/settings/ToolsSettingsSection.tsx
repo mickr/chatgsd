@@ -9,6 +9,7 @@ import { AntigravitySignIn } from "../agent/AntigravitySignIn";
 import { EngineRoomSignIn } from "../agent/EngineRoomSignIn";
 import { ContinueWithChatGPT, ManageUsage, PlanNotice } from "../agent/ChatGPTAccount";
 import { ComputerPermissions } from "../agent/ComputerPermissions";
+import { EvidenceModel } from "../agent/EvidenceModel";
 import { mod } from "../../lib/platform";
 import * as cliService from "../../services/cli";
 import type { CliStatus } from "../../services/cli";
@@ -535,7 +536,7 @@ const LENS_LABELLER_OPTIONS: ReadonlyArray<{
     id: "local",
     label: "Local model only",
     description:
-      "Needs only the model. Works offline, is less accurate and leaves more sentences unmarked.",
+      "Uses general sentence labels on this device, even for notes with citations. Skips ChatGPT main ideas and risks and Engine Room sentence checks.",
   },
 ];
 
@@ -776,6 +777,7 @@ export function ToolsSettingsSection() {
         <FollowAlongSettings />
         <InternetAccessSettings />
         <ReadingLensSettingsCard />
+        <EvidenceModel />
       </section>
 
       {/* CLI Tool (macOS only) */}

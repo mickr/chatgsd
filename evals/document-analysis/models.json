@@ -1,0 +1,56 @@
+{
+  "small": {
+    "repository": "cross-encoder/nli-deberta-v3-small",
+    "revision": "fa2804872c3b4bd748f38c0185cc85775361e735",
+    "files": {
+      "config.json": {
+        "bytes": 1052,
+        "sha256": "885d0dceae8fa5c136da9209121ec9eb11160488e840de3bc1f29353674e5712"
+      },
+      "tokenizer.json": {
+        "bytes": 8656624,
+        "sha256": "5124ef2ead1a10a717703bc436de7f353da76d6340e4587719b42b1693707964"
+      },
+      "model.safetensors": {
+        "bytes": 567605820,
+        "sha256": "ebc79588dd73ccfb6a3f6078519cfbf512c5305384c5ea1845bc71cd32216e86"
+      }
+    }
+  },
+  "base": {
+    "repository": "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli",
+    "revision": "6f5cf0a2b59cabb106aca4c287eed12e357e90eb",
+    "files": {
+      "config.json": {
+        "bytes": 1090,
+        "sha256": "a6c616d6dabeacf90fd0e776c741d3f0f30a05533ccf0bd3b5b62e94cfaa8d57"
+      },
+      "tokenizer.json": {
+        "bytes": 8656646,
+        "sha256": "05402ffae6dd382a8491b1d29bfc139bec5d332662e86a026f433ce54c25c202"
+      },
+      "model.safetensors": {
+        "bytes": 368877646,
+        "sha256": "06d6fd89edd4f97816831626daafbdb0b029cf63bae8edc0bccab1d64e2e7707"
+      }
+    }
+  },
+  "modern": {
+    "repository": "tasksource/ModernBERT-base-nli",
+    "revision": "de4ab7e77845098b7fab7f6ab9d370ddff27b19c",
+    "files": {
+      "config.json": {
+        "bytes": 5541,
+        "sha256": "f0d479a376b7deb30d5a00c14114f40b937097d0791ec20ca95e57347ae76391"
+      },
+      "tokenizer.json": {
+        "bytes": 3583499,
+        "sha256": "05c5c40d6a7c23400de4486f6cb365b9a858de6da81bdcbfe1aff016d2a2cc23"
+      },
+      "model.safetensors": {
+        "bytes": 598442860,
+        "sha256": "86c32c52ce38b8f26e028ca959b06daee3a5f3f6947c63258bc8695dde88a465"
+      }
+    }
+  }
+}

@@ -295,6 +295,38 @@ describe("labelRoles", () => {
     expect(meaningMarks).toHaveLength(5);
   });
 
+  it("keeps local sentences moving while a previous provider request finishes", async () => {
+    const blocks = [blockWithSentences(5, "Local")];
+    let release!: (value: unknown[]) => void;
+    invoke.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValueOnce(Array(5).fill({ label: "claim", agreeing: 3, settledBy: "model" }));
+    const pending = labelRoles(blocks);
+    await Promise.resolve();
+    const local = labelBlocks(blocks, "general", { labeller: "local", modelInstalled: true });
+    await Promise.resolve();
+    const beforeRelease = invoke.mock.calls.length;
+    release(Array(5).fill({ role: null, agreeing: 0, dropped: false, riskAgreeing: 0 }));
+    await pending;
+    expect(await local).toHaveLength(5);
+    expect(beforeRelease).toBe(2);
+  });
+
+  it("does not cache incomplete or impossible risk votes", async () => {
+    const blocks = [blockWithSentences(5, "Risk")];
+    const row = { role: null, agreeing: 0, dropped: false, riskAgreeing: 0 };
+    const onError = vi.fn();
+    invoke.mockResolvedValueOnce([row])
+      .mockResolvedValueOnce(Array(5).fill({ ...row, riskAgreeing: 4 }))
+      .mockResolvedValueOnce(Array(5).fill(row));
+    for (let failure = 0; failure < 2; failure++) {
+      expect(await labelRoles(blocks, { onError })).toEqual([]);
+      expect(hasCachedRoles(blocks)).toBe(false);
+    }
+    await labelRoles(blocks, { onError });
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(hasCachedRoles(blocks)).toBe(true);
+  });
+
   it("asks about a note that is mostly list lines as notes, and about prose as prose", async () => {
     const listed = (prefix: string): LensBlock => ({ ...blockWithSentences(2, prefix), listed: true });
     invoke.mockImplementation(async (_command, args) =>

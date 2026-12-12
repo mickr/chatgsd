@@ -1,8 +1,8 @@
 # Training a small local model for the lens labels
 
-A worked example of distillation: teaching a 33M-parameter encoder to label note sentences the way the hosted model does, so it can run on the Mac in milliseconds. Everything here was run on December 4, 2026. The numbers are from that run.
+A 33M-parameter encoder learns to label sentences from the hosted model's votes and runs on the Mac in milliseconds. The original experiments below are from December 4, 2026.
 
-Nothing in the app uses the result yet. This folder is the method, kept so it can be repeated and learned from.
+The app uses the v1 model for local sentence labels and for settling split votes. The [December 12 update](#recognising-assumptions-in-security-reviews) adds a correction for local labels. [Passage and claim checks](../../document-analysis/README.md) have a separate model and evaluation.
 
 ## The idea
 
@@ -423,3 +423,55 @@ Two things were learned on the way out of the door.
 | Shipped copy alone, marking only at 0.5 confidence or more | marks 87% of sentences, 90.1% of marks right |
 
 The archive is the `lens-labeller-1.tar.gz` asset of the `lens-model-1` release, which is a pre-release and never the latest, because the app's updater reads the latest release.
+
+## Recognising assumptions in security reviews
+
+On December 12 we froze the shipped encoder and classifier and trained a
+small correction to the assumption score. No new download is needed for an
+existing v1 install. The correction only runs in **Local model only**. It
+leaves every confident v1 decision in place, skips truncated sentences and
+only adds an assumption when the adjusted score reaches 0.8. Assisted
+tie-breaking still uses the original probabilities.
+
+Training used 252 invented sentences in [assumptions-train.tsv](assumptions-train.tsv),
+including observed facts, questions and instructions that mention or
+challenge an assumption. We also asked the correction to preserve v1's
+probabilities on the 12,829 previously generated sentences from 300
+synthetic notes. The new fit uses no work documents or reader feedback.
+The original v1 model's training history is described above.
+
+The correction uses 384 features from the first word piece and 359 learned
+weights for word pieces seen in at least two training examples. Each counts
+once per sentence. Both the model and tokenizer must match v1. In five
+folds holding out whole synthetic notes, all 12 additional solid assumption
+marks agreed with at least two earlier teacher votes. That comparison
+informed model selection. The teacher can be wrong.
+
+| Invented sentence set | Original correct / solid | Updated correct / solid | Assumptions marked solid after fitting |
+| --- | ---: | ---: | ---: |
+| 60 development sentences | 32/33 | 40/41 | 8/12 |
+| 72 sentences used to evaluate the first correction | 37/37 | 46/46 | 9/12 |
+| 90 fresh sentences after freezing this version | 45/46 | 56/57 | 11/15 |
+
+V1 gave no solid assumption marks on any of these sets. The 72-sentence
+check exposed a recall problem and motivated the second round of training.
+Only [security-final.tsv](security-final.tsv) was fresh for the last
+comparison. It covers a design review, an incident and a vendor assessment,
+30 sentences each. Top-label accuracy on those 90 went from 69 to 79.
+The updated reader still missed four assumptions at the solid threshold.
+It doesn't verify the truth of a premise.
+
+Run from the repository root with Python 3.12, the
+[evaluation dependencies](../../document-analysis/requirements.txt) and
+`CHATGSD_LENS_MODEL_DIR` set to the unpacked v1 folder.
+
+```sh
+python evals/reading-lens/distil/assumptions.py --model "$CHATGSD_LENS_MODEL_DIR"
+cargo test --manifest-path src-tauri/Cargo.toml --lib agent::lens_model::tests -- --include-ignored
+```
+
+Scoring needs only the v1 files and the bundled [correction](../../../src-tauri/src/agent/lens_model/assumption.json).
+To rebuild the correction, add `--fit "$SILVER_SYNTH" --validate` to the Python
+command. It requires the original local folder of synthetic notes, checks
+the corpus fingerprint, counts agreement by held-out note and replaces the
+bundled correction. It skips the two later sentence sets during fitting.
