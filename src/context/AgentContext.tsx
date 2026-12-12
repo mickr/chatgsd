@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { useAgentDocument } from "./AgentDocumentContext";
 import * as agent from "../services/agent";
 import * as notes from "../services/notes";
+import { investigationEvents } from "../lib/agent/ideas/investigation";
+import type { InvestigationReply } from "../lib/agent/ideas/types";
 import type { Settings } from "../types/note";
 import type { Spec } from "@json-render/core";
 import { uiGuide } from "../lib/agent/ui/catalog";
@@ -249,7 +251,9 @@ interface HeldThoughtReview {
   folder: string;
   email: string;
 }
+type Investigation = ReturnType<typeof investigationEvents> & { citationReview: boolean };
 interface ActiveRun {
+  investigation?: Investigation;
   thoughtReview?: HeldThoughtReview;
   returnedThought?: string;
   /** Description of an argument map that was open when the writer sent this chat message. */
@@ -280,6 +284,7 @@ export interface WritingSuggestion {
 }
 export interface ActiveWritingOffer { id: string; prepared: PreparedWritingOffer; stale: boolean }
 interface SendOptions {
+  investigation?: Investigation;
   thoughtReview?: HeldThoughtReview;
   checkIn?: boolean;
   route?: agent.ModelRoute;
@@ -393,6 +398,7 @@ export interface AgentContextValue {
   pendingQuestion: QuestionItem | null;
   answerQuestion: (answer: QuestionAnswer) => Promise<void>;
   conversation: Conversation;
+  investigate: (prompt: string, signal: AbortSignal, activity?: (name: string) => void, citationReview?: boolean) => Promise<InvestigationReply>;
   send: (prompt: string, computerAccess?: boolean, mode?: "coedit" | "companion", options?: SendOptions) => Promise<boolean>;
   /** Redirects the working agent with a message, without stopping it. False if there was nothing to steer. */
   steer: (text: string) => Promise<boolean>;
@@ -672,6 +678,7 @@ export function AgentProvider({
       const activeEditor = latestEditorRef.current.current;
       if (activeEditor && !activeEditor.isDestroyed) clearAgentPresence(activeEditor);
       for (const [runId, run] of runs.current) {
+        run.investigation?.reject(new DOMException("Workspace changed.", "AbortError"));
         releaseRunBinding(activeEditor, run.binding);
         if (!runId.startsWith("pending:")) void agent.cancelRun(runId).catch(() => {});
       }
@@ -1164,6 +1171,18 @@ export function AgentProvider({
         run.lastSeq = payload.seq;
       }
       const event = payload.event;
+      if (run.investigation) {
+        if (event.type === "done" || event.type === "error") {
+          releaseRunBinding(editorRef.current, run.binding);
+          runs.current.delete(payload.runId);
+          updateConversation(run.noteId, (conversation) => ({
+            ...conversation, runId: null, expression: undefined,
+          }));
+        }
+        if (run.cancelRequested) run.investigation.reject(new DOMException("Investigation stopped.", "AbortError"));
+        else run.investigation.receive(event);
+        return;
+      }
       if (event.type === "expression") {
         if (run.cancelRequested ||
             conversationsRef.current[run.noteId]?.runId !== payload.runId) return;
@@ -1451,6 +1470,14 @@ export function AgentProvider({
         }
         return;
       }
+      if (run.investigation?.citationReview) {
+        await agent.toolRespond(request.requestId, false, "Citation reviews cannot use tools.");
+        return;
+      }
+      if (run.investigation && !["read_document", "worker_presence"].includes(request.name)) {
+        await agent.toolRespond(request.requestId, false, "Investigations cannot change the document or request actions.");
+        return;
+      }
       if (request.name === "offer_writing_help") {
         try {
           const editor = editorRef.current;
@@ -1607,13 +1634,13 @@ export function AgentProvider({
       if (!checkIn) prepareCompanionMessage();
       if (conversationsRef.current[currentNote.id]?.runId) return false;
       const temporaryId = `pending:${crypto.randomUUID()}`;
-      const binding = captureRunBinding(editor, temporaryId, !checkIn);
+      const binding = captureRunBinding(editor, temporaryId, !checkIn && !options.investigation);
       if (!binding) return false;
       if (binding.noteId !== currentNote.id) {
         releaseRunBinding(editor, binding);
         return false;
       }
-      const readOnly = checkIn && mode === "companion";
+      const readOnly = !!options.investigation || (checkIn && mode === "companion");
       if (!readOnly) {
         reviewVersion.current++;
         setAssessingWriting(false);
@@ -1651,7 +1678,8 @@ export function AgentProvider({
         thoughtReview: options.thoughtReview,
         hadOpenMap: openMapSnapshot,
         cancelRequested: false,
-        ...(readOnly ? { suggestion: { text: "", document: editor.state.doc, requested: options.requested,
+        ...(options.investigation ? { investigation: options.investigation }
+          : readOnly ? { suggestion: { text: "", document: editor.state.doc, requested: options.requested,
           ...(options.startersOnly ? { startersOnly: true as const } : {}),
           ...(options.research && webAccess ? { web: true as const } : {}),
           ...(options.ledger ? { ledger: options.ledger } : {}),
@@ -1660,7 +1688,7 @@ export function AgentProvider({
       runs.current.set(temporaryId, run);
       const sessionId =
         conversationsRef.current[binding.noteId]?.sessionId ?? null;
-      const routedModel = readOnly && companionModel
+      const routedModel = readOnly && !options.investigation && companionModel
         ? companionModel
         : options.route === "fast" && agent.modelProvider(model) === "chatgpt"
           ? models.find((item) => item.id.includes("luna"))?.id ?? model
@@ -1679,7 +1707,8 @@ export function AgentProvider({
         !readOnly && priorityMode && routedModelInfo?.serviceTiers?.some((tier) => tier.id === "priority")
           ? "priority"
           : null;
-      const context = {
+      const citationReview = options.investigation?.citationReview;
+      const context = citationReview ? { noteId: binding.noteId, noteTitle: "", selection: null } : {
         noteId: binding.noteId,
         noteTitle: binding.noteTitle,
         selection: binding.selectionMarkdown,
@@ -1725,22 +1754,25 @@ export function AgentProvider({
         const effectivePermission = readOnly
           ? "read_only"
           : (conversationsRef.current[binding.noteId]?.permissionOverride ?? permissionMode);
+        options.investigation?.signal.throwIfAborted();
         const { runId } = await agent.startRun({
           scopeToken: profile.token,
+          ...(options.investigation && { investigation: true }),
+          ...(citationReview && { citationReview: true }),
           readOnly,
           permissionMode: effectivePermission,
           model: routedModel || null,
           ...(routedEffort ? { effort: routedEffort } : {}),
           ...(routedServiceTier ? { serviceTier: routedServiceTier } : {}),
-          uiGuide,
+          uiGuide: options.investigation ? "" : uiGuide,
           sessionId: readOnly ? null : sessionId,
           prompt: prefix ? `${prefix}\n\nThe writer's message:\n${prompt.trim()}` : prompt.trim(),
           computerAccess: readOnly ? false : allowComputer,
           webAccess: readOnly ? !!options.research && webAccess : webAccess,
-          researchModel: !researchAllowed ? null : mode === "companion"
+          researchModel: citationReview || !researchAllowed ? null : mode === "companion"
             ? (agent.modelProvider(routedModel) === "chatgpt" ? routedModel || null : researchModel || null)
             : researchModel || null,
-          researchBrief,
+          researchBrief: citationReview ? null : researchBrief,
           ...(!readOnly && (!profile.isolated || profile.skills) && options.skill ? { skill: options.skill } : {}),
           fastEditorModel: fastEditor,
           context,
@@ -1775,6 +1807,7 @@ export function AgentProvider({
         return true;
       } catch (error) {
         if (!scope.active || !runs.current.has(temporaryId)) return false;
+        options.investigation?.reject(new Error(agent.errorMessage(error)));
         runs.current.delete(temporaryId);
         setCoeditingSession(haltedSession(binding.documentSession));
         releaseRunBinding(editorRef.current, binding);
@@ -1812,6 +1845,35 @@ export function AgentProvider({
       prepareCompanionMessage,
     ],
   );
+  const investigate = useCallback((prompt: string, signal: AbortSignal, activity?: (name: string) => void, citationReview = false) =>
+    new Promise<InvestigationReply>((resolve, reject) => {
+      signal.throwIfAborted();
+      const cleanup = () => {
+        window.clearTimeout(deadline);
+        signal.removeEventListener("abort", cancel);
+      };
+      const investigation = {
+        ...investigationEvents(signal, (reply) => { cleanup(); resolve(reply); },
+          (error) => { cleanup(); reject(error); }, activity),
+        citationReview,
+      };
+      const cancel = () => {
+        for (const [id, run] of runs.current) {
+          if (run.investigation !== investigation) continue;
+          run.cancelRequested = true;
+          if (!id.startsWith("pending:")) void agent.cancelRun(id).catch(() => {});
+        }
+        investigation.reject(signal.aborted
+          ? new DOMException("Investigation stopped.", "AbortError")
+          : new Error("The investigation timed out."));
+      };
+      const deadline = window.setTimeout(cancel, 180_000);
+      signal.addEventListener("abort", cancel, { once: true });
+      void send(prompt, false, "coedit", { investigation, research: !citationReview, openRequest: false })
+        .then(started => {
+          if (!started) investigation.reject(new Error("Couldn't start the investigation. Check your model and open note."));
+        }).catch(error => investigation.reject(error));
+    }), [send]);
   const steer = useCallback(async (text: string) => {
     const message = text.trim();
     const id = currentNote && conversationsRef.current[currentNote.id]?.runId;
@@ -3092,6 +3154,7 @@ export function AgentProvider({
       setResearchBrief,
       dismissSkillOffer,
       conversation,
+      investigate,
       send,
       steer,
       stop,
@@ -3227,6 +3290,7 @@ export function AgentProvider({
       setResearchBrief,
       dismissSkillOffer,
       conversation,
+      investigate,
       send,
       steer,
       stop,

@@ -145,6 +145,9 @@ export const onWorkspaceChanged = (handler: () => void) => listen("agent:workspa
 
 export interface StartRunRequest {
   scopeToken: string;
+  investigation?: boolean;
+  /** Evaluate only the supplied claim and citations in a fresh turn with no tools. */
+  citationReview?: boolean;
   /** Background writing check-ins can read the note but cannot edit or use other apps. */
   readOnly?: boolean;
   /** Local harness permission mode for Codex and Antigravity runs. */

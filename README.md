@@ -103,6 +103,56 @@ the instructions and save. Try “Capture: Two buyers asked for an export.”
 The agent drafts Markdown in chat. Ask it to append the entry to save it.
 Switch the skill off in Skills to stop discovery. Existing entries stay put.
 
+### Develop an idea
+
+1. Open a saved note. Select a passage and choose **Develop this idea**, or open
+   **Ideas** in the agent panel. You can edit the starting question there.
+2. Use **Sources** to paste an excerpt, capture a public URL with web research
+   enabled, or choose a PDF with selectable text on macOS. With the app active,
+   press **⌘⇧K** or **Ctrl+Shift+K** to open capture. Press **Enter** to save.
+3. Check the suggested sources. Expand a source to see the passages that
+   match your idea. ChatGSD searches the full readable text locally and ranks
+   passages again as the review changes focus. The selected model receives
+   relevant excerpts and can read other permitted material during an investigation.
+4. Choose the document type and select **Develop**. Open **Map** to follow a
+   branch, **Design** to read the draft, or **Evidence** to inspect the claims.
+   The first draft appears before the evidence review finishes. The agent can
+   check and revise the draft twice.
+5. Open a claim to see each quotation, its context and the reviewer's reason.
+   ChatGSD matches quotes exactly, then asks the selected model to judge each
+   citation using the quoted words and attribution alone. When there is more
+   context, a separate session checks for qualifications and contradictions.
+   Context can weaken a verdict but cannot supply a missing fact. Neither
+   session sees the writer's verdict or has chat history or tools.
+   The same checks run after every revision. A missing
+   review cannot establish support. Use **Verify** to recheck an older design.
+   **Defend** asks a review question. Enter your answer and select **Answer**.
+6. Select **Insert into note** to append the design, diagram, evidence, and
+   open questions. Undo once to remove the insertion.
+
+Captures stay in the current folder and account's library. Removing a capture
+leaves the copies in earlier designs intact. Design history follows the note
+and is separate for each combination of project and connected-service access.
+If a note or local passage changes, choose **Revisit** before insertion.
+With web research on, **Revisit** also fetches public pages again. Older
+partial web captures refresh on the next review with web research enabled.
+Recapture older partial pastes or PDFs to include the missing text. Web
+downloads over 2,000,000 bytes and PDF files or extracted text over 20 MiB
+are rejected. PDF pages without selectable text, paged tool responses and
+other partial reads are marked as excerpts. The reviewer judges the supplied
+evidence. It cannot establish that a source is accurate or up to date.
+Enable **Watch local sources** on a saved draft to check for new matches and
+changed passages every five minutes while Ideas is open. These checks run
+locally. Choose **Revisit** to send the updated material to the model.
+
+Investigations use the selected provider. Codex and Antigravity can delegate
+read-only reviews. Engine Room can make direct lookups. Connected tools must
+declare read-only access and have an Allow policy. For an experiment, choose
+**Draft experiment handoff in chat** to prepare a request for your agent.
+Review it before sending. Ideas does not run the experiment.
+
+### Edit a note
+
 Scratch keeps document editing on its direct TipTap transaction tools. The agent
 has a separate caret that follows its work while your selection stays yours.
 Edits land immediately, with a subtle highlight on the agent's current edit,
@@ -303,6 +353,7 @@ ChatGSD is designed to be usable without a mouse. Here are the essentials to get
 | `Cmd+Shift+Enter` | Toggle Focus mode      |
 | `Cmd+Shift+F`     | Search notes           |
 | `Cmd+J`           | Toggle agent panel     |
+| `Cmd+Shift+K`     | Capture an idea source |
 | `Cmd+Option+B`    | Toggle agent panel     |
 | `Cmd+Option+→`    | Focus agent sidebar    |
 | `Cmd+Option+←`    | Focus note             |

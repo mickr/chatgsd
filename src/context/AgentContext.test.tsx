@@ -218,6 +218,74 @@ it("drops the old conversation and callbacks when another root has the same note
   expect(current.conversation.items).toEqual([]);
 });
 
+it("keeps the investigation outside chat, denies edits and releases the note for the next pass", async () => {
+  await openPanel();
+  for (const pass of ["Draft", "Verify"]) {
+    let result!: ReturnType<typeof current.investigate>;
+    act(() => { result = current.investigate(pass, new AbortController().signal); });
+    await settle();
+    expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({
+      prompt: pass, investigation: true, sessionId: null, readOnly: true, permissionMode: "read_only", computerAccess: false,
+    }));
+    act(() => {
+      mocks.toolHandler?.({ runId: "run-1", requestId: pass, name: "edit_document", args: { edits: [] } });
+      mocks.eventHandler?.({ runId: "run-1", event: { type: "session", sessionId: "private" } });
+      mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: pass } });
+      mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } });
+    });
+    await expect(result).resolves.toMatchObject({ text: pass });
+    expect(agent.toolRespond).toHaveBeenCalledWith(pass, false, expect.any(String));
+    expect(current.conversation).toMatchObject({ runId: null, items: [], sessionId: null });
+  }
+  expect(agent.saveConversation).not.toHaveBeenCalled();
+});
+
+it("sends the citation reviewer only its evidence and refuses even a live note read", async () => {
+  await openPanel();
+  act(() => {
+    current.setWebAccess(true);
+    current.setResearchBrief("Private web preferences");
+    current.setModel("gpt-x");
+  });
+  const prompt = "Check the supplied quotation.";
+  let result!: ReturnType<typeof current.investigate>;
+  act(() => { result = current.investigate(prompt, new AbortController().signal, undefined, true); });
+  await settle();
+  expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({
+    prompt, model: "gpt-x", investigation: true, citationReview: true,
+    sessionId: null, readOnly: true, permissionMode: "read_only", computerAccess: false,
+    webAccess: false, researchModel: null, researchBrief: null, uiGuide: "",
+    context: { noteId: "trip", noteTitle: "", selection: null },
+  }));
+  act(() => {
+    mocks.toolHandler?.({ runId: "run-1", requestId: "review", name: "read_document", args: {} });
+    mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: "{}" } });
+    mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } });
+  });
+  await expect(result).resolves.toEqual({ text: "{}", sources: [], failures: [] });
+  expect(agent.toolRespond).toHaveBeenCalledWith("review", false, expect.any(String));
+  expect(current.conversation).toMatchObject({ runId: null, items: [], sessionId: null });
+});
+
+it("cancels an investigation when the workspace switches while waiting for its run id", async () => {
+  await openPanel();
+  let respond!: (id: { runId: string }) => void;
+  vi.mocked(agent.startRun).mockReturnValueOnce(new Promise(resolve => { respond = resolve; }));
+  let result!: ReturnType<typeof current.investigate>;
+  act(() => { result = current.investigate("Check one claim", new AbortController().signal); });
+  const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" });
+  await settle();
+  mocks.notesFolder = "/second";
+  await act(async () => {
+    root.render(<AgentProvider editorRef={{ current: editor }} editor={editor}><Probe /></AgentProvider>);
+  });
+  await rejected;
+  respond({ runId: "late-investigation" });
+  await settle();
+  expect(agent.cancelRun).toHaveBeenCalledWith("late-investigation");
+  expect(current.conversation.items).toEqual([]);
+});
+
 it("cancels a late run id after switching accounts", async () => {
   await openPanel();
   let resolveRun!: (value: { runId: string }) => void;

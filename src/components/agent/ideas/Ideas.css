@@ -1,0 +1,77 @@
+.ideas {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 12px;
+  color: var(--color-text);
+  line-height: 1.5;
+}
+.ideas-heading,
+.ideas-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ideas-heading {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.ideas-heading button { flex-shrink: 0; }
+.ideas select {
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-bg-muted);
+  padding: 4px 6px;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 60%;
+}
+.ideas-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.ideas-scroll > * + * { margin-top: 10px; }
+.ideas-label { display: block; font-size: 14px; font-weight: 600; }
+.ideas textarea {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  resize: vertical;
+  min-height: 52px;
+  max-height: 25vh;
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+}
+.ideas textarea:focus { outline: 1px solid var(--color-text-muted); }
+.ideas-muted, .ideas-summary, .ideas-source details { font-size: 11px; color: var(--color-text-muted); }
+.ideas-summary { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ideas-capture { display: grid; gap: 8px; }
+.ideas-source {
+  padding-block: 7px;
+  border-top: 1px solid var(--color-border);
+}
+.ideas-source label, .ideas-source summary { cursor: pointer; }
+.ideas-source input { accent-color: var(--color-accent); vertical-align: middle; }
+.ideas-source details { padding-left: 18px; }
+.ideas-source p { padding-block: 5px; white-space: pre-wrap; user-select: text; }
+.ideas [role="alert"] { border-left: 2px solid var(--color-accent); padding: 4px 8px; }
+.ideas-actions {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--color-border);
+  display: grid;
+  gap: 8px;
+}
+.ideas-buttons { display: flex; flex-wrap: wrap; gap: 3px; }
+.ideas-buttons > button { flex: 1; padding: 6px 8px; border-radius: 6px; font-size: 12px; }
+.ideas .agent-panel-link { text-decoration: none; }
+.ideas-buttons .agent-panel-link:hover:not(:disabled) { background: var(--color-bg-muted); opacity: 1; }

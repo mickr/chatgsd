@@ -1,5 +1,6 @@
 import { WorkingMemory } from "./WorkingMemory";
 import { HypothesisCard } from "./HypothesisCard";
+import { Ideas } from "./ideas/Ideas";
 import { serializeSelection } from "../../lib/agent/documentTools";
 import { McpServices } from "./McpServices";
 import { ContextCenter } from "./ContextCenter";
@@ -343,6 +344,21 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   const [reviewIndex, setReviewIndex] = useState(-1);
   const [sending, setSending] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const [ideasMode, setIdeasMode] = useState<"develop" | "capture" | null>(null);
+  const ideaDocument = !!notesFolder && !!currentNote && !isProjectFileId(currentNote.id);
+  useEffect(() => { setIdeasMode(null); }, [currentNote?.id]);
+  useEffect(() => {
+    const quickCapture = (event: KeyboardEvent) => {
+      if (!ideaDocument || !(event.metaKey || event.ctrlKey) || !event.shiftKey ||
+          event.altKey || event.code !== "KeyK" || event.repeat || event.isComposing) return;
+      event.preventDefault();
+      setContextOpen(false);
+      setIdeasMode("capture");
+      if (!visible) agent.focusPanel();
+    };
+    window.addEventListener("keydown", quickCapture);
+    return () => window.removeEventListener("keydown", quickCapture);
+  }, [ideaDocument, visible, agent.focusPanel]);
   // ⌘⇧J opens the context center while the panel is open; ⌘J alone toggles the panel.
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
@@ -379,7 +395,7 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   // A background check-in keeps the conversation's earlier context (none on a
   // note just opened), so only the writer's own run owns the title and passage.
   const writerRun = running && !agent.companionChecking;
-  const contextTitle = writerRun
+  const contextTitle = writerRun && !ideasMode
     ? conversation.context?.noteTitle
     : currentNote?.title;
   const hasRunSelection = writerRun && !!conversation.context?.selection;
@@ -711,6 +727,9 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
       },
     }));
   const selectionActions = selectionRange && !reason ? actionsFor(SELECTION_ACTIONS, selectionRange) : [];
+  if (ideaDocument && selectionRange && !reason)
+    selectionActions.unshift({ label: "Develop", title: "Develop this idea", icon: FileDescriptionIcon,
+      onSelect: () => setIdeasMode("develop") });
   const passage = selectionRange && currentNote && !isProjectFileId(currentNote.id) ? () => {
     const editor = agent.editor;
     if (!editor || editor.isDestroyed || editor.storage.scratchDocument.noteId !== currentNote.id) return null;
@@ -928,6 +947,11 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
             {presence.label}
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-3.5 self-center">
+          {ideaDocument && !ideasMode && (
+            <button type="button" title="Develop an idea or capture a source (⌘⇧K)"
+              className="agent-panel-link shrink-0" onClick={() => setIdeasMode("develop")}
+              disabled={running && !agent.companionChecking}>Ideas</button>
+          )}
           <SentimentMeter />
           {(agent.coediting || running || agent.canFollowAlong) && (
             <button
@@ -944,6 +968,16 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
           )}
           </span>
         </div>
+        {ideasMode && ideaDocument && currentNote && notesFolder && agent.workspaceProfile && agent.editor ? (
+          <Ideas key={currentNote.id + agent.workspaceProfile.token} editor={agent.editor} noteId={currentNote.id} folder={notesFolder}
+            profile={agent.workspaceProfile} blocked={reason ?? (running && !agent.companionChecking ? "Agent busy" : null)}
+            visible={visible} onHandoff={text => {
+              setDraft(draft.trim() ? `${draft}\n\n${text}` : text);
+              setIdeasMode(null);
+              requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+            }}
+            captureFirst={ideasMode === "capture"} onClose={() => setIdeasMode(null)} />
+        ) : <>
         <OpenNoteContext.Provider value={openNote}>
           <TraceLookupContext.Provider value={traceLookup}>
           <TraceReopenContext.Provider value={agent.reopenTrace}>
@@ -1430,6 +1464,7 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
             );
           })()}
         </div>
+        </>}
       </div>
     </aside>
   );

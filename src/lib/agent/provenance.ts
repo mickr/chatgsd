@@ -309,7 +309,7 @@ function wordsIn(text: string): string[] {
   });
 }
 
-function contentTerms(text: string): Set<string> {
+export function contentTerms(text: string): Set<string> {
   const terms = new Set<string>();
   // Letters and digits of any script: a note in Russian or French has words to share too.
   for (const raw of wordsIn(text)) {
