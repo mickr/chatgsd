@@ -9,8 +9,11 @@
     "preview": "vite preview",
     "test": "vitest run",
     "check:rules": "node scripts/check-rules.mjs",
+    "model:test": "python3 -B evals/document-analysis/run.py test",
+    "model:improve": "python3 -B evals/document-analysis/run.py improve",
+    "check:models": "python3 -B evals/document-analysis/test_gates.py && npm run model:improve -- --if-changed",
     "check:rust": "cd src-tauri && cargo clippy -- -D warnings",
-    "check": "npm run build && npm test && npm run check:rules && npm run check:rust",
+    "check": "npm run build && npm test && npm run check:rules && npm run check:rust && npm run check:models",
     "tauri": "tauri"
   },
   "dependencies": {

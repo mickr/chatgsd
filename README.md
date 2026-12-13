@@ -116,6 +116,11 @@ compares the wording, sends neither field to a provider and saves neither to
 Ideas history. Check dates, attribution and scope yourself before relying on a
 result. [See the evaluation and limits](evals/document-analysis/README.md).
 
+If you're building tools, [test the local evidence model](evals/document-analysis/README.md#test-agent-output-from-a-build)
+against invented tool contracts, run logs and findings. `npm run model:test`
+checks the recorded results. `npm run model:improve` fits alternatives and
+checks their judgments against the Rust code before staging any weights.
+
 Other Ideas actions still use your selected provider. If the model is installed,
 it also checks claims the reviewer supported with one quote. It can flag them
 for another look. It cannot turn a disputed or unsupported claim into a fact.

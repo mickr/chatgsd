@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from gates import LABELS
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -20,7 +21,6 @@ from transformers import AutoModelForSequenceClassification
 HERE = Path(__file__).resolve().parent
 APP = HERE.parents[1] / "src-tauri/src/agent/evidence"
 MODELS = {**json.loads((HERE / "models.json").read_text()), "large": json.loads((APP / "model.json").read_text())}
-LABELS = ("supports", "unknown", "contradicts")
 HASHES = {
     "final": "5426204e911bfcd149ab7c531e4eb2e29531e76ba7bbd6895cb4582522220fe7",
     "contrasts": "00f5f7e918a758d311c0476cd01c73caa3c5ef08e9ccc4814369daf7971365fd",
@@ -30,13 +30,16 @@ HASHES = {
     "holdout": "3b6d214073bf43d1c4f62f856d9f61e076a6e771f1da0f80c7c1dd087cfb29ea",
 }
 TRAINING = {key: HASHES[key] for key in ("train", "contrasts")}
+AGENT_HASHES = json.loads((HERE / "agent-splits.json").read_text())
+AGENT_TRAINING = {**TRAINING, "agent-train": AGENT_HASHES["agent-train"]}
 SUPPORT_MIN = 0.95
 CONFLICT_MIN = 0.50
 
 
 def examples(split):
+    expected = {**HASHES, **AGENT_HASHES}[split]
     data = (HERE / f"{split}.jsonl").read_bytes()
-    if hashlib.sha256(data).hexdigest() != HASHES[split]:
+    if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"{split} differs from the frozen split")
     return [json.loads(line) for line in data.splitlines()]
 
@@ -76,8 +79,7 @@ class Local:
         self.tokenizer.enable_padding(pad_id=self.model.config.pad_token_id)
 
     def encode(self, rows, features=False):
-        pairs = [(row["passage"], row[label]) for row in rows for label in LABELS]
-        return self.encode_pairs(pairs, features)
+        return self.encode_pairs(example_pairs(rows), features)
 
     @torch.inference_mode()
     def encode_pairs(self, pairs, features):
@@ -98,12 +100,12 @@ class Local:
         return np.concatenate(outputs), np.concatenate(hidden) if features else None
 
 
-def correction(logits, hidden, regularization):
+def correction(logits, hidden, regularization, unknown_weight=1.5):
     # Keep the pretrained logits. Learn a regularized correction from the final CLS token.
     x = np.column_stack((hidden, np.ones(len(hidden))))
     labels = np.arange(len(x)) % len(LABELS)
     target = np.eye(3)[labels]
-    weight = np.where(labels == 1, 1.5, 1.0)[:, None]
+    weight = np.where(labels == 1, unknown_weight, 1.0)[:, None]
 
     def loss_and_gradient(flat):
         w = flat.reshape(-1, 3)
@@ -126,11 +128,15 @@ def fit(model):
     n = len(training) * len(LABELS)
     general = correction(logits[:n], hidden[:n], 1.0)
     support = correction(logits, hidden, 0.0001)
+    return make_head(general, support, TRAINING)
+
+
+def make_head(general, support, training):
     head = np.column_stack((general, support))
     # Nine significant digits round-trip a float32.
     return {
         "revision": MODELS["large"]["revision"],
-        "train_sha256": TRAINING,
+        "train_sha256": training,
         "weight": [[float(f"{x:.9g}") for x in row] for row in head[:-1].T],
         "bias": head[-1].tolist(),
         "support_min": SUPPORT_MIN,
@@ -139,8 +145,10 @@ def fit(model):
 
 
 def apply_head(logits, hidden, head):
-    if head["revision"] != MODELS["large"]["revision"] or head["train_sha256"] != TRAINING:
+    if head["revision"] != MODELS["large"]["revision"] or head["train_sha256"] not in (TRAINING, AGENT_TRAINING):
         raise ValueError("Head does not match the model or training examples")
+    if (head["support_min"], head["conflict_min"]) != (SUPPORT_MIN, CONFLICT_MIN):
+        raise ValueError("App thresholds differ from the benchmark")
     delta = hidden @ np.asarray(head["weight"], np.float32).T + np.asarray(head["bias"], np.float32)
     if not np.isfinite(delta).all():
         raise ValueError("Non-finite correction")
@@ -158,33 +166,45 @@ def agreement(original, corrected, support):
                     np.where((original[:, 2] >= CONFLICT_MIN) & (corrected[:, 2] >= 0.5), 2, 1))
 
 
-def check_paragraphs(model, head, rows, predictions):
-    # Match the runtime guard against combining unrelated parts of a note.
-    result = predictions.copy()
+def example_pairs(rows):
+    return [(row["passage"], row[label]) for row in rows for label in LABELS]
+
+
+def paragraph_features(model, inputs, predictions, features=True):
     pairs, owners = [], []
-    for i, prediction in enumerate(predictions):
-        if prediction == 1:
-            continue
-        row = rows[i // 3]
-        paragraphs = [p.strip() for p in re.split(r"\r?\n[ \t]*\r?\n", row["passage"]) if p.strip()]
-        if len(paragraphs) < 2:
-            continue
+    for i, (passage, claim) in enumerate(inputs):
+        paragraphs = [p.strip() for p in re.split(r"\r?\n[ \t]*\r?\n", passage) if p.strip()]
         if len(paragraphs) > 8:
             raise ValueError("Too many paragraphs in evaluation pair")
+        if predictions[i] == 1 or len(paragraphs) < 2:
+            continue
         for paragraph in paragraphs:
-            pairs.append((paragraph, row[LABELS[i % 3]]))
+            pairs.append((paragraph, claim))
             owners.append(i)
     if pairs:
-        raw, hidden = model.encode_pairs(pairs, head is not None)
+        raw, hidden = model.encode_pairs(pairs, features)
         if not np.isfinite(raw).all():
             raise ValueError("Non-finite paragraph prediction")
+        return raw, hidden, np.asarray(owners)
+
+
+def apply_paragraphs(head, predictions, paragraphs):
+    # Match the runtime guard against combining unrelated parts of a note.
+    result = predictions.copy()
+    if paragraphs is not None:
+        raw, hidden, owners = paragraphs
         base = softmax(raw, axis=1)
         parts = threshold(base) if head is None else agreement(base, *apply_head(raw, hidden, head))
         for i in set(owners):
-            votes = set(parts[np.asarray(owners) == i]) - {1}
+            votes = set(parts[owners == i]) - {1}
             if votes != {predictions[i]}:
                 result[i] = 1
     return result
+
+
+def check_paragraphs(model, head, rows, predictions):
+    parts = paragraph_features(model, example_pairs(rows), predictions, head is not None)
+    return apply_paragraphs(head, predictions, parts)
 
 
 def metrics(rows, probabilities, **additional):
@@ -234,8 +254,6 @@ def main():
                 head = fit(model)
                 path.write_text(json.dumps(head, separators=(",", ":")) + "\n")
             head = json.loads(path.read_text())
-            if (head["support_min"], head["conflict_min"]) != (SUPPORT_MIN, CONFLICT_MIN):
-                raise ValueError("App thresholds differ from the benchmark")
             tuned, support = apply_head(logits, hidden, head)
             original = softmax(logits, axis=1)
             agreed = agreement(original, tuned, support)

@@ -1,0 +1,225 @@
+{
+  "split": "agent-test",
+  "sha256": {
+    "agent-train": "0e8b2d0031a973ce886c412f6443fd71fdbc073545538803ed5d22ca1e6e6629",
+    "agent-tuning": "29013d065d826af42e5c487c0d525ccb9044a65af16ee187bbdeb4dc96ffa6e5",
+    "agent-test": "8da07a6f56558d34037ef8d831264fc8c24bf4047dc6df503235ee018001e3c6"
+  },
+  "head_sha256": "562048205342c28232b3f87b7b51beb97cdd078199ce342c92d325bcca80b984",
+  "app": {
+    "all": {
+      "total": 108,
+      "correct": 91,
+      "false_support": 1,
+      "true_support": 28,
+      "false_conflict": 3,
+      "true_conflict": 30
+    },
+    "design": {
+      "total": 36,
+      "correct": 32,
+      "false_support": 1,
+      "true_support": 10,
+      "false_conflict": 1,
+      "true_conflict": 11
+    },
+    "incident": {
+      "total": 36,
+      "correct": 32,
+      "false_support": 0,
+      "true_support": 10,
+      "false_conflict": 1,
+      "true_conflict": 11
+    },
+    "assurance": {
+      "total": 36,
+      "correct": 27,
+      "false_support": 0,
+      "true_support": 8,
+      "false_conflict": 1,
+      "true_conflict": 8
+    }
+  },
+  "app_verdicts": {
+    "bundle-targets": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "viewer-cutover": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "render-order": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "acknowledgement": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "counter-limit": [
+      "supports",
+      "unknown",
+      "supports"
+    ],
+    "capture-review": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "sharing-default": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "date-key": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "results-consumer": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "adapter-revision": [
+      "unknown",
+      "contradicts",
+      "contradicts"
+    ],
+    "two-clocks": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "event-redaction": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "no-completion": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "sample-return": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "skewed-start": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "run-log-correction": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "fixture-seed": [
+      "supports",
+      "unknown",
+      "unknown"
+    ],
+    "blocked-task": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "seconds-window": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "event-order": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "isolated-rerun": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "inconsistent-exit": [
+      "supports",
+      "contradicts",
+      "contradicts"
+    ],
+    "reschedule": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "timed-cap": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "repeat-vote": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "partial-reproduction": [
+      "supports",
+      "unknown",
+      "unknown"
+    ],
+    "review-layers": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "follow-up-pending": [
+      "supports",
+      "unknown",
+      "unknown"
+    ],
+    "distinct-observations": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "reviewer-absence": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "triage-outcome": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "patch-evidence": [
+      "unknown",
+      "unknown",
+      "contradicts"
+    ],
+    "independent-sample": [
+      "supports",
+      "contradicts",
+      "unknown"
+    ],
+    "agent-claim-source": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "format-only": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ],
+    "dated-approval": [
+      "supports",
+      "unknown",
+      "contradicts"
+    ]
+  }
+}

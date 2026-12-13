@@ -18,6 +18,121 @@ The small [reading lens](../reading-lens/distil/README.md) identifies what
 a sentence is doing. A sentence marked *support* might be a checkable
 observation. Whether it establishes a particular claim is a separate question.
 
+## Test agent output from a build
+
+A job receipt proves that the scheduler received a request. Can the model tell
+whether it proves completion? Give your tool or test harness a small set of
+invented assertions and check the answers locally.
+
+Use Python 3.12 with [the pinned requirements](requirements.txt). The runner
+uses `CHATGSD_EVAL_PYTHON` if set, then your active environment or
+`~/.local/share/chatgsd-evals/venv/bin/python`. It checks package versions and
+the checkpoint's size and digest. If you have a separate copy of the pinned
+weights, point `CHATGSD_EVIDENCE_MODEL_DIR` at the folder containing
+`model.safetensors`. Otherwise the runner checks the installed macOS model
+and then the evaluation cache.
+
+Run from the repository root. For a fresh checkout, prepare the normal Rust
+build dependencies first. The native comparison uses Cargo offline.
+
+```sh
+python3.12 -m venv "$HOME/.local/share/chatgsd-evals/venv"
+"$HOME/.local/share/chatgsd-evals/venv/bin/python" -m pip install -r evals/document-analysis/requirements.txt
+npm run model:improve -- --fetch
+```
+
+Only the explicit `--fetch` option downloads missing public model files into
+the evaluation cache. Future runs work offline. The runner doesn't open a
+notes folder, invoke an agent, execute text in a record or send examples to
+a provider.
+
+### Test a tool's assertions
+
+```sh
+npm run --silent model:test -- --cases evals/document-analysis/examples/checks.jsonl
+npm run --silent model:test -- --cases - < evals/document-analysis/examples/checks.jsonl
+node evals/document-analysis/examples/receipts.mjs | npm run --silent model:test -- --cases -
+npm run --silent model:test -- --case agent-test/counter-limit
+```
+
+The first two commands use the same [three assertions](examples/checks.jsonl).
+Supply a file or pipe JSON Lines to standard input. Each line needs a unique
+`id`, a `passage`, a `claim` and an `expected` label of `supports`, `unknown` or
+`contradicts`. The command prints one JSON object per assertion with its ID,
+expected answer, actual answer and `passed`. It keeps custom inputs out of
+training, reports and the source library. Keep example IDs free of secrets.
+
+The third command generates [nine assertions](examples/receipts.mjs) in
+memory. The claim stays fixed while the simulated tool records a request
+alone, then a matching outcome or a conflicting one. That lets a test
+harness check whether the verdict changes with the evidence.
+
+The last command deliberately reproduces a failure. A retry counter resets
+after success. The model still endorsed the claim that failures separated by
+success count toward a consecutive failure limit. A built-in case prints the
+source text and all three claims. Use the `case` field from any miss in the
+local report to replay it.
+
+Both assertion modes exit 1 on a wrong judgment. Exit 2 means an input,
+environment or verification error. With no arguments, `npm run model:test`
+checks all 216 answers in the two recorded test sets against the shipped
+model. Matching a known error passes that reproducibility check.
+
+### Train and test alternatives
+
+Run `npm run model:improve`. After the first complete local run,
+`npm run check` repeats it when the evaluator, training data, reference
+results, model code, manifest or Rust dependencies change. On an unchanged
+checkout it reuses the last verified run. A clean CI checkout runs the
+dataset and selection-rule tests without loading the weights.
+
+The runner writes a local `latest.json` under
+`~/.local/share/chatgsd-evals/document-analysis/runs/<checkout>/`. It prints
+the path. The report includes each recipe, score by domain, changed decisions,
+remaining misses and rejection reasons. A complete comparison returns success
+even when the best decision is `keep`. Failed verification leaves the last
+report intact. To stop automatic comparisons for a checkout, move its
+`latest.json` out of that directory.
+
+1. Fit 105 combinations of two linear corrections on the original training
+   and contrast sets plus [36 agent records](agent-train.jsonl). The encoder
+   and confidence thresholds stay fixed. The support correction can keep its
+   original training set, use the combined set or learn an additional correction
+   on the new cases. All three approaches use the same native inference code.
+2. Select with [24 agent records](agent-tuning.jsonl), `tuning` and `challenge`.
+   Discard any new false confirmation or false conflict, even if the totals
+   stay the same. For each split and domain, preserve correct judgments,
+   true support and true conflicts. Require a strict gain on the agent cases.
+   Prefer fewer false confirmations, then fewer false conflicts, then more
+   correct answers. Recipe order breaks exact ties.
+3. Freeze one candidate. Apply the same rules to [36 other agent records](agent-test.jsonl),
+   `holdout` and `final`. A rejection ends the search. The runner never tries a
+   runner-up against those cases. It also checks the two saved reference reports
+   and reruns the selection and regression judgments in Rust.
+4. Only a passing candidate gets a separate directory with `head.json`,
+   `parity.json`, `results.json` and `agent-results.json` for review. The command
+   leaves the checkout and the installed app unchanged. Promoting a candidate
+   requires reviewing those four files together and repeating the checks.
+
+### First agent experiment
+
+Each set splits evenly across tool contracts (`design`), run records
+(`incident`) and findings (`assurance`). The keys describe what the text
+establishes. A missing response leaves the outcome open. A replay can show
+the stored response without establishing an independent run.
+
+Four recipes passed selection. The selected recipe tied the shipped model
+on the new set, 91 of 108 correct, and fell from 96 to 94 on the previous
+final set. The runner kept the shipped weights. The [new reference](agent-results.json)
+records 32 of 36 correct on contracts, 32 of 36 on runs and 27 of 36 on
+findings. One wrong answer was a false confirmation.
+
+The same author wrote the cases and answer keys. Three claims share each
+passage. Treat these sets as regression tests from now on. A fresh estimate
+needs independently reviewed cases written after the next policy is frozen.
+Use ordinary executable assertions for facts your tool can check directly,
+such as retry counts, exit status and whether a call actually ran.
+
 ## What we measured on December 12, 2026
 
 All examples here are invented. Each passage has three claims, one it
@@ -116,13 +231,15 @@ CHATGSD_EVIDENCE_MODEL_DIR="$models/large" cargo test --manifest-path src-tauri/
 
 The second download adds three comparison models. For the app alone, skip
 that command and the diff. The Rust test checks all nine scores on each of
-72 tuning pairs and each final verdict against [results.json](results.json).
+72 tuning pairs and all 216 test judgments against [results.json](results.json)
+and [agent-results.json](agent-results.json).
 The normal `npm test` checks split separation, file fingerprints and reported
 counts without loading any weights. Each entry in `app_verdicts` lists
 predictions for the supported, unresolved and contradicted claims, in order.
 
-To refit intentionally, run `python evals/document-analysis/evaluate.py --models "$models" --fit`.
+To reproduce the original two-set fit, run `python evals/document-analysis/evaluate.py --models "$models" --fit`.
 It replaces the app's [head.json](../../src-tauri/src/agent/evidence/head.json)
 and [parity.json](parity.json) using the training and tuning splits. Numerical
 differences across machines can change the head's digest. Review the score
-differences and update the reference report together with any accepted head.
+differences and both reference reports together with any accepted head.
+Use `npm run model:improve` for experiments that should leave the checkout unchanged.

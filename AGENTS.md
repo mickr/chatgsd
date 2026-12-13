@@ -56,6 +56,7 @@ change. `npm run check` runs every check CI runs.
 | Markdown leaves a doc only through `serializeDocument` or `serializeMarkdownJson` (`src/lib/agent/documentTools.ts`). | `npm run check:rules` (`markdown-serialize`) |
 | Reading lens colours are defined once at `:root`/`.dark`, so a new lens surface inherits them. | Architecture: no per-surface selector list to extend |
 | Run what CI runs before pushing; clippy is `-D warnings`. | `npm run check` is the same scripts CI runs |
+| Treat security work here as tool building. Give engineers executable, repeatable checks against invented tool contracts, agent runs and findings. Keep work material out of the training loop. | `npm run model:improve` and the frozen example checks in `npm test` |
 | Commit only your own lines; other agents share this worktree. | The harness's selective `commit` tool. The repo can't see authorship. |
 
 An exception sits on the offending line as

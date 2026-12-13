@@ -1,0 +1,3 @@
+{"id":"rendered","passage":"The fixture renderer wrote a preview and left the saved report unchanged.","claim":"The renderer produced a preview.","expected":"supports"}
+{"id":"unobserved","passage":"Only the job request is recorded. There is no record of the outcome.","claim":"The job completed successfully.","expected":"unknown"}
+{"id":"fresh-run","passage":"The worker read the recorded output of an earlier job and did not call the tool again.","claim":"The worker made a fresh tool call.","expected":"contradicts"}

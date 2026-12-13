@@ -93,5 +93,8 @@ jobs:
       - name: Repo rules
         run: npm run check:rules
 
+      - name: Test model selection and regression rules
+        run: npm run check:models
+
       - name: Cargo clippy
         run: npm run check:rust

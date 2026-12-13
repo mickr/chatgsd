@@ -131,8 +131,18 @@ fn parity_with_python_and_no_truncation() {
         "../../../../evals/document-analysis/results.json"
     ))
     .unwrap();
-    let verdicts = reference["app_verdicts"].as_object().unwrap();
     let rows = include_str!("../../../../evals/document-analysis/final.jsonl");
+    assert_verdicts(&model, rows, &reference["app_verdicts"]);
+    let agent: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../evals/document-analysis/agent-results.json"
+    ))
+    .unwrap();
+    let rows = include_str!("../../../../evals/document-analysis/agent-test.jsonl");
+    assert_verdicts(&model, rows, &agent["app_verdicts"]);
+}
+
+fn assert_verdicts(model: &Model, rows: &str, expected: &serde_json::Value) {
+    let verdicts = expected.as_object().unwrap();
     assert_eq!(rows.lines().count(), verdicts.len());
     for line in rows.lines() {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
@@ -144,4 +154,41 @@ fn parity_with_python_and_no_truncation() {
         let actual = serde_json::to_value(model.check(&cases).unwrap()).unwrap();
         assert_eq!(actual, verdicts[id], "verdict mismatch on {id}");
     }
+}
+
+// Only the test binary can load a candidate from the offline trainer. Check
+// every judgment, including ones where both models chose to abstain.
+#[test]
+#[ignore = "run by npm run model:improve with a temporary prediction file"]
+fn verify_training_run() {
+    let Some(path) = std::env::var_os("CHATGSD_EVIDENCE_TRIAL") else {
+        return;
+    };
+    let trial: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let dir = std::env::var("CHATGSD_EVIDENCE_MODEL_DIR").unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../evals/document-analysis");
+    let mut checked = 0;
+    for key in ["baseline", "candidate"] {
+        let model = if key == "baseline" {
+            Model::load(Path::new(&dir)).unwrap()
+        } else if trial["head"].is_null() {
+            break;
+        } else {
+            let head = serde_json::from_value(trial["head"].clone()).unwrap();
+            Model::load_with_head(Path::new(&dir), head).unwrap()
+        };
+        for split in [
+            "agent-tuning",
+            "tuning",
+            "challenge",
+            "agent-test",
+            "holdout",
+            "final",
+        ] {
+            let rows = std::fs::read_to_string(data.join(format!("{split}.jsonl"))).unwrap();
+            assert_verdicts(&model, &rows, &trial[key][split]);
+            checked += 3 * rows.lines().count();
+        }
+    }
+    println!("Verified {checked} native judgments.");
 }

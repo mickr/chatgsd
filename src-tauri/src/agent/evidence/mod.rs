@@ -81,8 +81,11 @@ fn decide(scores: &[f32], support_min: f32, conflict_min: f32) -> anyhow::Result
 
 impl Model {
     fn load(dir: &Path) -> anyhow::Result<Self> {
+        Self::load_with_head(dir, serde_json::from_str(include_str!("head.json"))?)
+    }
+
+    fn load_with_head(dir: &Path, head: Head) -> anyhow::Result<Self> {
         let config: Config = serde_json::from_slice(&install::read(dir, "config.json")?)?;
-        let head: Head = serde_json::from_str(include_str!("head.json"))?;
         anyhow::ensure!(
             head.revision == install::MODEL.revision,
             "Mismatched evidence head."
