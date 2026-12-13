@@ -138,8 +138,8 @@ function MapView({ map, onDevelop }: { map: IdeaMap; onDevelop?: (focus: string)
   );
 }
 
-function sourceUrl(source: Source): string | undefined {
-  if (source.kind !== "url" || !source.origin) return;
+export function sourceUrl(source: Source): string | undefined {
+  if ((source.kind !== "url" && source.kind !== "paste") || !source.origin) return;
   try {
     const url = new URL(source.origin);
     if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) {
@@ -157,8 +157,14 @@ function location(source: Source, quote: string, offset: number) {
     const last = first + (quote.match(/\n/g)?.length ?? 0);
     lines = first === last ? ` · L${first}` : ` · L${first}–${last}`;
   }
-  const captured = /^\d{4}-\d\d-\d\d/.exec(source.capturedAt)?.[0];
-  return lines + (captured ? ` · ${captured}` : "");
+  // Public snapshots carry UTC timestamps. Show the same local day as run
+  // history, leaving date-only records from older versions unchanged.
+  const stamp = source.capturedAt;
+  const when = /^\d{4}-\d\d-\d\dT/.test(stamp) ? new Date(stamp) : null;
+  const captured = when && Number.isFinite(when.valueOf())
+    ? when.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+    : /^\d{4}-\d\d-\d\d/.exec(stamp)?.[0];
+  return lines + (captured ? ` · Captured ${captured}` : "");
 }
 
 function verifiedQuotes(claim: Claim, sources: Map<string, Source>) {
@@ -174,14 +180,20 @@ function claimStatus(claim: Claim, matchingQuotes: number) {
   if (claim.status === "supported" || claim.status === "disputed") {
     if (!matchingQuotes || matchingQuotes !== claim.citations.length) return STATUS.unsupported;
     if (claim.citations.some(c => !c.review)) return "Unreviewed";
+    if (claim.status === "supported" && claim.citations.some(c =>
+      c.review?.verdict !== "supports" && !(matchingQuotes > 1 && c.review?.verdict === "partial"))) return STATUS.unsupported;
   }
+  if (claim.status === "supported" && claim.sourceRole === "proposal") return "Source proposal";
+  if (claim.status === "supported" && claim.sourceRole === "assumption") return "Assumption";
   return STATUS[claim.status];
 }
 
-function EvidenceView({ report, sources, onDevelop }: {
+function EvidenceView({ report, sources, onDevelop, onInsertFinding, onKeep }: {
   report: IdeaReport;
   sources: Map<string, Source>;
   onDevelop?: (focus: string) => void;
+  onInsertFinding?: (markdown: string) => void;
+  onKeep?: (source: Source) => void;
 }) {
   return (
     <div className="idea-report-evidence">
@@ -202,7 +214,7 @@ function EvidenceView({ report, sources, onDevelop }: {
               {quotes.map(({ source, quote, review, offset, section }, quoteIndex) => (
                 <figure key={quoteIndex}>
                   <blockquote>{quote}</blockquote>
-                  <figcaption>{source.title}{section && ` · ${section}`}{location(source, quote, offset)}</figcaption>
+                  <figcaption>{source.title}{source.kind === "paste" && source.origin && " · Pasted text"}{section && ` · ${section}`}{location(source, quote, offset)}</figcaption>
                   <p><strong>{review ? VERDICT[review.verdict] : "Unreviewed"}</strong> {review?.reason}</p>
                   {source.text !== quote && <details>
                     <summary>Show context</summary>
@@ -213,6 +225,12 @@ function EvidenceView({ report, sources, onDevelop }: {
               ))}
               {quotes.length < claim.citations.length && <p className="idea-report-muted">Some quoted passages are unavailable.</p>}
               {claim.test && <p><strong>Test</strong> {claim.test}</p>}
+              {onInsertFinding && status === STATUS.supported && (
+                <button type="button" className="idea-report-button"
+                  onClick={() => onInsertFinding(findingMarkdown(claim, quotes))}>
+                  Append finding with citations
+                </button>
+              )}
               {onDevelop && (
                 <button type="button" className="idea-report-button" onClick={() => onDevelop(claim.text)}>
                   Develop claim
@@ -247,6 +265,8 @@ function EvidenceView({ report, sources, onDevelop }: {
                     </button>
                   ) : <span>{source.title}</span>}
                   <small>{SOURCE_KIND[source.kind]}{source.truncated ? " · Excerpt" : ""}</small>
+                  {onKeep && url && source.kind === "url" && <button type="button" className="idea-report-button"
+                    onClick={() => onKeep(source)}>Save source</button>}
                 </li>
               );
             })}
@@ -266,6 +286,48 @@ function inlineMarkdown(text: string) {
   return `${fence} ${line} ${fence}`;
 }
 
+type MatchedQuote = ReturnType<typeof verifiedQuotes>[number];
+
+function citationMarkdown({ source, quote, section, offset }: MatchedQuote) {
+  const title = inlineMarkdown(source.title);
+  const url = sourceUrl(source);
+  const reference = url ? `[${title}](<${url}>)${source.kind === "paste" ? " (pasted text)" : ""}` : title;
+  return `“${inlineMarkdown(quote)}” · ${reference}${section ? " · " + inlineMarkdown(section) : ""}${location(source, quote, offset)}`;
+}
+
+function findingMarkdown(claim: Claim, quotes: MatchedQuote[]) {
+  return [inlineMarkdown(claim.text), ...quotes.map(quote => "> " + citationMarkdown(quote))].join("\n\n");
+}
+
+// Rebuild from stored passages. A historic label alone cannot turn a claim into a checked finding.
+function assess(report: IdeaReport, sources: Map<string, Source>) {
+  const supported: string[] = [];
+  const cautions: { text: string; reason: string }[] = [];
+  for (const claim of report.claims) {
+    const quotes = verifiedQuotes(claim, sources);
+    const status = claimStatus(claim, quotes.length);
+    if (status === STATUS.supported) {
+      supported.push(findingMarkdown(claim, quotes));
+    } else if (status === "Source proposal" || status === "Assumption") {
+      continue;
+    } else if (claim.status !== "hypothesis" && claim.status !== "decision") {
+      const reason = quotes.length !== claim.citations.length || !quotes.length
+        ? (claim.status === "unsupported" && !claim.citations.length && claim.reason) || "No exact source passage could be matched."
+        : status === "Unreviewed" ? "No independent check is recorded."
+        : quotes.find(q => q.review?.verdict !== "supports")?.review?.reason ?? claim.reason;
+      cautions.push({ text: claim.text, reason });
+    }
+  }
+  return { supported, cautions };
+}
+
+export function researchMarkdown(report: IdeaReport, sources: Map<string, Source>) {
+  const { cautions, supported } = assess(report, sources);
+  const notes = cautions.map(c => `> **Needs review** · ${inlineMarkdown(c.text)} ${inlineMarkdown(c.reason)}`);
+  if (!supported.length && !cautions.length) notes.push("> **Unverified draft** · No supported findings.");
+  return [...notes, insertionMarkdown(report, sources)].join("\n\n");
+}
+
 export function insertionMarkdown(report: IdeaReport, sources: Map<string, Source>) {
   const map = parseMap(report.map);
   const design = sanitizeIdeaMarkdown(report.markdown);
@@ -278,11 +340,9 @@ export function insertionMarkdown(report: IdeaReport, sources: Map<string, Sourc
       const bullets = [`- **${status}** ${inlineMarkdown(claim.text)}`];
       if (claim.reason && !quotes.some(q => q.review?.reason === claim.reason)) bullets.push(`  - ${inlineMarkdown(claim.reason)}`);
       if (claim.test) bullets.push(`  - **Test** ${inlineMarkdown(claim.test)}`);
-      for (const { source, quote, review, offset, section } of quotes) {
-        const title = inlineMarkdown(source.title);
-        const url = sourceUrl(source);
-        const reference = url ? `[${title}](<${url}>)` : title;
-        bullets.push(`  - “${inlineMarkdown(quote)}” · ${reference}${section ? " · " + inlineMarkdown(section) : ""}${location(source, quote, offset)}`);
+      for (const match of quotes) {
+        const { review } = match;
+        bullets.push("  - " + citationMarkdown(match));
         bullets.push(review ? `    - **${VERDICT[review.verdict]}** ${inlineMarkdown(review.reason)}` : "    - **Unreviewed**");
       }
       return bullets.join("\n");
@@ -293,29 +353,43 @@ export function insertionMarkdown(report: IdeaReport, sources: Map<string, Sourc
   return sections.join("\n\n");
 }
 
-export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = false }: {
+export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = false, research, onKeep }: {
   report: IdeaReport;
   sources: Source[];
   onDevelop?: (focus: string) => void;
   onInsert?: (markdown: string) => void;
+  research?: boolean;
+  onKeep?: (source: Source) => void;
   stale?: boolean;
 }) {
   const id = useId();
   const map = useMemo(() => parseMap(report.map), [report.map]);
-  const [view, setView] = useState<View>(() => map ? "Map" : "Design");
+  const tabs: readonly View[] = research ? ["Design", "Evidence", "Map"] : VIEWS;
+  const [view, setView] = useState<View>(() => !research && map ? "Map" : "Design");
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const design = useMemo(() => sanitizeIdeaMarkdown(report.markdown), [report.markdown]);
   const sourcesById = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
+  const findings = useMemo(() => research ? assess(report, sourcesById) : null, [report, sourcesById, research]);
+  const caution = findings?.cautions[0];
   const needsReview = report.claims.some(c => c.status === "unsupported" || c.status === "disputed" ||
     c.citations.some(q => q.review && !["supports", "partial"].includes(q.review.verdict)));
 
   return (
     <section className="idea-report" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`} className="idea-report-title">{report.title}</h3>
+      {findings && <p className="research-hint">
+        {sources.length} {sources.length === 1 ? "source" : "sources"} · {findings.supported.length} supported · {report.gaps.length} {report.gaps.length === 1 ? "gap" : "gaps"}
+      </p>}
       {stale && <p className="idea-report-stale" role="status">Sources changed. Revisit this report before using its findings.</p>}
-      {needsReview && <p className="idea-report-muted" role="status">Some claims need review. See Evidence for the reasons.</p>}
-      <div className="idea-report-tabs" role="tablist" aria-label="Idea report">
-        {VIEWS.map((name, index) => (
+      {!research && needsReview && <p className="idea-report-muted" role="status">Some claims need review. See Evidence for the reasons.</p>}
+      {caution && <aside className="research-caution" role="status">
+        <strong>Needs review</strong>
+        <p>{caution.text}</p>
+        <p>{caution.reason}</p>
+        {findings.cautions.length > 1 && <p>See Evidence for {findings.cautions.length - 1} more.</p>}
+      </aside>}
+      <div className="idea-report-tabs" role="tablist" aria-label={research ? "Research report" : "Idea report"}>
+        {tabs.map((name, index) => (
           <button
             key={name}
             type="button"
@@ -327,7 +401,7 @@ export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = f
             id={`${id}-${name}-tab`}
             onClick={() => setView(name)}
             onKeyDown={(event) => {
-              const count = VIEWS.length;
+              const count = tabs.length;
               const positions: Record<string, number> = {
                 ArrowLeft: (index + count - 1) % count,
                 ArrowRight: (index + 1) % count,
@@ -337,11 +411,11 @@ export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = f
               const next = positions[event.key];
               if (next === undefined) return;
               event.preventDefault();
-              setView(VIEWS[next]);
+              setView(tabs[next]);
               tabButtons.current[next]?.focus();
             }}
           >
-            {name}
+            {research && name === "Design" ? "Draft" : name}
           </button>
         ))}
       </div>
@@ -353,17 +427,23 @@ export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = f
           {view === "Design" && (design ? <MarkdownPreview text={design} /> : <p className="idea-report-muted">No design draft.</p>)}
         </div>
         <div role="tabpanel" tabIndex={0} id={`${id}-Evidence-panel`} aria-labelledby={`${id}-Evidence-tab`} hidden={view !== "Evidence"}>
-          <EvidenceView report={report} sources={sourcesById} onDevelop={onDevelop} />
+          <EvidenceView report={report} sources={sourcesById} onDevelop={onDevelop}
+            onInsertFinding={research && !stale ? onInsert : undefined} onKeep={onKeep} />
         </div>
       </div>
       {onInsert && !stale && design && (
         <footer className="idea-report-footer">
+          {findings && findings.supported.length > 0 && <button type="button"
+            className="idea-report-button idea-report-insert" onClick={() => onInsert(findings.supported.join("\n\n"))}>
+            Append supported findings ({findings.supported.length})
+          </button>}
           <button
             type="button"
-            className="idea-report-button idea-report-insert"
-            onClick={() => onInsert(insertionMarkdown(report, sourcesById))}
+            className={research ? "idea-report-button" : "idea-report-button idea-report-insert"}
+            onClick={() => onInsert(research ? researchMarkdown(report, sourcesById) : insertionMarkdown(report, sourcesById))}
           >
-            Insert into note
+            {!findings ? "Insert into note" : caution || !findings.supported.length
+              ? "Append draft with caveats" : "Append report to note"}
           </button>
         </footer>
       )}

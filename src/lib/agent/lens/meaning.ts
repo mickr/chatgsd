@@ -92,6 +92,26 @@ export function certaintyFor(agreeing: number): "solid" | "dotted" | null {
   return null;
 }
 
+// Research can run with highlights turned off. Never inherit the editor's
+// hosted labeller, vote cache or surrounding note as context for a research job.
+export async function localResearchLabels(sentences: string[], signal: AbortSignal): Promise<(LensLabel | null)[]> {
+  const result: (LensLabel | null)[] = [];
+  for (let offset = 0; offset < sentences.length; offset += MAX_BATCH_SENTENCES) {
+    signal.throwIfAborted();
+    const batch = sentences.slice(offset, offset + MAX_BATCH_SENTENCES);
+    const raw = await invoke<unknown>("lens_label", {
+      sentences: batch, context: [], vocabulary: "general", labeller: "local",
+    });
+    signal.throwIfAborted();
+    const rows = labels.length(batch.length).parse(raw);
+    for (const row of rows) {
+      if (row.settledBy !== "model") throw new Error("Expected a local reading lens result.");
+      result.push(certaintyFor(row.agreeing) === "solid" && isLensLabel(row.label) ? row.label : null);
+    }
+  }
+  return result;
+}
+
 /**
  * Chooses the labelling vocabulary for a note: `"research"` when the note has
  * three or more links (link marks or bare URLs) or `[n]` citation markers,

@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { resolveNoteReferences, semanticSearch, type ResolvedReference } from "../../../services/semantic";
 import type { WorkspaceProfile } from "../workspaceProfile";
-import type { Artifact, IdeaIntent, IdeaReport, Source } from "./types";
+import type { Artifact, IdeaIntent, IdeaReport, ResearchAssignment, Source } from "./types";
 
-export type CaptureInput = { kind: "paste"; text: string; title?: string } | { kind: "url"; url: string; webAccess: boolean } | { kind: "pdf" };
+export type CaptureInput =
+  | { kind: "paste"; text: string; title?: string }
+  | { kind: "clip"; text: string; title: string; url: string }
+  | { kind: "url"; url: string; webAccess: boolean }
+  | { kind: "pdf" };
 export interface IdeaEntry {
   id: string;
   parentId?: string;
@@ -11,6 +15,7 @@ export interface IdeaEntry {
   createdAt: string;
   intent: IdeaIntent;
   artifact: Artifact;
+  research?: ResearchAssignment;
   idea: string;
   noteHash: string;
   report: IdeaReport;

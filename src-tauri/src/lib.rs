@@ -3967,6 +3967,8 @@ pub fn run() {
             agent::computer_permissions::agent_computer_permissions,
             agent::agent_list_models,
             agent::agent_start_run,
+            agent::omlx::agent_local_research_models,
+            agent::pi::agent_pi_research_available,
             agent::scope::agent_workspace_profile,
             agent::scope::agent_set_workspace_profile,
             agent::agent_steer_run,

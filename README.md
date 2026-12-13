@@ -130,6 +130,113 @@ For on-device sentence labels, choose **Settings → Integrations → Reading le
 on notes with citations. That setting skips the hosted main idea and risk
 checks. It applies to the lens, leaving chat and other agent features unchanged.
 
+### Research from the editor
+
+Open a saved note and press **⌘⇧R** or **Ctrl+Shift+R**. You can also choose
+**Research** in the agent panel. Highlighted text starts the question. Choose
+**Use selection as source** to attach that passage and write a separate
+question. ChatGSD saves the excerpt with the report. The rest of the note
+stays out of the assignment. The writing companion pauses while Research is open.
+
+1. Ask a question and choose the output you want. For example, “Which of
+   these three accounts describe the same test, and what should I check next?”
+2. **Attach** a passage, PDF or public link. For a post behind a login, paste
+   the text and its original link together. ChatGSD labels it as pasted text.
+   **Library** and **Notes** let you preview and choose other sources. Opening
+   a public URL contacts that site and saves a copy to the library. **Search
+   the web** separately lets a supported researcher look for more sources.
+3. Choose the **Researcher** and **Citation reviewer**. **⌘Return** or
+   **Ctrl+Enter** starts the run. The reviewer checks claims against quotes
+   and context in a fresh session without tools. Hosted roles receive the
+   material for their part of the job. The optional local evidence model
+   can withhold support for a claim based on a single quote.
+4. Keep writing in the same note. You can hide the panel while the agents
+   work. Switching notes stops unfinished research. Reopen a completed run
+   from **Research history** in its original note. **Run details** shows
+   which model and provider handled each role, even after you disconnect.
+5. Open **Evidence** to inspect the exact passages. Append a finding, the
+   supported findings together, or the full draft with its caveats. One undo
+   removes the insertion. **Implementation plan**, **Decision record** and
+   **Experiment** reuse the evidence for another draft. **Draft in chat**
+   puts the request in the composer and waits for you to send it.
+
+For a local run, choose **Connect oMLX**. ChatGSD lists models at
+`http://127.0.0.1:8000/v1/models` and initially assigns both roles to the first
+one. You can change each role independently. Direct oMLX calls have no tools
+or web search. ChatGSD never sends a failed local assignment to a hosted
+provider. Codex and Antigravity keep their own sessions. Antigravity uses
+Codex for web search. Engine Room search depends on the account.
+
+#### Send out a swarm
+
+Choose **Swarm** in **Agents**. Start with the three suggested tasks, or
+write your own. For example, ask one worker to find the original measurement,
+one to check whether two accounts describe the same test, and one to propose
+a repeatable way to settle a disagreement. Pick a model for each job. You
+can assign the same model several times or mix models.
+
+- **All local** moves hosted roles to oMLX. Attach a source for local workers.
+  **Use Pi for local workers** appears when ChatGSD finds Node and a compatible
+  npm installation of Pi (`@earendil-works/pi-coding-agent`, tested with
+  1.8.0). Pi runs the selected oMLX model with one tool for searching the
+  attached text. Each request can search three times across its eight
+  highest-ranked attachments, up to 128,000 characters per attachment.
+  There is no Pi coding session, shell, workspace tool or hosted fallback.
+- **All on DeepSeek Flash** appears when Engine Room lists that model. It
+  assigns the workers, lead writer and citation reviewer to Flash. Each
+  role makes separate requests. Only hosted workers can use the web during
+  a swarm. Turning web search off still sends each hosted role its inputs.
+  A hosted lead receives source excerpts and the workers’ notes, including
+  notes from local workers. Check the message above **Run swarm**.
+- Choose 2 to 8 workers. Up to 3 run at once. ChatGSD groups jobs using the
+  same local model so oMLX can finish one batch before loading another model.
+  A local worker that returns malformed notes gets one retry on the same
+  model. **Stop research** stops active jobs and clears the queue.
+
+Open **Worker notes** to inspect each worker’s leads, matched quotes and
+gaps. The lead writes one draft. The reviewer checks claims against the
+original passages, so multiple workers repeating a claim add no evidence.
+**Follow up** restores the sources, tasks and model choices with web access
+off. Pick **Implementation plan** or **Experiment** to turn the same material
+into something you can build or test.
+
+#### How the reading lens guides research
+
+With the reading lens model installed, Research checks selected passages
+on this Mac, even when editor highlights are off. Say a plan assumes all ten
+teams use the same format, but the pilot covered two teams and one format.
+The lens asks a worker to look for an exception. The lead has to explain
+which formats still need a test and what result would change the decision.
+The same questions go straight to the researcher when you work without a swarm.
+
+**Evidence** separates explicit source proposals and assumptions from measured
+findings when the lens and wording agree. **Append supported findings** skips
+those proposals and assumptions.
+
+The optional evidence model checks worker observations against their quotes.
+If a citation falls short, ChatGSD can search the captured sources again and
+ask a local reviewer to check a better passage or a contradiction. With a
+local writer too, it can try one narrower sentence in the draft. Both the
+evidence model and a fresh citation review have to support the correction.
+An unresolved claim stays flagged.
+
+Research also checks the wording of percentages in the draft against the
+cited text. “90% of a task” and “90% of tasks” describe different things.
+When the original wording is unambiguous, the lens can quote an already
+verified measurement directly. If the wording is unclear, the claim stays
+open for review.
+
+For a decision, the lens also looks for a proposed test in the draft. The
+local writer tries to find a case where the test passes and the decision
+still fails. A fresh session with the local reviewer compares the original
+test and the replacement against the evidence and open questions. It can
+reject the revision. Open **Run details** to see the questions, earlier
+quotes and wording changes.
+
+These extra checks use local models. They never turn on web search or call
+a hosted model again. ChatGSD doesn’t train on the assignment. Your note
+changes only when you choose to append a result.
+
 ### Develop an idea
 
 1. Open a saved note. Select a passage and choose **Develop this idea**, or open

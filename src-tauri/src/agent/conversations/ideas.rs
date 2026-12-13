@@ -29,7 +29,7 @@ pub enum Action {
         note_id: String,
         document_id: Option<String>,
         revision: usize,
-        entry: Entry,
+        entry: Box<Entry>,
     },
 }
 
@@ -37,6 +37,8 @@ pub enum Action {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    research: Option<ResearchAssignment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +53,21 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     source_text_from: BTreeMap<String, usize>,
     report: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ResearchAssignment {
+    researcher: String,
+    reviewer: String,
+    web: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    workers: Vec<ResearchWorker>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ResearchWorker {
+    model: String,
+    task: String,
 }
 
 type History = BTreeMap<String, Vec<Entry>>;
@@ -213,7 +230,7 @@ pub async fn agent_ideas(
                 revision, entry, ..
             } = action
             {
-                append(history.entry(owner.clone()).or_default(), revision, entry)?;
+                append(history.entry(owner.clone()).or_default(), revision, *entry)?;
                 store.write(&path, &history).await?;
             }
             let mut entries = history.remove(&owner).unwrap_or_default();
@@ -234,6 +251,7 @@ mod tests {
             direction: None,
             created_at: "2026-12-12".into(),
             intent: "develop".into(),
+            research: None,
             artifact: "design".into(),
             idea: "A testable idea".into(),
             note_hash: "source".into(),
@@ -241,6 +259,31 @@ mod tests {
             sources: vec![],
             source_text_from: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn research_history_roundtrips_single_and_swarm_assignments() {
+        let mut saved = serde_json::json!({
+            "researcher": "omlx:writer", "reviewer": "omlx:critic", "web": false
+        });
+        let single: ResearchAssignment = serde_json::from_value(saved.clone()).unwrap();
+        assert!(single.workers.is_empty());
+        assert_eq!(serde_json::to_value(single).unwrap(), saved);
+
+        saved["workers"] = serde_json::json!([
+            {"model":"pi-omlx:reader", "task":"Find primary sources"},
+            {"model":"omlx:reader", "task":"Look for counterexamples"}
+        ]);
+        let mut run = entry("swarm");
+        run.research = Some(serde_json::from_value(saved.clone()).unwrap());
+        run.report["workers"] = serde_json::json!([{"searches":1}, {"failed":true}]);
+        let mut history = Vec::new();
+        append(&mut history, 0, run).unwrap();
+        let restored: Vec<Entry> =
+            serde_json::from_slice(&serde_json::to_vec(&history).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(&restored[0].research).unwrap(), saved);
+        assert_eq!(restored[0].report["workers"][0]["searches"], 1);
+        assert_eq!(restored[0].report["workers"][1]["failed"], true);
     }
 
     #[test]

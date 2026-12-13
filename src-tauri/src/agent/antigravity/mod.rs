@@ -1221,6 +1221,7 @@ mod tests {
             read_only: false,
             investigation: false,
             citation_review: false,
+            research_task: false,
             permission_mode: PermissionMode::Ask,
             computer_access: false,
             web_access: false,

@@ -56,6 +56,7 @@ function Workspace() {
     setOpen(true);
     setRequest(value => value + 1);
   }, []);
+  state.agent.focusPanel = focusPanel;
   const focusNote = useCallback(() => {
     pending.current = false;
     editor.view.focus();
@@ -97,7 +98,7 @@ beforeEach(() => {
     writingOffer: null, writingOfferDraft: "", writingOfferReplay: 0,
     setWritingOfferDraft: vi.fn(), requestWritingHelp: vi.fn().mockResolvedValue(undefined),
     acceptWritingOffer: vi.fn(), showWritingOffer: vi.fn(), dismissWritingSuggestion: vi.fn(),
-    send: vi.fn().mockResolvedValue(true), prepareCompanionMessage: vi.fn(),
+    send: vi.fn().mockResolvedValue(true), prepareCompanionMessage: vi.fn(), setResearchActive: vi.fn(),
     stop: vi.fn().mockResolvedValue(undefined), startCompanion: vi.fn().mockResolvedValue(undefined),
     pendingQuestion: null, coediting: true, openRequest: false, companionChecking: false,
     writingFocus: null, writingTarget: null, writingSuggestion: null, writingStarters: [],
@@ -711,6 +712,34 @@ it("docks a highlight on the composer and points every action at that passage, n
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="Clear selection"]')!.click());
   expect(composerBox.querySelector('[aria-label="Selected passage"]')).toBeNull();
   expect(container.querySelector('[aria-label="Work on the whole note"]')).not.toBeNull();
+});
+
+it("opens Research with the shortcut and keeps an unfinished question separate from chat", async () => {
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "agent_ideas" && (args as { action: { kind: string } }).action.kind === "history")
+      return { documentId: "book", entries: [] };
+    return [];
+  });
+  const currentNote = { id: "note", title: "Note", content: "", path: "notes/note.md", modified: 0 };
+  await act(async () => root.render(<AgentDocumentProvider value={{ currentNote, notesFolder: "notes", selectNote: vi.fn() }}>
+    <Workspace />
+  </AgentDocumentProvider>));
+  const shortcut = () => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", {
+    code: "KeyR", key: "R", metaKey: true, shiftKey: true, cancelable: true,
+  })); });
+  await shortcut();
+  nextFrame();
+  const field = () => container.querySelector<HTMLTextAreaElement>(".research-question textarea")!;
+  expect(field().value).toBe("");
+  expect(document.activeElement).toBe(field());
+  expect(state.agent.setResearchActive).toHaveBeenCalledWith(true);
+  type(field(), "Compare the public documents.");
+  await act(async () => button("‹ Chat").click());
+  expect(state.agent.setResearchActive).toHaveBeenLastCalledWith(false);
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Message agent"]')!.value).toBe("");
+  await shortcut();
+  expect(field().value).toBe("Compare the public documents.");
+  expect(state.agent.send).not.toHaveBeenCalled();
 });
 
 it("tracks the full formatted passage attached to the panel without moving the writer's cursor", async () => {

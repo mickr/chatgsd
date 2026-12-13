@@ -214,7 +214,7 @@ mod tests {
             RunContext {
                 scope: Default::default(),
                 run_id: "test".into(), note_id: "Open".into(), note_title: "Open".into(),
-                selection: None, read_only: false, investigation: false, citation_review: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None,
+                selection: None, read_only: false, investigation: false, citation_review: false, research_task: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None,
                 research_brief: None, notes_folder: self.0.clone(), ui_guide: String::new(), skill: None,
                 model: None, service_tier: None, fast_editor_model: None, fast_editor_credentials: None,
             }

@@ -1561,24 +1561,15 @@ async fn run_worker_task(
     });
 
     let timeout = Duration::from_secs(DEFAULT_WORKER_TIMEOUT_SECS);
-    let run_worker = match provider_for(req.model.as_deref()) {
-        Provider::EngineRoom => engineroom::run_worker,
-        Provider::Antigravity => antigravity::run_worker,
-        Provider::Codex => codex::run_worker,
-    };
-    let run_future = run_worker(
-        &app,
-        &ctx,
-        &req,
-        live_note.as_deref(),
-        &writer_profile,
-        Arc::clone(&progress),
-        cancel_rx,
-    );
-
     let outcome = tokio::time::timeout(timeout, async {
         check_worker_scope(&app, &ctx)?;
-        run_future.await
+        let run_worker = match provider_for(req.model.as_deref()) {
+            Provider::EngineRoom => engineroom::run_worker,
+            Provider::Antigravity => antigravity::run_worker,
+            Provider::Codex => codex::run_worker,
+            Provider::Omlx => return Err("oMLX is available only in Research.".into()),
+        };
+        run_worker(&app, &ctx, &req, live_note.as_deref(), &writer_profile, Arc::clone(&progress), cancel_rx).await
     }).await;
     let snapshot = update_worker(&swarm, &req.worker_id, |worker| {
         worker.cancel = None;
@@ -2121,7 +2112,7 @@ mod tests {
         RunContext {
             scope: Default::default(),
             run_id: "run".into(), note_id: "note".into(), note_title: "Kickoff".into(), selection: None,
-            read_only: false, investigation: false, citation_review: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None, research_brief: None,
+            read_only: false, investigation: false, citation_review: false, research_task: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None, research_brief: None,
             notes_folder: std::path::PathBuf::new(), ui_guide: String::new(), skill: None,
             model: model.map(str::to_owned), service_tier: None, fast_editor_model: fast_editor_model.map(str::to_owned), fast_editor_credentials: None,
         }

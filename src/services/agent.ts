@@ -114,6 +114,20 @@ export const isAntigravityModel = (id: string | null | undefined): boolean =>
   typeof id === "string" && id.startsWith("agy:");
 export const isEngineRoomModel = (id: string | null | undefined): boolean =>
   typeof id === "string" && id.startsWith("er:");
+// Local models belong to Research. Chat, the companion and editing workers use their own catalogues.
+export const isPiResearchModel = (id: string | undefined) => !!id?.startsWith("pi-omlx:");
+export const isLocalResearchModel = (id: string | undefined) => !!id?.startsWith("omlx:") || isPiResearchModel(id);
+export const localResearchId = (id: string) => id.replace(/^(?:pi-)?omlx:/, "");
+export async function localResearchModels(scopeToken: string): Promise<ModelInfo[]> {
+  const [labels, pi] = await Promise.all([
+    invoke<string[]>("agent_local_research_models", { scopeToken }),
+    invoke<boolean>("agent_pi_research_available", { scopeToken }).catch(() => false),
+  ]);
+  return [
+    ...labels.map(label => ({ id: "omlx:" + label, label })),
+    ...(pi ? labels.map(label => ({ id: "pi-omlx:" + label, label })) : []),
+  ];
+}
 export const modelProvider = (id: string | null | undefined): AgentProvider =>
   isEngineRoomModel(id) ? "engineroom" : isAntigravityModel(id) ? "antigravity" : "chatgpt";
 export interface EngineRoomAccount {
@@ -146,6 +160,10 @@ export const onWorkspaceChanged = (handler: () => void) => listen("agent:workspa
 export interface StartRunRequest {
   scopeToken: string;
   investigation?: boolean;
+  /** Only the supplied sources, plus public research if explicitly enabled. */
+  researchTask?: boolean;
+  /** Optional in-memory text for the Pi attachment search tool. */
+  piSources?: string[];
   /** Evaluate only the supplied claim and citations in a fresh turn with no tools. */
   citationReview?: boolean;
   /** Background writing check-ins can read the note but cannot edit or use other apps. */

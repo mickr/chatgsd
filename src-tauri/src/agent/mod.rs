@@ -16,6 +16,8 @@ pub mod lens_feedback;
 pub mod lens_filter;
 pub mod lens_model;
 pub mod note_edits;
+pub mod omlx;
+pub mod pi;
 pub mod profile;
 pub mod projects;
 pub mod prompt;
@@ -60,6 +62,8 @@ pub struct RunContext {
     pub investigation: bool,
     /// An independent investigation confined to the supplied evidence.
     pub citation_review: bool,
+    /// Editor research uses only supplied passages and optional public reads.
+    pub research_task: bool,
     /// Harness permission mode for interactive turns; forced to `ReadOnly` on check-ins.
     pub permission_mode: PermissionMode,
     pub computer_access: bool,
@@ -91,10 +95,13 @@ pub(super) enum Provider {
     Codex,
     Antigravity,
     EngineRoom,
+    Omlx,
 }
 
 pub(super) fn provider_for(model: Option<&str>) -> Provider {
-    if engineroom::is_model(model) {
+    if model.is_some_and(|id| id.starts_with(omlx::PREFIX) || id.starts_with(pi::PREFIX)) {
+        Provider::Omlx
+    } else if engineroom::is_model(model) {
         Provider::EngineRoom
     } else if antigravity::is_model(model) {
         Provider::Antigravity
@@ -197,6 +204,10 @@ pub struct StartRunRequest {
     #[serde(default)]
     citation_review: bool,
     #[serde(default)]
+    research_task: bool,
+    #[serde(default)]
+    pi_sources: Vec<String>,
+    #[serde(default)]
     permission_mode: PermissionMode,
     #[serde(default)]
     computer_access: bool,
@@ -213,8 +224,10 @@ pub struct StartRunRequest {
 impl StartRunRequest {
     fn restrict_investigation(mut self) -> Self {
         if self.citation_review {
-            self.investigation = true;
             self.web_access = false;
+        }
+        if self.citation_review || self.research_task {
+            self.investigation = true;
             self.research_model = None;
             self.research_brief = None;
             self.context.note_title.clear();
@@ -425,6 +438,12 @@ pub async fn agent_start_run(
     let effort = request.effort.filter(|e| !e.is_empty());
     let service_tier = request.service_tier.filter(|tier| !tier.is_empty());
     let provider = provider_for(model.as_deref());
+    if !request.pi_sources.is_empty() && !model.as_deref().is_some_and(|id| id.starts_with(pi::PREFIX)) {
+        return Err("These sources are for a Pi worker only.".into());
+    }
+    if provider == Provider::Omlx && (!request.research_task || request.web_access) {
+        return Err("oMLX is available for research with attached sources only.".into());
+    }
     if scope.isolated && provider == Provider::Antigravity {
         return Err("Antigravity does not support isolated workspaces.".into());
     }
@@ -445,6 +464,7 @@ pub async fn agent_start_run(
         read_only: request.read_only,
         investigation: request.investigation,
         citation_review: request.citation_review,
+        research_task: request.research_task,
         permission_mode,
         computer_access: scope.computer && request.computer_access && !request.read_only && provider != Provider::EngineRoom,
         web_access: scope.research && request.web_access,
@@ -482,6 +502,7 @@ pub async fn agent_start_run(
         }
         let computer = computer::start_for_run(&task_app, &task_ctx).await;
         let result = match provider {
+            Provider::Omlx => omlx::run(&task_app, &task_ctx, &request.prompt, &request.pi_sources).await,
             Provider::EngineRoom => {
                 engineroom::run(task_app.clone(), task_ctx.clone(), model, request.session_id, request.prompt, cancel_rx).await
             }
@@ -547,8 +568,8 @@ pub async fn agent_start_run(
             Run {
                 window_label: window.label().to_owned(),
                 task,
-                // Codex runs stop by abort; the others stop their stream on this signal.
-                cancel: (provider != Provider::Codex).then_some(cancel_tx),
+                // Local HTTP and Codex stop by abort. Streaming engines use a signal.
+                cancel: matches!(provider, Provider::Antigravity | Provider::EngineRoom).then_some(cancel_tx),
                 context: ctx.clone(),
                 steer: (provider == Provider::Codex).then_some(steer),
             },
@@ -621,6 +642,8 @@ mod tests {
         assert_eq!(provider_for(Some("er:glm-5p3-fast")), Provider::EngineRoom);
         assert_eq!(provider_for(Some(engineroom::DEFAULT_MODEL_ID)), Provider::EngineRoom);
         assert_eq!(provider_for(Some("agy:gemini-3-pro")), Provider::Antigravity);
+        assert_eq!(provider_for(Some("omlx:demo")), Provider::Omlx);
+        assert_eq!(provider_for(Some("pi-omlx:demo")), Provider::Omlx);
         assert_eq!(provider_for(Some("gpt-5.5")), Provider::Codex);
         assert_eq!(provider_for(None), Provider::Codex);
     }
@@ -642,6 +665,21 @@ mod tests {
         assert!(run.read_only && !run.computer_access);
         assert_eq!(run.permission_mode, PermissionMode::ReadOnly);
         assert!(run.session_id.is_none() && run.skill.is_none() && run.fast_editor_model.is_none());
+    }
+
+    #[test]
+    fn research_tasks_drop_ambient_context_and_inherit_only_the_web_grant() {
+        let wire = serde_json::json!({
+            "scopeToken": "s", "prompt": "Compare the sources", "sessionId": "chat",
+            "researchTask": true, "webAccess": true, "computerAccess": true, "skill": "my-skill",
+            "researchModel": "someone-else", "researchBrief": "private", "uiGuide": "custom",
+            "context": {"noteId":"note", "noteTitle":"Private note", "selection":"unrelated text"}
+        });
+        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_investigation();
+        assert!(run.investigation && run.read_only && run.web_access && !run.citation_review);
+        assert!(run.session_id.is_none() && run.skill.is_none() && !run.computer_access);
+        assert!(run.context.note_title.is_empty() && run.context.selection.is_none());
+        assert!(run.research_model.is_none() && run.research_brief.is_none());
     }
 
     #[test]

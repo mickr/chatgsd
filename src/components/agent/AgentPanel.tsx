@@ -1,6 +1,7 @@
 import { WorkingMemory } from "./WorkingMemory";
 import { HypothesisCard } from "./HypothesisCard";
 import { Ideas } from "./ideas/Ideas";
+import { ResearchPanel, type ResearchDraft } from "./ideas/ResearchPanel";
 import { serializeSelection } from "../../lib/agent/documentTools";
 import { McpServices } from "./McpServices";
 import { ContextCenter } from "./ContextCenter";
@@ -344,21 +345,43 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   const [reviewIndex, setReviewIndex] = useState(-1);
   const [sending, setSending] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
-  const [ideasMode, setIdeasMode] = useState<"develop" | "capture" | null>(null);
+  const [ideasMode, setIdeasMode] = useState<"develop" | "capture" | "research" | null>(null);
+  const research = ideasMode === "research";
+  const IdeaSurface = research ? ResearchPanel : Ideas;
+  const researchInput = useRef<HTMLTextAreaElement>(null);
+  const researchDraft = useRef<ResearchDraft | undefined>(undefined);
+  const { setResearchActive, prepareCompanionMessage, focusPanel } = agent;
+  const openResearch = useCallback(() => {
+    setContextOpen(false);
+    // Pause note starters in the same render that opens the panel from the editor.
+    prepareCompanionMessage();
+    setResearchActive(true);
+    setIdeasMode("research");
+    focusPanel();
+  }, [focusPanel, prepareCompanionMessage, setResearchActive]);
+  useLayoutEffect(() => {
+    if (research) return () => setResearchActive(false);
+  }, [research, setResearchActive]);
   const ideaDocument = !!notesFolder && !!currentNote && !isProjectFileId(currentNote.id);
   useEffect(() => { setIdeasMode(null); }, [currentNote?.id]);
   useEffect(() => {
-    const quickCapture = (event: KeyboardEvent) => {
+    const openTool = (event: KeyboardEvent) => {
       if (!ideaDocument || !(event.metaKey || event.ctrlKey) || !event.shiftKey ||
-          event.altKey || event.code !== "KeyK" || event.repeat || event.isComposing) return;
+          event.altKey || event.repeat || event.isComposing || event.defaultPrevented) return;
+      if (event.code === "KeyR") {
+        event.preventDefault();
+        if (!ideasMode || research) openResearch();
+        return;
+      }
+      if (event.code !== "KeyK" || research) return;
       event.preventDefault();
       setContextOpen(false);
       setIdeasMode("capture");
       if (!visible) agent.focusPanel();
     };
-    window.addEventListener("keydown", quickCapture);
-    return () => window.removeEventListener("keydown", quickCapture);
-  }, [ideaDocument, visible, agent.focusPanel]);
+    window.addEventListener("keydown", openTool);
+    return () => window.removeEventListener("keydown", openTool);
+  }, [ideaDocument, ideasMode, research, openResearch, visible, agent.focusPanel]);
   // ⌘⇧J opens the context center while the panel is open; ⌘J alone toggles the panel.
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
@@ -469,7 +492,7 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   const { composerFocusRequest, takeComposerFocus } = agent;
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (takeComposerFocus()) composer.current?.focus({ preventScroll: true });
+      if (takeComposerFocus()) (researchInput.current ?? composer.current)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [composerFocusRequest, takeComposerFocus]);
@@ -728,8 +751,10 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
     }));
   const selectionActions = selectionRange && !reason ? actionsFor(SELECTION_ACTIONS, selectionRange) : [];
   if (ideaDocument && selectionRange && !reason)
-    selectionActions.unshift({ label: "Develop", title: "Develop this idea", icon: FileDescriptionIcon,
-      onSelect: () => setIdeasMode("develop") });
+    selectionActions.unshift(
+      { label: "Research", title: "Research this selection", icon: SearchIcon, onSelect: openResearch },
+      { label: "Develop", title: "Develop this idea", icon: FileDescriptionIcon, onSelect: () => setIdeasMode("develop") },
+    );
   const passage = selectionRange && currentNote && !isProjectFileId(currentNote.id) ? () => {
     const editor = agent.editor;
     if (!editor || editor.isDestroyed || editor.storage.scratchDocument.noteId !== currentNote.id) return null;
@@ -842,6 +867,11 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
         <header className="agent-panel-header">
           {/* Where the writing pointer starts when it travels to a passage. */}
           <span ref={home} className="shrink-0" aria-hidden="true" />
+          {research ? <div className="research-heading">
+            <SearchIcon className="size-4" />
+            <span>Research</span>
+            <small title={contextTitle}>{contextTitle}</small>
+          </div> : <>
           <ModelPicker
             ready={anyReady}
             disabled={running}
@@ -918,6 +948,7 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
               <PlusIcon className="w-4 h-4" />
             </IconButton>
           </Tooltip>
+          </>}
           <IconButton
             tabIndex={0}
             title="Close agent panel"
@@ -938,7 +969,7 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
             onManage={onManageServers ? () => { setContextOpen(false); onManageServers(); } : undefined}
           />
         )}
-        <div className="agent-panel-context">
+        {!research && <div className="agent-panel-context">
           <span className="truncate font-medium text-text" title={contextTitle}>
             {contextTitle || "No note selected"}
           </span>
@@ -946,12 +977,14 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
           <span role="status" aria-live="polite" className="min-w-0 truncate">
             {presence.label}
           </span>
-          <span className="ml-auto flex shrink-0 items-center gap-3.5 self-center">
-          {ideaDocument && !ideasMode && (
+          <span className="ml-auto flex shrink-0 items-center gap-2.5 self-center">
+          {ideaDocument && !ideasMode && <>
+            <button type="button" title="Research a question (⌘⇧R)" aria-keyshortcuts="Meta+Shift+R Control+Shift+R"
+              className="agent-panel-link shrink-0" onClick={openResearch}>Research</button>
             <button type="button" title="Develop an idea or capture a source (⌘⇧K)"
               className="agent-panel-link shrink-0" onClick={() => setIdeasMode("develop")}
               disabled={running && !agent.companionChecking}>Ideas</button>
-          )}
+          </>}
           <SentimentMeter />
           {(agent.coediting || running || agent.canFollowAlong) && (
             <button
@@ -967,10 +1000,11 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
             </button>
           )}
           </span>
-        </div>
+        </div>}
         {ideasMode && ideaDocument && currentNote && notesFolder && agent.workspaceProfile && agent.editor ? (
-          <Ideas key={currentNote.id + agent.workspaceProfile.token} editor={agent.editor} noteId={currentNote.id} folder={notesFolder}
-            profile={agent.workspaceProfile} blocked={reason ?? (running && !agent.companionChecking ? "Agent busy" : null)}
+          <IdeaSurface key={currentNote.id + agent.workspaceProfile.token} editor={agent.editor} noteId={currentNote.id} folder={notesFolder}
+            questionRef={researchInput} draftRef={researchDraft}
+            profile={agent.workspaceProfile} blocked={running && !agent.companionChecking ? "Agent busy" : research ? null : reason}
             visible={visible} onHandoff={text => {
               setDraft(draft.trim() ? `${draft}\n\n${text}` : text);
               setIdeasMode(null);

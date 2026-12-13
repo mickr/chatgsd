@@ -17,6 +17,7 @@ const WEB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 )]
 pub enum CaptureInput {
     Paste { text: String, title: Option<String> },
+    Clip { text: String, title: String, url: String },
     Url { url: String, web_access: bool },
     Pdf {},
 }
@@ -127,6 +128,25 @@ fn capture_paste(text: &str, title: Option<&str>) -> Result<Source, String> {
     )
 }
 
+// A post behind a login can be attributed without making a network request.
+// Its text is still a paste. It must never look like a page we fetched.
+fn capture_clip(text: &str, title: &str, url: &str) -> Result<Source, String> {
+    if text.trim().is_empty() {
+        return Err("Paste the passage you want to keep.".into());
+    }
+    if url.len() > 4096 {
+        return Err("Use a shorter source link.".into());
+    }
+    let address = web::http_url(url)
+        .map_err(|_| "Use an HTTP or HTTPS link without credentials.")?;
+    let label = if title.trim().is_empty() {
+        address.host_str().unwrap_or("Pasted excerpt")
+    } else {
+        title
+    };
+    Source::new(SourceKind::Paste, label, text, Some(address.to_string()), false, None)
+}
+
 fn capture_page(page: web::Page) -> Result<Source, String> {
     if page.truncated {
         return Err(
@@ -183,6 +203,7 @@ pub async fn agent_capture_source(
     let profile = checked_scope(&app, &scope_token)?;
     let source = match input {
         CaptureInput::Paste { text, title } => capture_paste(&text, title.as_deref()),
+        CaptureInput::Clip { text, title, url } => capture_clip(&text, &title, &url),
         CaptureInput::Url { url, web_access } => {
             capture_url(&url, web_access, profile.research).await
         }
@@ -413,6 +434,20 @@ mod pdf {
 mod tests {
     use super::*;
     use serde_json::{json, to_value};
+
+    #[test]
+    fn clips_preserve_attribution_without_claiming_a_page_was_read() {
+        let clip = capture_clip("Sentences.", "Author", "https://example.org/post/1").unwrap();
+        let other = capture_clip("Sentences.", "Author", "https://example.org/post/2").unwrap();
+        assert_ne!(clip.id, other.id);
+        assert!(matches!(clip.kind, SourceKind::Paste));
+        assert_eq!(clip.origin.as_deref(), Some("https://example.org/post/1"));
+        assert_eq!(clip.text, "Sentences.");
+        assert_eq!(other.title, "Author");
+        for url in ["file:///notes", "https://user:pw@example.com", "javascript:alert(0)"] {
+            assert!(capture_clip("Text", "", url).is_err());
+        }
+    }
 
     #[test]
     fn capture_ipc_requires_explicit_web_access_and_takes_no_pdf_path() {

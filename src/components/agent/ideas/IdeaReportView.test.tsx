@@ -111,6 +111,15 @@ it("uses accessible keyboard tabs and opens the draft as a preview", () => {
   expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe(evidence.getAttribute("aria-controls"));
 });
 
+it("labels the local capture day independently of the source publication date", () => {
+  const time = new Date(2026, 11, 12, 23, 50);
+  const localDate = time.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  render({ sources: sources.map(s => ({ ...s, capturedAt: time.toISOString() })) });
+  click("Evidence", '[role="tab"]');
+  click("People forget", "summary");
+  expect(container.querySelector("details[open] figcaption")?.textContent).toBe("Trial interview · Captured " + localDate);
+});
+
 it("shows exact captured quotes, downgrades broken support, and develops the inspected claim", () => {
   const onDevelop = vi.fn();
   render({ onDevelop });
@@ -118,7 +127,7 @@ it("shows exact captured quotes, downgrades broken support, and develops the ins
   click("People forget", "summary");
   expect(control("People forget", "summary")?.textContent).toContain("Unreviewed");
   expect(container.querySelector("details[open] blockquote")?.textContent).toBe("I forgot to reopen the queue.");
-  expect(container.querySelector("details[open] figcaption")?.textContent).toBe("Trial interview · 2026-12-12");
+  expect(container.querySelector("details[open] figcaption")?.textContent).toBe("Trial interview · Captured 2026-12-12");
   expect(control("A reminder doubles", "summary")?.textContent).toContain("Unsupported");
   expect(container.querySelector('[aria-label="Gaps"]')?.textContent).toContain("Measure repeat visits.");
   expect(container.querySelector('[aria-label="Sources"]')?.textContent).toContain("Reading notesNote · Excerpt");
@@ -166,6 +175,55 @@ it("inserts the design, checked map, supported evidence and gaps together", () =
   expect(markdown).toContain("**Unsupported** A reminder doubles");
   expect(markdown).toContain("## Gaps");
   expect(markdown).not.toContain("Return visits doubled");
+});
+
+it("keeps unsupported inferences out of research findings and puts reviewer objections before a full draft", () => {
+  const onInsert = vi.fn<(markdown: string) => void>();
+  const reason = "No raw data was published. This does not rule out a later recount.";
+  const text = "No raw data was published.";
+  const first = report.claims[0];
+  render({ research: true, onInsert, sources: [{ ...sources[0], text }], report: { ...report,
+    markdown: "Verification is impossible.",
+    claims: [
+      { ...first, text, citations: [{ sourceId: "study", quote: text, review: { verdict: "supports", reason: "Direct." } }] },
+      { ...first, status: "unsupported", text: "Verification is impossible.",
+        citations: [{ sourceId: "study", quote: text, review: { verdict: "partial", reason } }] },
+    ],
+  } });
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(reason);
+  click("Append supported findings (1)");
+  const finding = onInsert.mock.calls[0][0];
+  expect(finding).toContain("https://example.com/trial");
+  expect(finding).toContain(text);
+  expect(finding).not.toMatch(/impossible|## Evidence|## Idea map/);
+  click("Append draft with caveats");
+  expect(onInsert.mock.calls[1][0]).toMatch(/^> \*\*Needs review\*\*/);
+  expect(onInsert.mock.calls[1][0].split("\n")[0]).toContain(reason);
+  click("Evidence", '[role="tab"]');
+  expect([...container.querySelectorAll("button")].filter(b => b.textContent === "Append finding with citations")).toHaveLength(1);
+});
+
+it("shows assumptions and proposals in evidence and keeps them out of appended findings", () => {
+  const onInsert = vi.fn();
+  const sentences = ["The pilot checked two teams.", "We assume one format.", "We should expand."];
+  const roles = [undefined, "assumption", "proposal"] as const;
+  render({ research: true, onInsert, sources: [{ ...sources[0], text: sentences.join(" ") }], report: {
+    ...report, claims: sentences.map((text, i) => ({ text, status: "supported", reason: "", sourceRole: roles[i],
+      citations: [{ sourceId: "study", quote: text, review: { verdict: "supports", reason: "Quoted" } }] })),
+  } });
+  click("Evidence", '[role="tab"]');
+  expect(container.textContent).toContain("Assumption");
+  expect(container.textContent).toContain("Source proposal");
+  expect(container.textContent).not.toContain("Needs review");
+  click("Append supported findings (1)");
+  expect(onInsert.mock.calls[0][0]).toContain(sentences[0]);
+  expect(onInsert.mock.calls[0][0]).not.toMatch(/assume|should/);
+});
+
+it("cannot export a historic label without a matching reviewed passage as supported", () => {
+  render({ research: true, onInsert: vi.fn() });
+  expect(control("Append supported findings")).toBeUndefined();
+  expect(control("Append draft with caveats")).toBeDefined();
 });
 
 it("keeps preview and stale reports from inserting into the note", () => {

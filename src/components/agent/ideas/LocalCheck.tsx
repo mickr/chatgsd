@@ -11,7 +11,9 @@ const results: Record<EvidenceVerdict, [string, string]> = {
 };
 
 // Keep both fields out of the Ideas prompt, source library and design history.
-export function LocalCheck({ token, initialClaim, onClose }: { token: string; initialClaim: string; onClose: () => void }) {
+export function LocalCheck({ token, initialClaim, onClose, back = "Ideas" }: {
+  token: string; initialClaim: string; onClose: () => void; back?: string;
+}) {
   const [claim, setClaim] = useState(initialClaim);
   const [passage, setPassage] = useState("");
   const [answer, setAnswer] = useState<EvidenceVerdict>();
@@ -52,7 +54,7 @@ export function LocalCheck({ token, initialClaim, onClose }: { token: string; in
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
     <div className="ideas-heading">
-      <button type="button" className="agent-panel-link" onClick={onClose}>‹ Ideas</button>
+      <button type="button" className="agent-panel-link" onClick={onClose}>‹ {back}</button>
       <span className="ideas-muted">On this device</span>
     </div>
     <div className="ideas-scroll">

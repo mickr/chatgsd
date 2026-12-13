@@ -559,7 +559,7 @@ async fn investigate(app: &tauri::AppHandle, credentials: &auth::Credentials, ct
     }
     let mut system = prompt::instructions(ctx, &[], false);
     let mut turns = vec![Turn::user(request)];
-    if ctx.citation_review {
+    if ctx.citation_review || (ctx.research_task && !ctx.web_access) {
         super::scope::check(app, ctx).map_err(other)?;
         let raw = client::complete_with(app, credentials, ctx.model.as_deref(), &system, &turns).await?;
         super::scope::check(app, ctx).map_err(other)?;
@@ -574,8 +574,13 @@ async fn investigate(app: &tauri::AppHandle, credentials: &auth::Credentials, ct
             parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}),
         });
     }
+    let example = if ctx.research_task {
+        r#"{"tool":"web_fetch","arguments":{"url":"https://example.org","start_line":null,"end_line":null}}"#
+    } else {
+        r#"{"tool":"read_notes","arguments":{"ids":["id"]}}"#
+    };
     system.push_str(&format!(
-        "\nFor up to {MAX_LOOKUPS} reads before your answer, return one JSON object per turn like {{\"tool\":\"read_notes\",\"arguments\":{{\"ids\":[\"id\"]}}}}. Available tools:\n"
+        "\nFor up to {MAX_LOOKUPS} reads before your answer, return one JSON object per turn like {example}. Available tools:\n"
     ));
     for spec in &allowed {
         system.push_str(&format!("{}: {} {}\n", spec.name, spec.description, spec.parameters));
@@ -1178,6 +1183,7 @@ mod tests {
             read_only: false,
             investigation: false,
             citation_review: false,
+            research_task: false,
             permission_mode: crate::agent::PermissionMode::Ask,
             computer_access: false,
             web_access: false,
@@ -1234,6 +1240,7 @@ mod tests {
             read_only: false,
             investigation: false,
             citation_review: false,
+            research_task: false,
             permission_mode: crate::agent::PermissionMode::Ask,
             computer_access: false,
             web_access: false,
@@ -1303,6 +1310,7 @@ mod tests {
             read_only: false,
             investigation: false,
             citation_review: false,
+            research_task: false,
             permission_mode: crate::agent::PermissionMode::Auto,
             computer_access: false,
             web_access: false,

@@ -1,5 +1,5 @@
 import type { AgentEvent } from "../../../services/agent";
-import type { InvestigationReply, Source } from "./types";
+import type { InvestigationActivity, InvestigationReply, Source } from "./types";
 
 type ToolCall = Extract<AgentEvent, { type: "tool_call" }>;
 
@@ -43,7 +43,7 @@ function readExcerpt(view: string, cut = false) {
 }
 
 export function investigationEvents(signal: AbortSignal, resolve: (value: InvestigationReply) => void,
-  reject: (reason: Error) => void, activity?: (name: string) => void) {
+  reject: (reason: Error) => void, activity?: InvestigationActivity) {
   const calls = new Map<string, ToolCall>();
   const reply: InvestigationReply = { text: "", sources: [], failures: [] };
   return {
@@ -64,7 +64,10 @@ export function investigationEvents(signal: AbortSignal, resolve: (value: Invest
             return;
           }
           const source = sourceFor(call, event.output);
-          if (source && reply.sources.length < 16) reply.sources.push(source);
+          if (source && reply.sources.length < 16) {
+            reply.sources.push(source);
+            activity?.(call.name, source);
+          }
           break;
         }
         case "subagent":

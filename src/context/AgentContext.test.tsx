@@ -240,6 +240,140 @@ it("keeps the investigation outside chat, denies edits and releases the note for
   expect(agent.saveConversation).not.toHaveBeenCalled();
 });
 
+it("runs a research assignment without starting the companion or changing the writer's model", async () => {
+  vi.mocked(agent.listModels).mockResolvedValue([{ id: "gpt-x", label: "Writer" }, { id: "alternate", label: "Reader" }]);
+  vi.useFakeTimers();
+  act(() => {
+    current.setResearchActive(true);
+    current.focusPanel();
+    current.setWebAccess(true);
+    current.setResearchBrief("Private research preferences");
+  });
+  await settle();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(agent.startRun).not.toHaveBeenCalled();
+  expect(current.coediting).toBe(false);
+  const prompt = "What did the public release say?";
+  const signal = new AbortController().signal;
+  let pending!: ReturnType<typeof current.investigate>;
+  act(() => { pending = current.investigate(prompt, signal, undefined, false, { model: "alternate", web: false }); });
+  await settle();
+  expect(agent.startRun).toHaveBeenCalledWith(expect.objectContaining({
+    prompt, model: "alternate", investigation: true, researchTask: true, readOnly: true,
+    webAccess: false, computerAccess: false, researchModel: null, researchBrief: null, fastEditorModel: null,
+    sessionId: null, uiGuide: "", context: { noteId: "trip", noteTitle: "", selection: null },
+  }));
+  act(() => {
+    mocks.toolHandler?.({ runId: "run-1", requestId: "denied", name: "read_document", args: {} });
+    mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: "{}" } });
+    mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } });
+  });
+  await expect(pending).resolves.toMatchObject({ text: "{}" });
+  expect(agent.toolRespond).toHaveBeenCalledWith("denied", false, expect.any(String));
+  expect(current.model).toBe("gpt-x");
+  expect(current.conversation.items).toEqual([]);
+  await expect(current.investigate(prompt, signal, undefined, false, { model: "removed", web: true }))
+    .rejects.toThrow("unavailable");
+  expect(agent.startRun).toHaveBeenCalledTimes(1);
+  act(() => current.setResearchActive(false));
+  expect(current.coediting).toBe(true);
+});
+
+it("can investigate in oMLX with all hosted providers signed out and web access off", async () => {
+  vi.mocked(agent.getStatus).mockResolvedValue({ status: "signed_out", detail: null, account: null });
+  act(() => {
+    current.setResearchActive(true);
+    current.focusPanel();
+  });
+  await settle();
+  expect(current.status?.status).toBe("signed_out");
+  expect(current.models).toEqual([]);
+  let reply!: ReturnType<typeof current.investigate>;
+  act(() => { reply = current.investigate("Inspect this passage", new AbortController().signal, undefined,
+    false, { model: "omlx:local", web: false }); });
+  await settle();
+  expect(agent.startRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    model: "omlx:local", investigation: true, researchTask: true, readOnly: true, webAccess: false,
+    computerAccess: false, researchModel: null, sessionId: null, fastEditorModel: null,
+  }));
+  act(() => {
+    mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: "{}" } });
+    mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } });
+  });
+  await expect(reply).resolves.toMatchObject({ text: "{}" });
+  expect(current.conversation.items).toEqual([]);
+});
+
+it("isolates parallel research, including early events and a sibling that fails to start", async () => {
+  const scope = new AbortController();
+  let start!: (value: { runId: string }) => void;
+  vi.mocked(agent.startRun).mockImplementationOnce(() => new Promise(resolve => { start = resolve; }))
+    .mockResolvedValueOnce({ runId: "right" }).mockRejectedValueOnce(new Error("Worker unavailable"));
+  const read = (name: string, signal = scope.signal) => current.investigate(name, signal, undefined, false,
+    { model: "omlx:local", web: false, swarmId: "together" });
+  let left!: ReturnType<typeof read>;
+  let right!: ReturnType<typeof read>;
+  await act(async () => {
+    left = read("first");
+    right = read("second");
+    await expect(read("third")).rejects.toThrow("Worker unavailable");
+  });
+  expect(agent.startRun).toHaveBeenCalledTimes(3);
+  expect(current.conversation.runId).toBeTruthy();
+  await act(async () => {
+    await expect(read("other group", new AbortController().signal)).rejects.toThrow("start");
+    mocks.eventHandler?.({ runId: "left", event: { type: "text_delta", text: "early" } });
+    mocks.eventHandler?.({ runId: "right", event: { type: "text_delta", text: "second" } });
+    mocks.eventHandler?.({ runId: "right", event: { type: "done", stopReason: "completed" } });
+  });
+  await expect(right).resolves.toMatchObject({ text: "second" });
+  expect(current.conversation.runId).toMatch(/^pending:/);
+  await act(async () => { start({ runId: "left" }); });
+  expect(current.conversation.runId).toBe("left");
+  act(() => { mocks.eventHandler?.({ runId: "left", event: { type: "done", stopReason: "completed" } }); });
+  await expect(left).resolves.toMatchObject({ text: "early" });
+  expect(current.conversation).toMatchObject({ runId: null, items: [], sessionId: null });
+  expect(agent.saveConversation).not.toHaveBeenCalled();
+});
+
+it("stops the entire group including a worker that has not yet received an ID", async () => {
+  const control = new AbortController();
+  let start!: (value: { runId: string }) => void;
+  vi.mocked(agent.startRun).mockImplementationOnce(() => new Promise(resolve => { start = resolve; }))
+    .mockResolvedValueOnce({ runId: "fast" });
+  let results!: Promise<PromiseSettledResult<unknown>[]>;
+  await act(async () => {
+    results = Promise.allSettled(["a", "b"].map(name => current.investigate(name, control.signal, undefined, false,
+      { model: "omlx:local", web: false, swarmId: "cancel" })));
+  });
+  await act(async () => { control.abort(); });
+  expect(current.conversation.runId).toBeNull();
+  let fresh!: ReturnType<typeof current.investigate>;
+  vi.mocked(agent.startRun).mockResolvedValueOnce({ runId: "fresh" });
+  await act(async () => {
+    fresh = current.investigate("New assignment", new AbortController().signal, undefined, false, {
+      model: "pi-omlx:reader", web: false, swarmId: "fresh-group", piSources: ["Selected source"],
+    });
+  });
+  expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({
+    model: "pi-omlx:reader", piSources: ["Selected source"], investigation: true, researchTask: true,
+    sessionId: null, webAccess: false, computerAccess: false, readOnly: true, researchModel: null,
+  }));
+  await act(async () => { start({ runId: "slow" }); });
+  for (const result of await results) expect(result).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
+  for (const runId of ["slow", "fast"]) {
+    expect(agent.cancelRun).toHaveBeenCalledWith(runId);
+    act(() => { mocks.eventHandler?.({ runId, event: { type: "done", stopReason: "cancelled" } }); });
+  }
+  expect(current.conversation.runId).toBe("fresh");
+  act(() => {
+    mocks.eventHandler?.({ runId: "fresh", event: { type: "text_delta", text: "Retried" } });
+    mocks.eventHandler?.({ runId: "fresh", event: { type: "done", stopReason: "completed" } });
+  });
+  await expect(fresh).resolves.toMatchObject({ text: "Retried" });
+  expect(current.conversation.runId).toBeNull();
+});
+
 it("sends the citation reviewer only its evidence and refuses even a live note read", async () => {
   await openPanel();
   act(() => {

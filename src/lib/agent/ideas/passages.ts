@@ -46,8 +46,37 @@ function passages(text: string) {
   return spans;
 }
 
+const sentences = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "sentence" }) : null;
+const standaloneImage = /^[ \t]*(?:[-*+] *)?!\[[^\]\n]*\]\([^\n]*\)[ \t]*$/gm;
+
+// Use exact text offsets. A short heading, including a numeric result, often
+// qualifies the sentence that follows it.
+export function researchExcerpts(text: string) {
+  const excerpts: string[] = [];
+  for (const { start, end } of passages(text)) {
+    for (const part of text.slice(start, end).split(standaloneImage)) {
+      const block = part.trim();
+      if (!block) continue;
+      if (!sentences) {
+        excerpts.push(block);
+        continue;
+      }
+      let from = 0;
+      for (const { index, segment } of sentences.segment(block)) {
+        const to = index + segment.length;
+        const excerpt = block.slice(from, to).trim();
+        if (to < block.length && (excerpt.length < 36 || /^#{1,6}[^\n]*$/.test(excerpt))) continue;
+        from = to;
+        if (excerpt) excerpts.push(excerpt);
+      }
+    }
+  }
+  return excerpts;
+}
+
 export function passageSearch(idea: string, focus: string, report?: IdeaReport) {
   const weights = new Map<string, number>();
+  const wantsPercent = /%|\bpercent(?:age)?s?\b/i.test(idea + " " + focus);
   const review = report ? [report.title, ...report.claims.map(c => c.text), ...report.gaps].join(" ") : "";
   for (const [text, weight] of [[review, 1], [idea, 4], [focus, 6]] as const) {
     for (const term of contentTerms(text)) weights.set(term, weight);
@@ -57,13 +86,19 @@ export function passageSearch(idea: string, focus: string, report?: IdeaReport) 
     for (const term of contentTerms(text)) total += weights.get(term) ?? 0;
     return total;
   }
-  return (text: string) => {
+  return (text: string, researchPage = false) => {
     if (text.length <= SOURCE_BUDGET) return { passages: [text], partial: false, score: score(text) };
     const ranked = passages(text).map(({ start, end, heading }, index, spans) => {
       const body = text.slice(start, end).trim();
       // A long first paragraph can put the heading in its own span.
       const title = heading || spans[index - 1]?.heading || "";
-      return { body, score: score(body) + 2 * score(title) };
+      // A product name repeated in image filenames can crowd out actual prose.
+      const content = researchPage
+        ? body.replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, (link, label) => link.startsWith("!") ? "" : label)
+        : body;
+      // Word indexing omits symbols and short numbers such as 8%.
+      const matchesUnit = researchPage && wantsPercent && /\d\s*(?:%|percent\b)/i.test(content);
+      return { body, score: score(content) + 2 * score(title) + (matchesUnit ? 8 : 0) };
     }).sort((a, b) => b.score - a.score);
     const selected = new Set<string>();
     let remaining = SOURCE_BUDGET;

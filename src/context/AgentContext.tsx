@@ -17,7 +17,7 @@ import { useAgentDocument } from "./AgentDocumentContext";
 import * as agent from "../services/agent";
 import * as notes from "../services/notes";
 import { investigationEvents } from "../lib/agent/ideas/investigation";
-import type { InvestigationReply } from "../lib/agent/ideas/types";
+import type { InvestigationActivity, InvestigationReply, ResearchRoute } from "../lib/agent/ideas/types";
 import type { Settings } from "../types/note";
 import type { Spec } from "@json-render/core";
 import { uiGuide } from "../lib/agent/ui/catalog";
@@ -251,7 +251,7 @@ interface HeldThoughtReview {
   folder: string;
   email: string;
 }
-type Investigation = ReturnType<typeof investigationEvents> & { citationReview: boolean };
+type Investigation = ReturnType<typeof investigationEvents> & { citationReview: boolean; assignment?: ResearchRoute };
 interface ActiveRun {
   investigation?: Investigation;
   thoughtReview?: HeldThoughtReview;
@@ -398,7 +398,7 @@ export interface AgentContextValue {
   pendingQuestion: QuestionItem | null;
   answerQuestion: (answer: QuestionAnswer) => Promise<void>;
   conversation: Conversation;
-  investigate: (prompt: string, signal: AbortSignal, activity?: (name: string) => void, citationReview?: boolean) => Promise<InvestigationReply>;
+  investigate: (prompt: string, signal: AbortSignal, activity?: InvestigationActivity, citationReview?: boolean, assignment?: ResearchRoute) => Promise<InvestigationReply>;
   send: (prompt: string, computerAccess?: boolean, mode?: "coedit" | "companion", options?: SendOptions) => Promise<boolean>;
   /** Redirects the working agent with a message, without stopping it. False if there was nothing to steer. */
   steer: (text: string) => Promise<boolean>;
@@ -448,6 +448,7 @@ export interface AgentContextValue {
   /** Confirm an unsure trace assumption in one click, turning it solid and saving it to working memory. */
   confirmArgumentStep: (step: number) => void;
   startCompanion: () => Promise<void>;
+  setResearchActive: (active: boolean) => void;
   dismissWritingSuggestion: () => void;
   /** Take back the change the agent just made on its own. */
   undoAppliedSuggestion: () => void;
@@ -567,6 +568,7 @@ export function AgentProvider({
   const [savedResearchModel, setSavedResearchModel] = useState<string | null>(null);
   const [savedResearchBrief, updateResearchBrief] = useState<string | null>(null);
   const [coeditingSession, setCoeditingSession] = useState<CoeditingSession | null>(null);
+  const [researchActive, setResearchActive] = useState(false);
   const [writingSuggestion, setWritingSuggestion] = useState<WritingSuggestion | null>(null);
   const [writingOffer, setWritingOffer] = useState<ActiveWritingOffer | null>(null);
   const [writingOfferDraft, setWritingOfferDraft] = useState("");
@@ -1040,7 +1042,7 @@ export function AgentProvider({
   const companionProvider = agent.modelProvider(companionTarget);
   const canFollowAlong = !!profile && !!companionTarget && providerReady(companionProvider);
   // An open panel follows quietly; a message, Resume or Pause decides it for this document.
-  const coediting = documentSession !== undefined && canFollowAlong &&
+  const coediting = !researchActive && documentSession !== undefined && canFollowAlong &&
     (coeditingSession?.documentSession === documentSession ? !coeditingSession.halted : open);
   const openRequest = coediting && coeditingSession?.documentSession === documentSession && coeditingSession.openRequest;
   useEffect(() => {
@@ -1148,6 +1150,19 @@ export function AgentProvider({
     const previous = dismissedSuggestions.current.session === session ? dismissedSuggestions.current.texts : [];
     dismissedSuggestions.current = { session, texts: [...previous, prepared.offer.explanation.slice(0, 1200)].slice(-8) };
   }, [publishWritingOffer]);
+  // Sibling reads share the busy indicator but never a transcript or session.
+  // Only the last one to leave may unlock the note for another assignment.
+  const releaseInvestigation = useCallback((id: string, run: ActiveRun) => {
+    runs.current.delete(id);
+    if (!run.investigation?.assignment) releaseRunBinding(editorRef.current, run.binding);
+    const swarmId = run.investigation?.assignment?.swarmId;
+    const next = swarmId && [...runs.current].find(([, other]) =>
+      other.noteId === run.noteId && other.investigation?.assignment?.swarmId === swarmId);
+    updateConversation(run.noteId, conversation => conversation.runId !== id ? conversation : {
+      ...conversation, runId: next ? next[0] : null, expression: undefined,
+    });
+  }, [editorRef, updateConversation]);
+
   const processEvent = useCallback(
     (payload: agent.AgentEventPayload) => {
       if (!scope.active) return;
@@ -1173,11 +1188,7 @@ export function AgentProvider({
       const event = payload.event;
       if (run.investigation) {
         if (event.type === "done" || event.type === "error") {
-          releaseRunBinding(editorRef.current, run.binding);
-          runs.current.delete(payload.runId);
-          updateConversation(run.noteId, (conversation) => ({
-            ...conversation, runId: null, expression: undefined,
-          }));
+          releaseInvestigation(payload.runId, run);
         }
         if (run.cancelRequested) run.investigation.reject(new DOMException("Investigation stopped.", "AbortError"));
         else run.investigation.receive(event);
@@ -1456,7 +1467,7 @@ export function AgentProvider({
           refreshAccounts();
       }
     },
-    [scope, editorRef, refreshAccounts, saveConversation, updateConversation, publishWritingOffer, recordTrace],
+    [scope, editorRef, refreshAccounts, saveConversation, updateConversation, publishWritingOffer, recordTrace, releaseInvestigation],
   );
   const processTool = useCallback(
     async (request: agent.ToolRequest) => {
@@ -1472,6 +1483,10 @@ export function AgentProvider({
       }
       if (run.investigation?.citationReview) {
         await agent.toolRespond(request.requestId, false, "Citation reviews cannot use tools.");
+        return;
+      }
+      if (run.investigation?.assignment) {
+        await agent.toolRespond(request.requestId, false, "Research assignments cannot access the editor.");
         return;
       }
       if (run.investigation && !["read_document", "worker_presence"].includes(request.name)) {
@@ -1630,9 +1645,21 @@ export function AgentProvider({
       allowComputer = computerAllowed && allowComputer;
       const checkIn = options.checkIn ?? false;
       const editor = editorRef.current;
-      if (!editor || !currentNote || !prompt.trim() || !ready) return false;
+      const assignment = options.investigation?.assignment;
+      const local = agent.isLocalResearchModel(assignment?.model);
+      if (!editor || !currentNote || !prompt.trim() || (!ready && !local)) return false;
+      if (assignment && !local && (!models.some(item => item.id === assignment.model) ||
+        !providerReady(agent.modelProvider(assignment.model)))) {
+        throw new Error("The selected research model is unavailable. Choose another model.");
+      }
       if (!checkIn) prepareCompanionMessage();
-      if (conversationsRef.current[currentNote.id]?.runId) return false;
+      const owner = conversationsRef.current[currentNote.id]?.runId;
+      if (owner) {
+        const sibling = runs.current.get(owner);
+        if (!assignment?.swarmId || options.investigation?.citationReview || sibling?.cancelRequested ||
+          sibling?.investigation?.assignment?.swarmId !== assignment.swarmId ||
+          sibling.investigation.signal !== options.investigation?.signal) return false;
+      }
       const temporaryId = `pending:${crypto.randomUUID()}`;
       const binding = captureRunBinding(editor, temporaryId, !checkIn && !options.investigation);
       if (!binding) return false;
@@ -1646,7 +1673,7 @@ export function AgentProvider({
         setAssessingWriting(false);
         setWritingFinding(null);
       }
-      setCoeditingSession((session) => ({
+      if (!assignment) setCoeditingSession((session) => ({
         documentSession: binding.documentSession,
         openRequest: checkIn
           ? session?.documentSession === binding.documentSession && session.openRequest
@@ -1688,11 +1715,11 @@ export function AgentProvider({
       runs.current.set(temporaryId, run);
       const sessionId =
         conversationsRef.current[binding.noteId]?.sessionId ?? null;
-      const routedModel = readOnly && !options.investigation && companionModel
+      const routedModel = assignment?.model ?? (readOnly && !options.investigation && companionModel
         ? companionModel
         : options.route === "fast" && agent.modelProvider(model) === "chatgpt"
           ? models.find((item) => item.id.includes("luna"))?.id ?? model
-          : model;
+          : model);
       // Check-ins never edit, and an Engine Room model makes its own edits.
       const fastEditor = !readOnly && fastEditorHandoff && engineRoomReady && fastEditorModel &&
         !agent.isEngineRoomModel(routedModel)
@@ -1708,7 +1735,7 @@ export function AgentProvider({
           ? "priority"
           : null;
       const citationReview = options.investigation?.citationReview;
-      const context = citationReview ? { noteId: binding.noteId, noteTitle: "", selection: null } : {
+      const context = citationReview || assignment ? { noteId: binding.noteId, noteTitle: "", selection: null } : {
         noteId: binding.noteId,
         noteTitle: binding.noteTitle,
         selection: binding.selectionMarkdown,
@@ -1758,6 +1785,8 @@ export function AgentProvider({
         const { runId } = await agent.startRun({
           scopeToken: profile.token,
           ...(options.investigation && { investigation: true }),
+          ...(assignment && { researchTask: true }),
+          ...(assignment?.piSources && { piSources: assignment.piSources }),
           ...(citationReview && { citationReview: true }),
           readOnly,
           permissionMode: effectivePermission,
@@ -1768,11 +1797,11 @@ export function AgentProvider({
           sessionId: readOnly ? null : sessionId,
           prompt: prefix ? `${prefix}\n\nThe writer's message:\n${prompt.trim()}` : prompt.trim(),
           computerAccess: readOnly ? false : allowComputer,
-          webAccess: readOnly ? !!options.research && webAccess : webAccess,
-          researchModel: citationReview || !researchAllowed ? null : mode === "companion"
+          webAccess: readOnly ? !local && !!options.research && webAccess : webAccess,
+          researchModel: citationReview || assignment || !researchAllowed ? null : mode === "companion"
             ? (agent.modelProvider(routedModel) === "chatgpt" ? routedModel || null : researchModel || null)
             : researchModel || null,
-          researchBrief: citationReview ? null : researchBrief,
+          researchBrief: citationReview || assignment ? null : researchBrief,
           ...(!readOnly && (!profile.isolated || profile.skills) && options.skill ? { skill: options.skill } : {}),
           fastEditorModel: fastEditor,
           context,
@@ -1808,6 +1837,11 @@ export function AgentProvider({
       } catch (error) {
         if (!scope.active || !runs.current.has(temporaryId)) return false;
         options.investigation?.reject(new Error(agent.errorMessage(error)));
+        if (assignment) {
+          releaseInvestigation(temporaryId, run);
+          if (!runs.current.size) buffered.current = [];
+          return false;
+        }
         runs.current.delete(temporaryId);
         setCoeditingSession(haltedSession(binding.documentSession));
         releaseRunBinding(editorRef.current, binding);
@@ -1824,6 +1858,7 @@ export function AgentProvider({
     [
       currentNote,
       scope, profile, computerAllowed, researchAllowed,
+      providerReady,
       computerAccess,
       permissionMode,
       editorRef,
@@ -1840,12 +1875,13 @@ export function AgentProvider({
       companionModel,
       processEvent,
       processTool,
+      releaseInvestigation,
       ready,
       updateConversation,
       prepareCompanionMessage,
     ],
   );
-  const investigate = useCallback((prompt: string, signal: AbortSignal, activity?: (name: string) => void, citationReview = false) =>
+  const investigate = useCallback((prompt: string, signal: AbortSignal, activity?: InvestigationActivity, citationReview = false, assignment?: ResearchRoute) =>
     new Promise<InvestigationReply>((resolve, reject) => {
       signal.throwIfAborted();
       const cleanup = () => {
@@ -1855,12 +1891,16 @@ export function AgentProvider({
       const investigation = {
         ...investigationEvents(signal, (reply) => { cleanup(); resolve(reply); },
           (error) => { cleanup(); reject(error); }, activity),
-        citationReview,
+        citationReview, assignment,
       };
       const cancel = () => {
         for (const [id, run] of runs.current) {
           if (run.investigation !== investigation) continue;
           run.cancelRequested = true;
+          // A detached read has no editor binding or chat state to finish.
+          // Release its slot even if the provider never emits a final event.
+          // A late startRun response will find no owner and cancel its run.
+          if (assignment) releaseInvestigation(id, run);
           if (!id.startsWith("pending:")) void agent.cancelRun(id).catch(() => {});
         }
         investigation.reject(signal.aborted
@@ -1869,11 +1909,11 @@ export function AgentProvider({
       };
       const deadline = window.setTimeout(cancel, 180_000);
       signal.addEventListener("abort", cancel, { once: true });
-      void send(prompt, false, "coedit", { investigation, research: !citationReview, openRequest: false })
+      void send(prompt, false, "coedit", { investigation, research: !citationReview && (assignment?.web ?? true), openRequest: false })
         .then(started => {
           if (!started) investigation.reject(new Error("Couldn't start the investigation. Check your model and open note."));
         }).catch(error => investigation.reject(error));
-    }), [send]);
+    }), [send, releaseInvestigation]);
   const steer = useCallback(async (text: string) => {
     const message = text.trim();
     const id = currentNote && conversationsRef.current[currentNote.id]?.runId;
@@ -3121,6 +3161,7 @@ export function AgentProvider({
       focusArgumentStep,
       confirmArgumentStep,
       startCompanion,
+      setResearchActive,
       dismissWritingSuggestion,
       undoAppliedSuggestion,
       prepareCompanionMessage,

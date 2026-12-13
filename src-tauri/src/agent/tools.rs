@@ -99,6 +99,7 @@ pub(super) fn investigation_allows(ctx: &RunContext, name: &str, worker: bool) -
     }
     match name {
         "research" | "web_fetch" => ctx.web_access && ctx.scope.research,
+        _ if ctx.research_task => false,
         "spawn_subagents" => !worker && !super::engineroom::is_model(ctx.model.as_deref()),
         "mcp_call" | "mcp_tools" => true,
         _ => note_read(name),
@@ -793,6 +794,31 @@ async fn is_run_folder(configured: Option<String>, run_root: &std::path::Path) -
 #[cfg(test)]
 mod tests {
     use super::{catalog, companion_tool, is_run_folder, subagent_catalog};
+
+    #[test]
+    fn editor_research_can_only_look_up_public_sources_when_permitted() {
+        let mut ctx = crate::agent::RunContext {
+            research_task: true, investigation: true, read_only: true, web_access: true,
+            ..Default::default()
+        };
+        ctx.scope.research = true;
+        for tool in ["web_fetch", "research"] {
+            assert!(super::investigation_allows(&ctx, tool, false));
+        }
+        for tool in ["read_document", "search_notes", "read_notes", "semantic_search", "mcp_call",
+                     "mcp_tools", "list_projects", "spawn_subagents", "edit_document", "read_memory"] {
+            for prefix in ["", "scratch.", "mcp_scratch_"] {
+                let name = format!("{prefix}{tool}");
+                assert!(!super::investigation_allows(&ctx, &name, false));
+                assert!(super::authorize(&ctx, &name).is_err(), "{name}");
+            }
+        }
+        ctx.web_access = false;
+        assert!(super::investigation_catalog(&ctx, false).is_empty());
+        ctx.web_access = true;
+        ctx.scope.research = false;
+        assert!(super::investigation_catalog(&ctx, false).is_empty());
+    }
 
     #[test]
     fn citation_review_rejects_every_read_even_when_the_workspace_allows_it() {
