@@ -327,6 +327,8 @@ type PanelProps = {
   visible: boolean;
   /** Opens settings on the MCP servers tab. */
   onManageServers?: () => void;
+  /** A single-file window can open the main window's first-run folder picker. */
+  onChooseWorkspace?: () => void;
 };
 
 export function AgentPanel(props: PanelProps) {
@@ -335,9 +337,9 @@ export function AgentPanel(props: PanelProps) {
   return <WorkspacePanel key={workspaceProfile?.token} {...props} />;
 }
 
-function WorkspacePanel({ visible, onManageServers }: PanelProps) {
+function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelProps) {
   const agent = useAgent();
-  const { currentNote, selectNote, notesFolder } = useAgentDocument();
+  const { currentNote, selectNote, notesFolder, standalone } = useAgentDocument();
   const tracker = useRef<{ track(): void }>(null);
   const changes = useAgentChanges(agent.editor);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -362,26 +364,36 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
   useLayoutEffect(() => {
     if (research) return () => setResearchActive(false);
   }, [research, setResearchActive]);
-  const ideaDocument = !!notesFolder && !!currentNote && !isProjectFileId(currentNote.id);
+  const projectFile = currentNote && isProjectFileId(currentNote.id);
+  const profile = agent.workspaceProfile;
+  const accessNotice = projectFile && profile && !profile.projects
+    ? "Linked projects are disabled for this workspace."
+    : standalone && profile?.isolated ? "Open this file from an allowed project or the notes folder to use Ideas and Research." : null;
+  const ideaDocument = notesFolder && currentNote && profile && agent.editor && !accessNotice
+    ? { noteId: currentNote.id, folder: notesFolder, profile, editor: agent.editor }
+    : null;
+  const canOpenIdeas = !!ideaDocument;
   useEffect(() => { setIdeasMode(null); }, [currentNote?.id]);
   useEffect(() => {
     const openTool = (event: KeyboardEvent) => {
-      if (!ideaDocument || !(event.metaKey || event.ctrlKey) || !event.shiftKey ||
+      if (!canOpenIdeas || !(event.metaKey || event.ctrlKey) || !event.shiftKey ||
           event.altKey || event.repeat || event.isComposing || event.defaultPrevented) return;
       if (event.code === "KeyR") {
         event.preventDefault();
+        event.stopPropagation();
         if (!ideasMode || research) openResearch();
         return;
       }
       if (event.code !== "KeyK" || research) return;
       event.preventDefault();
+      event.stopPropagation();
       setContextOpen(false);
       setIdeasMode("capture");
       if (!visible) agent.focusPanel();
     };
-    window.addEventListener("keydown", openTool);
-    return () => window.removeEventListener("keydown", openTool);
-  }, [ideaDocument, ideasMode, research, openResearch, visible, agent.focusPanel]);
+    window.addEventListener("keydown", openTool, true);
+    return () => window.removeEventListener("keydown", openTool, true);
+  }, [canOpenIdeas, ideasMode, research, openResearch, visible, agent.focusPanel]);
   // ⌘⇧J opens the context center while the panel is open; ⌘J alone toggles the panel.
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
@@ -750,12 +762,13 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
       },
     }));
   const selectionActions = selectionRange && !reason ? actionsFor(SELECTION_ACTIONS, selectionRange) : [];
-  if (ideaDocument && selectionRange && !reason)
+  // Local research, source capture and local checks work without a hosted account.
+  if (ideaDocument && selectionRange)
     selectionActions.unshift(
       { label: "Research", title: "Research this selection", icon: SearchIcon, onSelect: openResearch },
       { label: "Develop", title: "Develop this idea", icon: FileDescriptionIcon, onSelect: () => setIdeasMode("develop") },
     );
-  const passage = selectionRange && currentNote && !isProjectFileId(currentNote.id) ? () => {
+  const passage = selectionRange && currentNote && !projectFile && !standalone ? () => {
     const editor = agent.editor;
     if (!editor || editor.isDestroyed || editor.storage.scratchDocument.noteId !== currentNote.id) return null;
     const range = attachedRange(editor);
@@ -1001,10 +1014,17 @@ function WorkspacePanel({ visible, onManageServers }: PanelProps) {
           )}
           </span>
         </div>}
-        {ideasMode && ideaDocument && currentNote && notesFolder && agent.workspaceProfile && agent.editor ? (
-          <IdeaSurface key={currentNote.id + agent.workspaceProfile.token} editor={agent.editor} noteId={currentNote.id} folder={notesFolder}
+        {currentNote && !notesFolder && onChooseWorkspace && (
+          <p className="mx-4 mb-2 text-xs text-text-muted">
+            <button type="button" className="agent-panel-link" onClick={onChooseWorkspace}>Choose a notes folder</button>
+            {" "}to use Ideas and Research. This file stays where it is.
+          </p>
+        )}
+        {accessNotice && <p className="mx-4 mb-2 text-xs text-text-muted">{accessNotice}</p>}
+        {ideasMode && ideaDocument ? (
+          <IdeaSurface key={ideaDocument.noteId} {...ideaDocument}
             questionRef={researchInput} draftRef={researchDraft}
-            profile={agent.workspaceProfile} blocked={running && !agent.companionChecking ? "Agent busy" : research ? null : reason}
+            blocked={running && !agent.companionChecking ? "Agent busy" : research ? null : reason}
             visible={visible} onHandoff={text => {
               setDraft(draft.trim() ? `${draft}\n\n${text}` : text);
               setIdeasMode(null);

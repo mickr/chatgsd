@@ -93,8 +93,10 @@ vi.mock("../editor/Editor", () => ({
 
 
 vi.mock("../agent/AgentPanel", () => ({
-  AgentPanel: ({ visible }: { visible: boolean }) => (
-    <aside data-testid="agent-panel" data-visible={String(visible)} />
+  AgentPanel: ({ visible, onChooseWorkspace }: { visible: boolean; onChooseWorkspace?: () => void }) => (
+    <aside data-testid="agent-panel" data-visible={String(visible)}>
+      {onChooseWorkspace && <button onClick={onChooseWorkspace}>Choose folder</button>}
+    </aside>
   ),
 }));
 
@@ -199,5 +201,47 @@ describe("PreviewApp", () => {
 
     const editor = container.querySelector<HTMLElement>('[data-testid="editor"]');
     expect(editor?.getAttribute("data-note-id")).toBe("project:Proj/proj/README");
+    expect(mocks.capturedDocument?.standalone).toBe(false);
+  });
+
+  it("lets a standalone window join the first workspace without importing the file", async () => {
+    mocks.getNotesFolder.mockResolvedValueOnce(null);
+    await act(async () => root.render(<PreviewApp filePath="/drafts/report.md" />));
+    expect(mocks.capturedDocument?.standalone).toBe(true);
+    expect(mocks.capturedDocument?.notesFolder).toBeNull();
+    const choose = () => container.querySelector<HTMLButtonElement>("aside button");
+    await act(async () => choose()!.click());
+    expect(mocks.mainShow).toHaveBeenCalledOnce();
+    expect(mocks.mainSetFocus).toHaveBeenCalledOnce();
+    const changed = mocks.listen.mock.calls.find(([event]) => event === "agent:workspace-changed")![1];
+    mocks.getNotesFolder.mockResolvedValueOnce("/new-workspace");
+    await act(async () => { await changed(); });
+    expect(mocks.capturedDocument?.notesFolder).toBe("/new-workspace");
+    expect(mocks.capturedDocument?.currentNote?.id).toBe("/drafts/report.md");
+    expect(choose()).toBeNull();
+    expect(mocks.readFileDirect).toHaveBeenCalledOnce();
+  });
+
+  it("does not restore an older workspace over a newer folder choice", async () => {
+    let finish!: (folder: string) => void;
+    mocks.getNotesFolder.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => root.render(<PreviewApp filePath="/drafts/report.md" projectId="project:Docs/drafts/report" />));
+    const changed = mocks.listen.mock.calls.find(([event]) => event === "agent:workspace-changed")![1];
+    mocks.getNotesFolder.mockResolvedValueOnce("/new");
+    await act(async () => { await changed(); });
+    await act(async () => finish("/old"));
+    expect(mocks.capturedDocument?.notesFolder).toBe("/new");
+    expect(mocks.capturedDocument?.currentNote?.id).toBe("project:Docs/drafts/report");
+  });
+
+  it("leaves Command-Shift-R to Research and reloads only on Command-R", async () => {
+    await act(async () => root.render(<PreviewApp filePath="/drafts/report.md" />));
+    const reload = (shiftKey: boolean) => window.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "r", code: "KeyR", metaKey: true, shiftKey, cancelable: true,
+    }));
+    await act(async () => { expect(reload(true)).toBe(true); });
+    expect(mocks.readFileDirect).toHaveBeenCalledOnce();
+    await act(async () => { expect(reload(false)).toBe(false); });
+    expect(mocks.readFileDirect).toHaveBeenCalledTimes(2);
   });
 });

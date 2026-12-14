@@ -50,6 +50,8 @@ export const shortcutCategories: ShortcutCategory[] = [
       { keys: [mod, "K"], description: "Add / edit link" },
       { keys: [mod, "F"], description: "Find in note" },
       { keys: [mod, alt, "Enter"], description: "Ask the agent about the selection" },
+      { keys: [mod, shift, "R"], description: "Open Research" },
+      { keys: [mod, shift, "K"], description: "Capture a source in Ideas" },
       { keys: [mod, shift, "C"], description: "Copy & Export" },
       { keys: [mod, shift, "P"], description: "Print / Export as PDF" },
       { keys: [mod, shift, "M"], description: "Markdown source" },

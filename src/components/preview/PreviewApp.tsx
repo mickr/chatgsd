@@ -13,6 +13,7 @@ import { McpProvider } from "../../context/McpContext";
 import * as filesService from "../../services/files";
 import * as notesService from "../../services/notes";
 import * as projectsService from "../../services/projects";
+import { onWorkspaceChanged } from "../../services/agent";
 import type { ExternalChange } from "../../lib/agent/merge";
 
 interface PreviewAppProps {
@@ -150,7 +151,7 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
       }
 
       // Cmd+R: Reload file from disk
-      if (modKey && e.key === "r") {
+      if (modKey && !e.shiftKey && e.key === "r") {
         e.preventDefault();
         reload();
         return;
@@ -186,12 +187,25 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
     setEditor(ready);
   }, []);
 
-  // Conversations and working memory stay with the notes folder, as for any note.
-  const [notesFolder, setNotesFolder] = useState<string | null>(null);
+  // A preview can outlive the active workspace or open before the first folder is chosen.
+  const [notesFolder, setNotesFolder] = useState<string | null>();
   useEffect(() => {
-    notesService.getNotesFolder().then(setNotesFolder).catch((error) => {
-      console.error("Failed to read the notes folder:", error);
-    });
+    let sequence = 0;
+    const refresh = async () => {
+      const request = ++sequence;
+      try {
+        const folder = await notesService.getNotesFolder();
+        if (request === sequence) setNotesFolder(folder);
+      } catch (error) {
+        if (request === sequence) toast.error(`Couldn't load the notes folder: ${error}`);
+      }
+    };
+    const unlisten = onWorkspaceChanged(refresh);
+    void refresh();
+    return () => {
+      sequence++;
+      void unlisten.then(stop => stop());
+    };
   }, []);
 
   const handleSaveToFolder = useCallback(async () => {
@@ -228,8 +242,8 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
     [content, title, noteId, filePath, modified],
   );
   const agentDocument = useMemo<AgentDocument>(
-    () => ({ currentNote, notesFolder, selectNote: openFromPanel }),
-    [currentNote, notesFolder],
+    () => ({ currentNote, notesFolder: notesFolder ?? null, standalone: !projectId, selectNote: openFromPanel }),
+    [currentNote, notesFolder, projectId],
   );
   const exitFocusMode = useCallback(() => setFocusMode(false), []);
 
@@ -245,12 +259,23 @@ export function PreviewApp({ filePath, projectId }: PreviewAppProps) {
               onExitFocusMode={exitFocusMode}
               onSaveToFolder={handleSaveToFolder}
               saveToFolderDisabled={isSaving}
+              onChooseWorkspace={notesFolder === null ? showWorkspace : undefined}
             />
           </AgentProvider>
         </McpProvider>
       </SkillsProvider>
     </AgentDocumentProvider>
   );
+}
+
+async function showWorkspace() {
+  try {
+    const main = await Window.getByLabel("main");
+    await main?.show();
+    await main?.setFocus();
+  } catch (error) {
+    toast.error(`Couldn't open the main window: ${error}`);
+  }
 }
 
 async function openFromPanel(id: string) {
@@ -260,9 +285,7 @@ async function openFromPanel(id: string) {
       return;
     }
     await emitTo("main", "select-note", id);
-    const main = await Window.getByLabel("main");
-    await main?.show();
-    await main?.setFocus();
+    await showWorkspace();
   } catch (error) {
     toast.error(`Couldn't open the note: ${error}`);
   }
@@ -275,6 +298,7 @@ interface PreviewLayoutProps {
   onExitFocusMode: () => void;
   onSaveToFolder: () => void;
   saveToFolderDisabled: boolean;
+  onChooseWorkspace?: () => void;
 }
 
 function PreviewLayout({
@@ -284,6 +308,7 @@ function PreviewLayout({
   onExitFocusMode,
   onSaveToFolder,
   saveToFolderDisabled,
+  onChooseWorkspace,
 }: PreviewLayoutProps) {
   const agent = useAgent();
   const togglePanel = useCallback(() => {
@@ -311,7 +336,7 @@ function PreviewLayout({
           onToggleAgentPanel={togglePanel}
         />
       </div>
-      <AgentPanel visible={panelVisible} />
+      <AgentPanel visible={panelVisible} onChooseWorkspace={onChooseWorkspace} />
     </div>
   );
 }

@@ -404,6 +404,26 @@ pub(crate) async fn document_path(app: &tauri::AppHandle, notes_folder: &std::pa
         non_project_document_path(notes_folder, note_id)
     }
 }
+
+/// Runs and saved work must have the same access to the open document.
+/// A linked project resolves inside its own folder, even in an isolated workspace.
+async fn scoped_document_path(
+    app: &tauri::AppHandle,
+    root: &std::path::Path,
+    note_id: &str,
+    profile: &scope::WorkspaceProfile,
+) -> Result<PathBuf, String> {
+    let project = note_id.starts_with(projects::ID_PREFIX);
+    if project && !profile.projects {
+        return Err("Linked projects are disabled for this workspace.".into());
+    }
+    let path = document_path(app, root, note_id).await?;
+    if profile.isolated && !project {
+        scope::check_document(root, &path)?;
+    }
+    Ok(path)
+}
+
 pub(super) async fn check_memory_folder(app: &tauri::AppHandle, expected: &std::path::Path) -> Result<(), String> {
     let expected = tokio::fs::canonicalize(expected).await.map_err(|e| e.to_string())?;
     if notes_folder(app).await? != expected { return Err("The notes folder changed.".into()); }
@@ -424,10 +444,7 @@ pub async fn agent_start_run(
     let scope = scope::agent_workspace_profile(app.clone(), notes_folder.to_string_lossy().into_owned())?;
     if request.scope_token != scope.token { return Err("Workspace or account changed.".into()); }
     let note_id = &request.context.note_id;
-    let project = note_id.starts_with(projects::ID_PREFIX);
-    if project && !scope.projects { return Err("Linked projects are disabled for this workspace.".into()); }
-    let path = document_path(&app, &notes_folder, note_id).await?;
-    if scope.isolated && !project { scope::check_document(&notes_folder, &path)?; }
+    scoped_document_path(&app, &notes_folder, note_id, &scope).await?;
     if scope.isolated {
         if let Some(session) = request.session_id.as_deref() {
             conversations::validate_session(&app, &notes_folder, note_id, session).await?;

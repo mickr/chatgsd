@@ -1,11 +1,12 @@
 use super::{Store, INDEX_LOCK};
 use crate::agent::{
     capture::{Source, SourceKind},
-    notes_folder, scope,
+    notes_folder, projects, scope, scoped_document_path,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use tauri::AppHandle;
 
 #[derive(Deserialize)]
@@ -163,6 +164,24 @@ fn restore_sources(entries: &mut [Entry]) -> Result<(), String> {
     Ok(())
 }
 
+// Workspace notes keep their rename-aware IDs. A project link and a direct
+// open of the same file both resolve to its canonical path. A reused project
+// label must never attach a different file to the old research.
+fn history_id<'a>(root: &Path, note_id: &'a str, path: &'a Path) -> Result<&'a str, String> {
+    let external = note_id.starts_with(projects::ID_PREFIX) || Path::new(note_id).is_absolute();
+    if !external {
+        scope::check_document(root, path)?;
+    }
+    if !path.is_file() {
+        return Err("Save the document before opening Ideas or Research.".into());
+    }
+    if external {
+        path.to_str().ok_or_else(|| "Couldn’t read the document path.".into())
+    } else {
+        Ok(note_id)
+    }
+}
+
 #[tauri::command]
 pub async fn agent_ideas(
     app: AppHandle,
@@ -179,10 +198,10 @@ pub async fn agent_ideas(
         scope::idea_owner(&check_app, &check_root, &scope_token)?;
         check()
     });
-    let _lock = INDEX_LOCK.lock().await;
-    store.check_scope()?;
     match action {
         Action::Library | Action::Capture { .. } | Action::Forget { .. } => {
+            let _lock = INDEX_LOCK.lock().await;
+            store.check_scope()?;
             let path = store.dir.join(format!("sources-{owner}.json"));
             let mut sources: Vec<Source> = store.read(&path).await?.unwrap_or_default();
             match action {
@@ -201,11 +220,10 @@ pub async fn agent_ideas(
         Action::History { ref note_id } | Action::Save { ref note_id, .. } => {
             // A draft can paraphrase earlier reads even when it no longer cites them.
             let owner = format!("{owner}-{}-{}", profile.projects, profile.mcp);
-            let path = crate::abs_path_from_id(&root, note_id)?;
-            scope::check_document(&root, &path)?;
-            if !path.is_file() {
-                return Err("Save the note before opening Ideas.".into());
-            }
+            let path = scoped_document_path(&app, &root, note_id, &profile).await?;
+            let note_id = history_id(&root, note_id, &path)?;
+            let _lock = INDEX_LOCK.lock().await;
+            store.check_scope()?;
             let mut index = store.index().await?;
             let existing = index.document_for(note_id);
             if let Action::Save {
@@ -243,6 +261,35 @@ pub async fn agent_ideas(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_follows_the_file_across_project_and_direct_opens() {
+        let base = std::env::temp_dir().join(format!("chatgsd-ideas-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let base = base.canonicalize().unwrap();
+        let root = base.join("notes");
+        let first = base.join("one/README.md");
+        let second = base.join("two/README.md");
+        for file in [&root.join("README.md"), &first, &second] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "# Draft").unwrap();
+        }
+        let project = "project:Handbook/docs/README";
+        let mut index = super::super::Index::default();
+        let note = history_id(&root, "README", &root.join("README.md")).unwrap().to_owned();
+        assert_eq!(note, "README");
+        let original = index.ensure_document(&note);
+        let linked = index.ensure_document(history_id(&root, project, &first).unwrap());
+        let direct = history_id(&root, first.to_str().unwrap(), &first).unwrap();
+        assert_ne!(original, linked);
+        assert_eq!(index.document_for(direct), Some(linked.as_str()));
+        // The project name can change or the same label can point to a new folder.
+        assert_eq!(history_id(&root, "project:New/docs/README", &first).unwrap(), direct);
+        assert_ne!(index.ensure_document(history_id(&root, project, &second).unwrap()), linked);
+        assert!(history_id(&root, "README", &first).is_err());
+        assert!(history_id(&root, "missing", &root.join("missing.md")).is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     fn entry(id: &str) -> Entry {
         Entry {

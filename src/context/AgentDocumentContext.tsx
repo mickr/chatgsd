@@ -6,12 +6,14 @@ import { useOptionalNotes } from "./NotesContext";
 export interface AgentDocument {
   currentNote: Note | null;
   notesFolder: string | null;
+  /** A file opened directly, with its absolute path as the document ID. */
+  standalone?: boolean;
   selectNote: (id: string) => void | Promise<void>;
 }
 
 const AgentDocumentContext = createContext<AgentDocument | null>(null);
 
-/** Gives a window without the notes list (a project file's window) its own document. */
+/** Gives a project or standalone window its own document. */
 export const AgentDocumentProvider = AgentDocumentContext.Provider;
 
 /** The window's own document when one is provided, otherwise the selected note, or null outside providers. */

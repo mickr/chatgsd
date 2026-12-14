@@ -56,6 +56,7 @@ change. `npm run check` runs every check CI runs.
 | Markdown leaves a doc only through `serializeDocument` or `serializeMarkdownJson` (`src/lib/agent/documentTools.ts`). | `npm run check:rules` (`markdown-serialize`) |
 | Reading lens colours are defined once at `:root`/`.dark`, so a new lens surface inherits them. | Architecture: no per-surface selector list to extend |
 | Run what CI runs before pushing; clippy is `-D warnings`. | `npm run check` is the same scripts CI runs |
+| Make Ideas and Research available in the same agent panel for notes, linked project files and standalone Markdown files. Respect workspace access and keep history with the document. | Agent panel and preview window tests in `npm test`, document history tests in `cargo test --lib` |
 | Keep research inside the writing IDE. Start from the writer’s question or selection, use only the sources they choose and permitted web reads, and bring cited findings back as one undoable edit on request. Never reroute an unavailable local assignment to a hosted provider. | Research panel, investigation scope and model routing tests in `npm test` and `cargo test --lib` |
 | Treat security work here as tool building. Give engineers executable, repeatable checks against invented tool contracts, agent runs and findings. Keep work material out of the training loop. | `npm run model:improve` and the frozen example checks in `npm test` |
 | Commit only your own lines; other agents share this worktree. | The harness's selective `commit` tool. The repo can't see authorship. |

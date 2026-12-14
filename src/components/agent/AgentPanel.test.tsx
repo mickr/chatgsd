@@ -742,6 +742,85 @@ it("opens Research with the shortcut and keeps an unfinished question separate f
   expect(state.agent.send).not.toHaveBeenCalled();
 });
 
+describe("Ideas and Research in document windows", () => {
+  const linked = "project:Guide/book/README";
+  const direct = "/drafts/README.markdown";
+  const selected = "How long did the pilot run?";
+
+  async function openDocument(id: string) {
+    const doc = new Editor({ element: document.createElement("div"),
+      extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges],
+      content: `<p>${selected}</p><p>Unselected text.</p>` });
+    onTestFinished(() => doc.destroy());
+    doc.storage.scratchDocument.noteId = id;
+    state.agent.editor = doc;
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "agent_ideas" && (args as { action: { kind: string } }).action.kind === "history")
+        return { documentId: "book", entries: [] };
+      return [];
+    });
+    const currentNote = { id, title: "README", content: "", path: id === direct ? direct : "/book/README.md", modified: 0 };
+    await act(async () => root.render(<AgentDocumentProvider value={{
+      currentNote, notesFolder: "/notes", standalone: id === direct, selectNote: vi.fn(),
+    }}><Workspace /></AgentDocumentProvider>));
+    await act(async () => { openPanel(); });
+    act(() => attachRange(doc, { from: 1, to: selected.length + 1 }));
+    return doc;
+  }
+
+  async function shortcut(code: string) {
+    const event = new KeyboardEvent("keydown", { code, ctrlKey: true, shiftKey: true, cancelable: true });
+    await act(async () => { window.dispatchEvent(event); });
+    return event.defaultPrevented;
+  }
+
+  it.each([linked, direct])("uses the current passage and history for %s, even when signed out", async id => {
+    state.agent.status = { status: "signed_out" };
+    const doc = await openDocument(id);
+    expect(button("Ideas")).toBeDefined();
+    expect(button("Research")).toBeDefined();
+    expect(button("Track this hypothesis")).toBeUndefined();
+    const action = (title: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${title}"]`)!;
+    const historyRequest = { scopeToken: "alpha", action: { kind: "history", noteId: id } };
+    await act(async () => action("Research this selection").click());
+    expect(container.querySelector<HTMLTextAreaElement>(".research-question textarea")?.value).toBe(selected);
+    expect(invoke).toHaveBeenCalledWith("agent_ideas", historyRequest);
+    await act(async () => button("‹ Chat").click());
+    vi.mocked(invoke).mockClear();
+    await act(async () => action("Develop this idea").click());
+    expect(container.querySelector<HTMLTextAreaElement>("#idea-input")?.value).toBe(selected);
+    expect(invoke).toHaveBeenCalledWith("agent_ideas", historyRequest);
+    await act(async () => button("‹ Conversation").click());
+    expect(await shortcut("KeyK")).toBe(true);
+    expect(container.querySelector('[aria-label="URL or excerpt"]')).not.toBeNull();
+    await act(async () => button("‹ Conversation").click());
+    expect(await shortcut("KeyR")).toBe(true);
+    expect(container.querySelector('[aria-label="Research"]')).not.toBeNull();
+    expect(doc.getText()).toContain("Unselected text.");
+    expect(state.agent.send).not.toHaveBeenCalled();
+  });
+
+  it.each([linked, direct])("keeps unauthorized documents out of history and both shortcuts (%s)", async id => {
+    state.agent.workspaceProfile = { token: "isolated", isolated: true, projects: false, research: true };
+    await openDocument(id);
+    expect(button("Research")).toBeUndefined();
+    expect(button("Ideas")).toBeUndefined();
+    expect(await shortcut("KeyR")).toBe(false);
+    expect(await shortcut("KeyK")).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("agent_ideas", expect.anything());
+  });
+
+  it("allows local research on a permitted linked document with web access off", async () => {
+    state.agent.workspaceProfile = { token: "private", isolated: true, projects: true, research: false };
+    await openDocument(linked);
+    await act(async () => button("Research").click());
+    expect(invoke).toHaveBeenCalledWith("agent_ideas", {
+      scopeToken: "private", action: { kind: "history", noteId: linked },
+    });
+    expect(container.textContent).not.toContain("Enable web for folder");
+  });
+});
+
 it("tracks the full formatted passage attached to the panel without moving the writer's cursor", async () => {
   const note = new Editor({ element: document.createElement("div"), extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges],
     content: "<p>Buyers <strong>will</strong> pay.</p><p>Demand rises.</p>" });

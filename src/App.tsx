@@ -341,7 +341,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
       }
 
       // Cmd+R - Reload current note (pull external changes)
-      if ((e.metaKey || e.ctrlKey) && e.key === "r") {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === "r") {
         e.preventDefault();
         reloadCurrentNote();
         return;

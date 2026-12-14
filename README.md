@@ -132,7 +132,17 @@ checks. It applies to the lens, leaving chat and other agent features unchanged.
 
 ### Research from the editor
 
-Open a saved note and press **⌘⇧R** or **Ctrl+Shift+R**. You can also choose
+**Research** and **Ideas** work in the main editor, linked project windows
+and standalone Markdown files. Choose a notes folder once to set up the
+workspace. Project files and standalone documents stay where they are.
+An isolated workspace limits access to its notes and permitted projects.
+
+The two tools share your workspace's source library. Each document has its
+own history. Open a linked file directly in the same workspace and you'll
+see the same saved work. Two files named `README.md` in different folders
+keep separate histories.
+
+Press **⌘⇧R** or **Ctrl+Shift+R** in the document. You can also choose
 **Research** in the agent panel. Highlighted text starts the question. Choose
 **Use selection as source** to attach that passage and write a separate
 question. ChatGSD saves the excerpt with the report. The rest of the note
@@ -239,7 +249,7 @@ changes only when you choose to append a result.
 
 ### Develop an idea
 
-1. Open a saved note. Select a passage and choose **Develop this idea**, or open
+1. Open a document. Select a passage and choose **Develop this idea**, or open
    **Ideas** in the agent panel. You can edit the starting question there.
 2. Use **Sources** to paste an excerpt, capture a public URL with web research
    enabled, or choose a PDF with selectable text on macOS. With the app active,
