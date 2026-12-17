@@ -26,6 +26,20 @@ describe("splitReply", () => {
     const segments = splitReply("Run:\n```sh\nnpm test\n```", false);
     expect(segments).toEqual([{ type: "text", text: "Run:\n```sh\nnpm test\n```" }]);
   });
+
+  it("renders Engine Room's whole reply object only after its fence closes", () => {
+    const whole = JSON.stringify({
+      elements: { next: { type: "Suggestions", props: { items: ["Use that line", "Try another"] }, children: [] } },
+      root: "next",
+    }, null, 2);
+    const start = ["Design's review time fell.", "```spec", whole].join("\n");
+    const pending = splitReply(start, true)[1];
+    expect(pending).toMatchObject({ type: "spec", complete: false, spec: { root: "" } });
+    const button = splitReply(start + "\n```", false)[1];
+    expect(button.type === "spec" && renderableSpec(button.spec)).toMatchObject({ root: "next" });
+    const invalid = splitReply(start.replace("Suggestions", "Script") + "\n```", false)[1];
+    expect(invalid.type === "spec" && renderableSpec(invalid.spec)).toBeNull();
+  });
 });
 
 describe("renderableSpec", () => {

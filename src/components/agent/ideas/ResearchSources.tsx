@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceProfile } from "../../../lib/agent/workspaceProfile";
-import { relatedNotes, type CaptureInput } from "../../../lib/agent/ideas/sources";
+import { relatedCaptures, relatedNotes, type CaptureInput } from "../../../lib/agent/ideas/sources";
 import { passageSearch } from "../../../lib/agent/ideas/passages";
 import type { Source } from "../../../lib/agent/ideas/types";
 import { errorMessage } from "../../../services/agent";
@@ -64,6 +64,7 @@ function CaptureForm({ web, busy, onAdd, onEnable }: {
 }
 
 interface Props {
+  initialTab?: "attach";
   web: boolean;
   busy: boolean;
   shelf: Source[];
@@ -74,10 +75,11 @@ interface Props {
   onPick: (source: Source, include: boolean) => void;
   onAdd: (input: CaptureInput) => Promise<boolean>;
   onEnable?: () => void;
+  onForget?: (source: Source) => void;
 }
 
-export function ResearchSources({ web, busy, shelf, picked, question, noteId, profile, onPick, onAdd, onEnable }: Props) {
-  const [tab, setTab] = useState<"attach" | "library" | "notes">();
+export function ResearchSources({ web, busy, shelf, picked, question, noteId, profile, onPick, onAdd, onEnable, initialTab, onForget }: Props) {
+  const [tab, setTab] = useState<"attach" | "library" | "notes" | undefined>(initialTab);
   const [search, setSearch] = useState("");
   const [hits, setHits] = useState<Source[]>([]);
   const [message, setMessage] = useState("");
@@ -85,9 +87,15 @@ export function ResearchSources({ web, busy, shelf, picked, question, noteId, pr
   const query = search.trim();
   const matches = useMemo(() => {
     const q = query.toLowerCase();
-    return !q ? shelf : shelf.filter(s => s.title.toLowerCase().includes(q) ||
+    if (!q) {
+      if (tab !== "library" || !question.trim()) return shelf;
+      // Relevance changes display order only. Nothing is attached implicitly.
+      const first = new Set(relatedCaptures(question, shelf).map(match => match.source));
+      return [...first, ...shelf.filter(source => !first.has(source))];
+    }
+    return shelf.filter(s => s.title.toLowerCase().includes(q) ||
       s.origin?.toLowerCase().includes(q) || s.text.toLowerCase().includes(q));
-  }, [shelf, query]);
+  }, [shelf, query, tab, question]);
   const preview = useMemo(() => passageSearch(question, query), [question, query]);
   useEffect(() => {
     if (tab !== "notes") return;
@@ -105,6 +113,11 @@ export function ResearchSources({ web, busy, shelf, picked, question, noteId, pr
     }, 210);
     return () => { live = false; window.clearTimeout(timer); };
   }, [tab, query, question, noteId, profile]);
+
+  useEffect(() => {
+    if (!tab) return;
+    root.current?.querySelector<HTMLElement>(tab === "attach" ? "textarea" : 'input[type="search"]')?.focus();
+  }, [tab]);
 
   const options = tab === "notes" ? hits : matches;
   return <div className="research-sources" ref={root} onKeyDown={e => {
@@ -139,7 +152,10 @@ export function ResearchSources({ web, busy, shelf, picked, question, noteId, pr
               {active ? <CheckIcon /> : <PlusIcon />}
               <span>{source.title}<small>{sourceLabel(source)}</small></span>
             </button>
-            <SourcePreview source={source} search={preview} />
+            <SourcePreview source={source} search={preview}>
+              {tab === "library" && onForget && <button type="button" className="agent-panel-link" disabled={busy}
+                onClick={() => onForget(source)}>Remove from library</button>}
+            </SourcePreview>
           </div>;
         })}
       </div>

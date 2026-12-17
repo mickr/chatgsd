@@ -2112,7 +2112,7 @@ mod tests {
         RunContext {
             scope: Default::default(),
             run_id: "run".into(), note_id: "note".into(), note_title: "Kickoff".into(), selection: None,
-            read_only: false, investigation: false, citation_review: false, research_task: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None, research_brief: None,
+            quick_reply: false, read_only: false, investigation: false, citation_review: false, research_task: false, permission_mode: crate::agent::PermissionMode::Ask, computer_access: false, web_access: false, research_model: None, research_brief: None,
             notes_folder: std::path::PathBuf::new(), ui_guide: String::new(), skill: None,
             model: model.map(str::to_owned), service_tier: None, fast_editor_model: fast_editor_model.map(str::to_owned), fast_editor_credentials: None,
         }

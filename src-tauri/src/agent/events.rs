@@ -1,4 +1,4 @@
-use super::{expression::ExpressionUpdate, skills::SkillOffer, AgentErrorKind};
+use super::{skills::SkillOffer, AgentErrorKind};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +43,12 @@ pub enum AgentEvent {
         path: String,
         edit: FileEdit,
     },
-    Expression(ExpressionUpdate),
+    /// An identifiable streamed message. The complete snapshot replaces its deltas.
+    ReplyText {
+        message_id: String,
+        text: String,
+        complete: bool,
+    },
     /// A skill found on the web, for the user to review and save from a card.
     SkillOffer(SkillOffer),
     /// Live status update from a coordinated subagent / swarm worker.
@@ -156,34 +161,14 @@ mod tests {
         assert!(kept.starts_with(&"a".repeat(18_000)) && kept.ends_with("https://example.com/study"));
     }
     use super::{AgentEvent, EventEnvelope};
-    use crate::agent::expression::{Expression, ExpressionUpdate};
     use serde_json::json;
 
     #[test]
-    fn expression_event_preserves_run_scope_and_wire_fields() {
-        let envelope = EventEnvelope {
-            run_id: "current-run",
-            seq: 1,
-            event: AgentEvent::Expression(ExpressionUpdate {
-                expression: Expression::Curious,
-                sentiment: 0.25,
-                intensity: 0.75,
-            }),
-        };
-
-        assert_eq!(
-            serde_json::to_value(envelope).unwrap(),
-            json!({
-                "runId": "current-run",
-                "seq": 1,
-                "event": {
-                    "type": "expression",
-                    "expression": "curious",
-                    "sentiment": 0.25,
-                    "intensity": 0.75
-                }
-            })
-        );
+    fn reply_snapshot_carries_the_message_identity() {
+        let event = AgentEvent::ReplyText { message_id: "m".into(), text: "final".into(), complete: true };
+        assert_eq!(serde_json::to_value(event).unwrap(), json!({
+            "type": "reply_text", "messageId": "m", "text": "final", "complete": true
+        }));
     }
 
     #[test]

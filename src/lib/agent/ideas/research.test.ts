@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { checkEvidence, evidenceModelStatus } from "../../../services/evidence";
 import { localResearchLabels } from "../lens/meaning";
 import { resolveNoteReferences } from "../../../services/semantic";
+import { investigateQuestion, researchRequest } from "./guided";
 import { runResearch, type Assignment } from "./research";
 import type { IdeaEntry } from "./sources";
 import type { InvestigationReply, Source } from "./types";
@@ -325,3 +326,85 @@ it("rejects an out-of-scope read and discards a late response after Stop", async
   await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   expect(investigate).toHaveBeenCalledTimes(2);
 });
+
+it("keeps the original team and date through gap searches and preserves checked results on a malformed follow-up", async () => {
+  const question = "Check the Design team in March. Correction: exclude April.";
+  const route = { ...assignment.route, reviewer: assignment.route.researcher };
+  let drafts = 0;
+  investigate.mockImplementation(async (prompt, _signal, _activity, review) => {
+    expect(prompt).toContain(question);
+    if (review) return reply(checks);
+    if (++drafts === 1) return reply({ ...report, gaps: ["Was the collection method changed?"] }, [source]);
+    return reply({ invalid: true });
+  });
+  const result = await investigateQuestion({ ...assignment, question, route }, "draft", profile, investigate,
+    new AbortController().signal, progress, true);
+  expect(drafts).toBeGreaterThan(1);
+  expect(result.sources).toEqual([source]);
+  expect(result.report.claims[0].citations[0].review?.verdict).toBe("supports");
+  expect(result.report.gaps.join(" ")).toContain("follow-up could not be completed");
+});
+
+it("stops searching when a mirror repeats the same passage and keeps the first citation id", async () => {
+  let reads = 0;
+  investigate.mockImplementation(async (_prompt, _signal, _activity, review) => {
+    if (review) return reply(checks);
+    const page = ++reads === 1 ? source : { ...source, origin: "https://example.net/copy", id: "mirror" };
+    return reply({ ...report, gaps: ["Missing date " + reads] }, [page]);
+  });
+  const result = await investigateQuestion(assignment, "draft", profile, investigate, new AbortController().signal, progress, true);
+  expect(reads).toBe(2);
+  expect(result.sources).toEqual([source]);
+  expect(result.report.claims[0].citations[0].sourceId).toBe(source.id);
+});
+
+it("cannot turn a cancelled follow-up into a saved report", async () => {
+  const controller = new AbortController();
+  let reads = 0;
+  investigate.mockImplementation(async (_prompt, _signal, _activity, review) => {
+    if (review) return reply(checks);
+    if (++reads === 2) controller.abort();
+    return reply({ ...report, gaps: ["Find the date"] }, [source]);
+  });
+  await expect(investigateQuestion(assignment, "draft", profile, investigate, controller.signal, progress, true))
+    .rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("only routes explicit investigations into research", () => {
+  expect(researchRequest("Research this note only. Who took part?")).toBe(true);
+  expect(researchRequest("Check the two pilot notes I attached.")).toBe(true);
+  expect(researchRequest("Please find independent evidence for these figures.")).toBe(true);
+  expect(researchRequest("Can I say this?")).toBe(false);
+  expect(researchRequest("A little less formal.")).toBe(false);
+  expect(researchRequest("Replace the selected paragraph.")).toBe(false);
+});
+
+it.each(["https://example.org/reports?team=support", "https://example.org/support?team=support"])(
+  "preserves reviewed evidence from %s",
+  async origin => {
+    const another = "Seven of the Support reports have timestamps.";
+    const design = { ...source, origin: "https://example.org/reports?team=design" };
+    const support = { ...source, origin, id: "support", text: another, title: "Support" };
+    let rounds = 0;
+    investigate.mockImplementation(async (_prompt, _signal, _activity, review) => {
+      if (review) return reply(checks);
+      if (++rounds === 1) return reply({ ...report, gaps: ["Check Support."] }, [design]);
+      return reply(
+        { ...report, claims: [{ ...report.claims[0], text: another, citations: [{ quote: another }] }], gaps: [] },
+        [support],
+      );
+    });
+    const result = await investigateQuestion(
+      assignment,
+      "draft",
+      profile,
+      investigate,
+      new AbortController().signal,
+      progress,
+      true,
+    );
+    expect(rounds).toBeGreaterThanOrEqual(2);
+    expect(result.sources.map(s => s.origin)).toContain(origin);
+    expect(result.report.claims.map(c => c.text)).toContain(another);
+  },
+);

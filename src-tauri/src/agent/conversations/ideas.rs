@@ -49,11 +49,21 @@ pub struct Entry {
     artifact: String,
     idea: String,
     note_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_source: Option<DraftSource>,
     sources: Vec<Source>,
     // Only on disk. Each value indexes an earlier revision in this owner's history.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     source_text_from: BTreeMap<String, usize>,
     report: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum DraftSource {
+    Document,
+    Selection,
+    None,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -302,6 +312,7 @@ mod tests {
             artifact: "design".into(),
             idea: "A testable idea".into(),
             note_hash: "source".into(),
+            draft_source: None,
             report: serde_json::json!({"markdown":"A draft"}),
             sources: vec![],
             source_text_from: BTreeMap::new(),

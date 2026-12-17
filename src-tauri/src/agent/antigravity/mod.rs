@@ -88,6 +88,16 @@ fn scoped_tools(
     (list, permitted)
 }
 
+// ACP caches its catalogue per process. Apply tighter turn permissions at
+// dispatch without changing the cached catalogue or restarting the process.
+fn turn_permissions(catalogue: &HashSet<String>, quick_reply: bool) -> HashSet<String> {
+    if quick_reply {
+        catalogue.get("read_document").cloned().into_iter().collect()
+    } else {
+        catalogue.clone()
+    }
+}
+
 /// Writes history summaries in a tool-less session beside the conversation's.
 struct Summaries<'a> {
     client: &'a mut AcpClient,
@@ -390,16 +400,10 @@ fn system_instructions(
     template_ctx.note_title = "the open note".to_owned();
     template_ctx.note_id = "see current message".to_owned();
     let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
-    let (edit_live_line, expression_line) = if fast_editor_handoff {
-        (
-            "The live note is already supplied in <live_note> on every turn (identical to read_document). Plan edits directly from <live_note> and call fast_edit without calling read_document first, unless <live_note> is an outline and you need unseen lines.",
-            "Skip set_expression on edit turns—the agent face updates automatically while fast editors work, and your first tool call should be fast_edit with a complete, execution-ready plan.",
-        )
+    let edit_live_line = if fast_editor_handoff {
+        "The live note is already supplied in <live_note> on every turn (identical to read_document). For edits, your first tool call should be fast_edit with a complete plan from <live_note>. Only read_document first if an outline omits necessary lines."
     } else {
-        (
-            "The live note is already supplied in <live_note> on every turn (identical to read_document). Edit directly with edit_document or replace_selection without calling read_document first, unless <live_note> is an outline and you need unseen lines or an edit fails because the user typed concurrently.",
-            "Skip set_expression on edit turns—the agent face updates automatically while you edit, and your first tool call should be edit_document or replace_selection.",
-        )
+        "The live note is already supplied in <live_note> on every turn (identical to read_document). For edits, your first tool call should be edit_document or replace_selection. Only read_document first if an outline omits necessary lines or the writer changed the text during an edit."
     };
     let base = prompt::instructions(&template_ctx, enabled_skills, computer_available)
         .replace(
@@ -409,10 +413,6 @@ fn system_instructions(
         .replace(
             "Read the live note with read_document before deciding whether to offer help.",
             "Use the live note supplied in <live_note> directly without calling read_document first, unless <live_note> is an outline and you need further lines.",
-        )
-        .replace(
-            "Call set_expression at the start and at meaningful shifts, choosing expression, sentiment (-1 to 1) and intensity (0 to 1) semantically from the conversation and task context.",
-            expression_line,
         );
     let bridge_rules = if ctx.read_only || ctx.permission_mode == PermissionMode::ReadOnly {
         BASE_BRIDGE_RULES.replace(
@@ -440,6 +440,8 @@ pub async fn run(
     mut cancel: oneshot::Receiver<()>,
 ) -> RunResult {
     let TurnOptions { model, effort } = options;
+    let quick_reply = ctx.quick_reply;
+    let mut timing = super::ChatTiming::new(&ctx);
     scope::check(&app, &ctx).map_err(other)?;
     if ctx.citation_review {
         // A warm ACP process may still advertise an earlier session's MCP tools.
@@ -481,7 +483,7 @@ pub async fn run(
     // request context concurrently so the model acts on its very first step.
     let (enabled_skills, memory_result, (live_note, writer), request_body) = tokio::join!(
         async {
-            if ctx.read_only || !ctx.scope.skills {
+            if ctx.read_only || quick_reply || !ctx.scope.skills {
                 Vec::new()
             } else {
                 skills::enabled(&app).await
@@ -497,8 +499,12 @@ pub async fn run(
     };
     let computer_available = !computer_tools.is_empty();
     let fast_editor_handoff = !ctx.read_only && ctx.fast_editor_model.is_some();
-    let instructions = system_instructions(&ctx, &enabled_skills, computer_available);
-    let (tools, permitted) = if ctx.investigation {
+    let instructions = if quick_reply {
+        format!("{} Use the supplied live note. Only if it is incomplete, you may read missing lines with mcp_scratch_read_document. No other tools are available.", prompt::QUICK_REPLY_GUIDE)
+    } else {
+        system_instructions(&ctx, &enabled_skills, computer_available)
+    };
+    let (tools, wanted) = if ctx.investigation {
         mcp::spec_list(tools::investigation_catalog(&ctx, false))
     } else {
         scoped_tools(
@@ -522,7 +528,6 @@ pub async fn run(
         invalidate_client_session(&PLANNER_CLIENT, &session_id).await;
         &CLIENT
     };
-    let wanted = permitted.clone();
     let mut guard = pool.lock().await;
     scope::check(&app, &ctx).map_err(other)?;
     let was_warm = guard.as_mut().is_some_and(AcpClient::is_alive);
@@ -539,7 +544,7 @@ pub async fn run(
         ctx: ctx.clone(),
         session_id: session_id.clone(),
         account: ACCOUNT_KEY.to_owned(),
-        permitted,
+        permitted: turn_permissions(&wanted, quick_reply),
         tools,
         research: Default::default(),
         computer: computer.clone(),
@@ -699,6 +704,8 @@ pub async fn run(
 
         scope::check(&app, &ctx).map_err(other)?;
         let prompt_id = client.next_id();
+        timing.prepared = reused;
+        timing.dispatch();
         // Assume dirty until the prompt stream finishes or cancels cleanly, so an
         // aborted future never leaves the persistent ACP stream mid-turn.
         client.dirty = true;
@@ -821,6 +828,8 @@ pub async fn run(
                         let content = &update["content"];
                         if content["type"].as_str() == Some("text") {
                             if let Some(text) = content["text"].as_str().filter(|t| !t.is_empty()) {
+                                timing.delta();
+                                timing.answer(&ctx, text);
                                 events::emit(
                                     &app,
                                     &ctx.run_id,
@@ -963,7 +972,8 @@ pub async fn run(
         let app = app.clone();
         let ctx = ctx.clone();
         tokio::spawn(async move {
-            let pool = if read_only { &CHECKIN_CLIENT } else { &CLIENT };
+            // Warm the pool that actually served this turn, including the
+            // separate fast-editor planner. Leave other chat sessions alone.
             let Ok(mut guard) = pool.try_lock() else {
                 return;
             };
@@ -1201,6 +1211,16 @@ mod tests {
     }
 
     #[test]
+    fn quick_reply_can_only_read_an_already_permitted_live_note() {
+        let (_, mut catalogue) = mcp_tool_list(false, true, false, &[]);
+        assert!(catalogue.contains("edit_document"));
+        assert_eq!(turn_permissions(&catalogue, true), HashSet::from(["read_document".to_owned()]));
+        assert_eq!(turn_permissions(&catalogue, false), catalogue);
+        catalogue.remove("read_document");
+        assert!(turn_permissions(&catalogue, true).is_empty());
+    }
+
+    #[test]
     fn reuse_prefers_a_matching_client_then_a_fresh_one() {
         let reviewer = mcp::subagent_mcp_tool_list(false, false).1;
         let editor = mcp::subagent_mcp_tool_list(false, true).1;
@@ -1218,6 +1238,7 @@ mod tests {
             note_id: "n1".into(),
             note_title: "Draft".into(),
             selection: None,
+            quick_reply: false,
             read_only: false,
             investigation: false,
             citation_review: false,

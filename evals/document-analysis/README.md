@@ -1,6 +1,6 @@
 # Does this passage support the claim?
 
-Open **Ideas → Local check** in a saved note. Try the passage “The provider
+Open **Sources → Report settings → Local checks → Local check** in a saved note. Try the passage “The provider
 says it reviews employee access monthly. The assessor has not seen review
 records.” Compare “The provider says it reviews access monthly” with “An
 auditor verified the monthly reviews.” The first is a statement about what

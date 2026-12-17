@@ -18,6 +18,8 @@ export interface IdeaEntry {
   research?: ResearchAssignment;
   idea: string;
   noteHash: string;
+  /** Absent on reports saved before the source picker was part of chat. */
+  draftSource?: "document" | "selection" | "none";
   report: IdeaReport;
   sources: Source[];
 }
@@ -73,7 +75,7 @@ function wholeFile(docId: string, token: string) {
 const passageText = (excerpt: string) => excerpt.replace(/^\d+: /gm, "").trim();
 const isWhole = (match: ResolvedReference) => match.startLine === 1 && match.endLine === match.totalLines;
 
-async function snapshot(match: ResolvedReference, text: string, prior?: Source): Promise<Source> {
+export async function snapshot(match: ResolvedReference, text = passageText(match.exactExcerpt), prior?: Source): Promise<Source> {
   const id = prior?.text === text ? prior.id : "passage-" + await fingerprint(match.docId + "\n" + text);
   return {
     id, kind: match.source, origin: match.docId, title: match.title, text,

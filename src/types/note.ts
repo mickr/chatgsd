@@ -64,6 +64,8 @@ export interface Settings {
   agentModel?: string;
   agentReasoningEffort?: string;
   agentPriorityMode?: boolean;
+  /** Opt in to Gemini 4 Hydrogen Low for short wording questions. */
+  agentQuickReplies?: boolean;
   agentPanelWidthPx?: number;
   agentComputerAccess?: boolean;
   agentWebAccess?: boolean;

@@ -81,10 +81,13 @@ export interface IdeaReport {
 }
 export interface IdeaInput {
   intent: IdeaIntent;
+  /** Chat runs are restricted to the sources and tools in their assignment. */
+  assigned?: boolean;
   artifact: Artifact;
   idea: string;
   sources: Source[];
   previous?: IdeaReport;
+  previousQuestion?: string;
   direction?: string;
   question?: string;
   currentNote?: string;
@@ -92,6 +95,8 @@ export interface IdeaInput {
   web: boolean;
   workers?: WorkerReport[];
   guide?: ResearchGuide;
+  /** A separate model only receives claims and cited passages. */
+  reviewQuestion?: string;
 }
 export interface InvestigationReply {
   text: string;

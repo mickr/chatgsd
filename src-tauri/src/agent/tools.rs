@@ -15,7 +15,7 @@ const SEARCH_RESULT_LIMIT: usize = 8;
 const MAX_SEMANTIC_RESULTS: u64 = 20;
 
 /// Increment when saved native threads need a new dynamic tool catalog.
-pub const CATALOG_VERSION: u32 = 12;
+pub const CATALOG_VERSION: u32 = 13;
 
 pub struct ToolSpec {
     pub name: &'static str,
@@ -29,7 +29,6 @@ pub struct ToolSpec {
 /// editors execute every open-note edit.
 pub fn catalog(web_access: bool, read_only: bool, fast_editor_handoff: bool) -> Vec<ToolSpec> {
     let mut tools = vec![
-        ToolSpec { name: "set_expression", description: "Set the agent face's expressive UI metadata from conversation and task context, not the user's psychological state or task completion. expression is neutral, curious, focused, uncertain, pleased or concerned; sentiment is a number from -1 to 1; intensity is a number from 0 to 1. Use at the start and meaningful shifts alongside useful work, never repetitive animation calls.", parameters: json!({"type":"object","properties":{"expression":{"type":"string","enum":["neutral","curious","focused","uncertain","pleased","concerned"]},"sentiment":{"type":"number"},"intensity":{"type":"number"}},"required":["expression","sentiment","intensity"],"additionalProperties":false}) },
         ToolSpec { name: "remember_work", description: "Save or update one durable, note-specific commitment or writer choice. Use the revision from the current working memory. Reuse the same short kebab-case key across updates. Include the writer's goal, a unique exact quote from the current note if applicable, and the concrete next step or condition for returning. Use done only with evidence. Never save credentials, access grants, or private reasoning.", parameters: json!({
             "type":"object","properties":{"revision":{"type":"integer","minimum":0},"entry":{"type":"object","properties":{
                 "key":{"type":"string","maxLength":64},"kind":{"type":"string","enum":["assignment","thought","choice"]},
@@ -225,7 +224,7 @@ pub(super) fn note_read(name: &str) -> bool {
 /// Suggestions can offer help and research within the run's internet setting.
 /// They cannot edit, ask blocking questions, or access other notes/apps.
 fn companion_tool(name: &str) -> bool {
-    matches!(name, "read_document" | "set_expression" | "offer_writing_help" | "research")
+    matches!(name, "read_document" | "offer_writing_help" | "research")
 }
 pub struct ToolOutput {
     pub ok: bool,
@@ -248,7 +247,7 @@ impl ToolOutput {
 /// Validate an optional passage in the bound live editor before persisting a checkpoint.
 pub async fn remember_work(app: &tauri::AppHandle, ctx: &RunContext, session: &str, account: &str, args: Value) -> Result<String, String> {
     super::scope::check(app, ctx)?;
-    if ctx.read_only {
+    if ctx.read_only || ctx.quick_reply {
         return Err("Read-only runs cannot save working memory.".into());
     }
     let update: super::memory::Update = serde_json::from_value(args)
@@ -281,6 +280,9 @@ pub(crate) fn scope_allows(scope: &super::scope::WorkspaceProfile, name: &str) -
 }
 
 fn authorize(ctx: &RunContext, name: &str) -> Result<(), &'static str> {
+    if ctx.quick_reply && name != "read_document" {
+        return Err("Quick replies can only read the current draft.");
+    }
     if !scope_allows(&ctx.scope, name) {
         return Err("This tool is disabled for this workspace.");
     }
@@ -357,13 +359,6 @@ pub async fn execute(app: &tauri::AppHandle, run_id: &str, name: &str, args: Val
                 _ => note_links(app, run_id, &ctx, &args).await,
             }
         }
-        "set_expression" => match super::expression::ExpressionUpdate::from_args(args) {
-            Ok(update) => {
-                emit(app, run_id, AgentEvent::Expression(update));
-                ToolOutput::ok("Expression updated.")
-            }
-            Err(error) => ToolOutput::error(error),
-        },
         "read_skill" => match args.get("name").and_then(Value::as_str) {
             Some(skill) => match skills::read(app, skill, args.get("file").and_then(Value::as_str)).await {
                 Ok(text) => ToolOutput::ok(text),
@@ -447,6 +442,13 @@ struct LiveNote {
     markdown: String,
 }
 
+impl LiveNote {
+    fn from_editor(text: &str) -> Self {
+        let (header, markdown) = text.split_once("\n---\n").unwrap_or((text, ""));
+        Self { header: header.to_owned(), markdown: markdown.to_owned() }
+    }
+}
+
 async fn live_note(app: &tauri::AppHandle, run_id: &str) -> Result<LiveNote, ToolOutput> {
     let live = app
         .state::<AgentState>()
@@ -456,19 +458,17 @@ async fn live_note(app: &tauri::AppHandle, run_id: &str) -> Result<LiveNote, Too
     if !live.ok {
         return Err(live);
     }
-    let (header, markdown) = live.text.split_once("\n---\n").unwrap_or((&live.text, ""));
-    Ok(LiveNote {
-        header: header.to_owned(),
-        markdown: markdown.to_owned(),
-    })
+    Ok(LiveNote::from_editor(&live.text))
 }
 
 /// Fast snapshot of the open live note formatted identically to `read_document`.
 pub(super) async fn live_note_view(app: &tauri::AppHandle, run_id: &str) -> Option<String> {
-    let note = tokio::time::timeout(Duration::from_secs(5), live_note(app, run_id))
-        .await
-        .ok()?
-        .ok()?;
+    let sent = app.state::<AgentState>().runs.lock().expect("agent runs mutex")
+        .get_mut(run_id).and_then(|run| run.quick_draft.take());
+    let note = match sent {
+        Some(text) => LiveNote::from_editor(&text),
+        None => tokio::time::timeout(Duration::from_secs(5), live_note(app, run_id)).await.ok()?.ok()?,
+    };
     Some(format!(
         "{}\n---\n{}",
         note.header,
@@ -852,7 +852,7 @@ mod tests {
         }
         assert!(!catalog(&ctx, true).contains(&"spawn_subagents"));
         for name in ["remember_work", "edit_document", "replace_selection", "edit_note", "ask_user",
-            "offer_writing_help", "set_expression", "read_skill", "offer_skill", "fast_edit",
+            "offer_writing_help", "read_skill", "offer_skill", "fast_edit",
             "claim_section", "swarm_message", "cua_click", "shell_command", "unknown"] {
             assert!(!tools.contains(&name));
             for prefix in ["", "scratch.", "mcp_scratch_"] {
@@ -878,18 +878,37 @@ mod tests {
     }
 
     #[test]
+    fn quick_replies_can_only_page_the_open_document() {
+        let ctx = crate::agent::RunContext { quick_reply: true, ..Default::default() };
+        assert!(super::authorize(&ctx, "read_document").is_ok());
+        for tool in catalog(true, false, false) {
+            assert_eq!(super::authorize(&ctx, tool.name).is_ok(), tool.name == "read_document", "{}", tool.name);
+        }
+        for name in ["fast_edit", "cua_click", "unknown"] {
+            assert!(super::authorize(&ctx, name).is_err());
+        }
+    }
+
+    #[test]
     fn companion_runs_expose_only_current_note_observation() {
         let regular = catalog(true, false, false);
         let offline = catalog(false, true, false);
         assert!(!offline.iter().any(|tool| tool.name == "research"));
         assert!(offline.iter().any(|tool| tool.name == "offer_writing_help"));
         let companion = catalog(true, true, true);
-        assert_eq!(companion.iter().map(|tool| tool.name).collect::<Vec<_>>(), ["set_expression", "read_document", "offer_writing_help", "research"]);
+        assert_eq!(companion.iter().map(|tool| tool.name).collect::<Vec<_>>(), ["read_document", "offer_writing_help", "research"]);
         for tool in regular {
-            assert_eq!(companion_tool(tool.name), matches!(tool.name, "read_document" | "set_expression" | "offer_writing_help" | "research"));
+            assert_eq!(companion_tool(tool.name), matches!(tool.name, "read_document" | "offer_writing_help" | "research"));
         }
         for name in ["edit_document", "replace_selection", "fast_edit", "edit_note", "ask_user", "read_notes", "list_projects", "search_projects", "semantic_search", "resolve_reference", "mcp_tools", "mcp_call", "cua_click", "unknown"] {
             assert!(!companion_tool(name), "{name} must not run during an unsolicited check-in");
+        }
+    }
+
+    #[test]
+    fn chat_tools_do_not_request_sentiment_scores() {
+        for (read_only, handoff) in [(false, false), (false, true), (true, false)] {
+            assert!(!catalog(true, read_only, handoff).iter().any(|tool| tool.name == "set_expression"));
         }
     }
 

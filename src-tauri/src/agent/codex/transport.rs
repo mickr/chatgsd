@@ -6,16 +6,80 @@ use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, proce
 const RPC_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_WARM_WORKERS: usize = 2;
+const REPLY_TTL: Duration = Duration::from_secs(90);
+const FOLLOW_UP_TTL: Duration = Duration::from_secs(60);
+// Periodically rebuild from the saved chat to bound the number of draft
+// snapshots in a thread, even in a long back-and-forth.
+const MAX_REPLY_TURNS: u8 = 4;
 static CONFIG_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// At most one worker holds a blank ephemeral thread. Its reservation also
+/// counts while starting, so opening another panel cannot grow the pool.
+struct ReplySlot {
+    ticket: uuid::Uuid,
+    scope: String,
+    model: String,
+    started: std::time::Instant,
+    ready: Option<(Server, String)>,
+}
+
+impl ReplySlot {
+    fn matches(&self, scope: &str, model: &str) -> bool {
+        self.scope == scope && self.model == model && self.started.elapsed() < REPLY_TTL
+    }
+}
+
+/// An occupied thread can ONLY serve the next turn of the same read-only
+/// conversation. It never joins the general pool or the blank thread slot.
+#[derive(PartialEq, Eq)]
+pub(super) struct ReplyKey {
+    pub scope: String,
+    pub note: String,
+    pub session: String,
+    pub model: String,
+    pub effort: Option<String>,
+    pub tier: Option<String>,
+}
+
+struct FollowUp {
+    key: ReplyKey,
+    run: String,
+    finished: std::time::Instant,
+    turns: u8,
+}
+
+impl FollowUp {
+    fn matches(&self, key: &ReplyKey, previous_run: Option<&str>) -> bool {
+        previous_run == Some(&self.run) && self.key == *key &&
+            self.finished.elapsed() < FOLLOW_UP_TTL && self.turns < MAX_REPLY_TURNS
+    }
+}
 
 #[derive(Default)]
 struct WarmPool {
     interactive: Option<Server>,
     workers: Vec<Server>,
     warming: Option<uuid::Uuid>,
+    reply: Option<ReplySlot>,
+    follow_up: Option<(FollowUp, Server, String)>,
 }
 
 impl WarmPool {
+    fn worker_capacity(&self) -> usize {
+        let reserved = self.reply.as_ref().is_some_and(|slot| slot.started.elapsed() < REPLY_TTL);
+        MAX_WARM_WORKERS - usize::from(reserved) - usize::from(self.follow_up.is_some())
+    }
+
+    fn release_reply(&mut self, ticket: uuid::Uuid) {
+        if self.reply.as_ref().is_some_and(|slot| slot.ticket == ticket) {
+            self.reply = None;
+        }
+    }
+
+    fn missing_workers(&self) -> usize {
+        self.worker_capacity().saturating_sub(self.workers.len())
+    }
+
     fn finish_warming(&mut self, ticket: uuid::Uuid, interactive: Option<Server>, workers: Vec<Server>) {
         // An account switch may have cleared the pool while these processes started.
         if self.warming != Some(ticket) { return; }
@@ -23,7 +87,7 @@ impl WarmPool {
         if self.interactive.is_none() {
             self.interactive = interactive;
         }
-        self.workers.extend(workers.into_iter().take(MAX_WARM_WORKERS.saturating_sub(self.workers.len())));
+        self.workers.extend(workers.into_iter().take(self.missing_workers()));
     }
 }
 
@@ -31,10 +95,85 @@ static WARM_POOL: tokio::sync::Mutex<WarmPool> = tokio::sync::Mutex::const_new(W
     interactive: None,
     workers: Vec::new(),
     warming: None,
+    reply: None,
+    follow_up: None,
 });
 
 pub(super) async fn clear_pool() {
     *WARM_POOL.lock().await = WarmPool::default();
+}
+
+/// Preconnect only. No turn, user input, note or saved conversation is sent.
+pub(super) async fn prepare_reply(app: &tauri::AppHandle, scope: String, model: String) {
+    let ticket = uuid::Uuid::new_v4();
+    let mut worker = {
+        let mut pool = WARM_POOL.lock().await;
+        if let Some(slot) = pool.reply.as_mut() {
+            if slot.matches(&scope, &model) && slot.ready.as_mut().is_none_or(|(server, _)| server.is_alive()) {
+                return;
+            }
+        }
+        pool.reply = Some(ReplySlot {
+            ticket, scope, model: model.clone(), started: std::time::Instant::now(), ready: None,
+        });
+        pool.workers.pop()
+    };
+    // Expiry starts with the reservation, including time spent in thread/start.
+    // Only the ticket that took the slot can free it.
+    tokio::spawn(async move {
+        tokio::time::sleep(REPLY_TTL).await;
+        WARM_POOL.lock().await.release_reply(ticket);
+    });
+    let ready = async {
+        let mut server = if worker.as_mut().is_some_and(Server::is_alive) {
+            worker?
+        } else {
+            Server::start(app).await.ok()?
+        };
+        let params = super::quick_thread(&server.cwd, Some(&model));
+        let started = server.rpc("thread/start", params).await.ok()?;
+        let thread = started["thread"]["id"].as_str()?.to_owned();
+        Some((server, thread))
+    }.await;
+    let mut pool = WARM_POOL.lock().await;
+    // A model switch, sign-out or newer reservation makes this result stale.
+    if let Some(slot) = pool.reply.as_mut().filter(|slot| slot.ticket == ticket) {
+        if ready.is_some() { slot.ready = ready; } else { pool.reply = None; }
+    }
+}
+
+/// Consume the exact previous reply or a blank thread, without waiting for
+/// a speculative connection to finish. An unmatched live thread is dropped.
+pub(super) async fn take_reply(key: &ReplyKey, previous_run: Option<&str>) -> Option<(Server, String, u8)> {
+    let mut pool = WARM_POOL.lock().await;
+    if let Some((last, mut server, thread)) = pool.follow_up.take() {
+        if last.matches(key, previous_run) && server.is_alive() {
+            return Some((server, thread, last.turns));
+        }
+    }
+    let slot = pool.reply.as_mut()?;
+    if !slot.matches(&key.scope, &key.model) { return None; }
+    let (mut server, thread) = slot.ready.take()?;
+    pool.reply = None;
+    server.is_alive().then_some((server, thread, 0))
+}
+
+pub(super) async fn keep_reply(key: ReplyKey, run: String, turns: u8, server: Server, thread: String) {
+    if turns >= MAX_REPLY_TURNS { return; }
+    let mut pool = WARM_POOL.lock().await;
+    let last = FollowUp { key, run: run.clone(), turns, finished: std::time::Instant::now() };
+    pool.follow_up = Some((last, server, thread));
+    let capacity = pool.worker_capacity();
+    pool.workers.truncate(capacity);
+    // Drop the child even if the writer closes the panel and never returns.
+    // An earlier turn's deadline must not evict a more recent reply.
+    tokio::spawn(async move {
+        tokio::time::sleep(FOLLOW_UP_TTL).await;
+        let mut pool = WARM_POOL.lock().await;
+        if pool.follow_up.as_ref().is_some_and(|(last, _, _)| last.run == run) {
+            pool.follow_up = None;
+        }
+    });
 }
 
 /// Pre-warms 1 interactive shell-enabled Codex process and up to 2 worker
@@ -57,7 +196,7 @@ pub(super) fn warm_pool(app: &tauri::AppHandle) {
             }
             pool.workers.retain_mut(Server::is_alive);
             let need_interactive = pool.interactive.is_none();
-            let need_workers = MAX_WARM_WORKERS.saturating_sub(pool.workers.len());
+            let need_workers = pool.missing_workers();
             if !need_interactive && need_workers == 0 {
                 return;
             }
@@ -325,6 +464,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_follow_up_requires_the_exact_run_and_read_only_conversation_and_is_bounded() {
+        let key = || ReplyKey {
+            scope: "workspace".into(), note: "pilot".into(), session: "draft".into(),
+            model: "luna".into(), effort: Some("low".into()), tier: None,
+        };
+        let mut last = FollowUp {
+            key: key(), run: "a".into(), turns: 1, finished: std::time::Instant::now(),
+        };
+        assert!(last.matches(&key(), Some("a")));
+        assert!(!last.matches(&key(), None));
+        assert!(!last.matches(&key(), Some("b")));
+        for other in [
+            ReplyKey { scope: "other".into(), ..key() },
+            ReplyKey { note: "other".into(), ..key() },
+            ReplyKey { session: "other".into(), ..key() },
+            ReplyKey { model: "other".into(), ..key() },
+            ReplyKey { effort: Some("high".into()), ..key() },
+            ReplyKey { tier: Some("priority".into()), ..key() },
+        ] {
+            assert!(!last.matches(&other, Some("a")));
+        }
+        last.turns = MAX_REPLY_TURNS;
+        assert!(!last.matches(&key(), Some("a")));
+        last.turns = 1;
+        last.finished -= FOLLOW_UP_TTL;
+        assert!(!last.matches(&key(), Some("a")));
+    }
+
+    #[test]
+    fn a_blank_thread_reserves_one_worker_and_expires_with_its_model_or_scope() {
+        let mut pool = WarmPool::default();
+        assert_eq!(pool.missing_workers(), MAX_WARM_WORKERS);
+        pool.reply = Some(ReplySlot {
+            ticket: uuid::Uuid::new_v4(), scope: "workspace-a".into(), model: "luna".into(),
+            started: std::time::Instant::now(), ready: None,
+        });
+        assert_eq!(pool.missing_workers(), MAX_WARM_WORKERS - 1);
+        let slot = pool.reply.as_mut().unwrap();
+        assert!(slot.matches("workspace-a", "luna"));
+        assert!(!slot.matches("workspace-b", "luna"));
+        assert!(!slot.matches("workspace-a", "another"));
+        slot.started -= REPLY_TTL;
+        assert!(!slot.matches("workspace-a", "luna"));
+        let expired = slot.ticket;
+        assert_eq!(pool.missing_workers(), MAX_WARM_WORKERS);
+        let replacement = uuid::Uuid::new_v4();
+        let slot = pool.reply.as_mut().unwrap();
+        slot.ticket = replacement;
+        slot.started = std::time::Instant::now();
+        pool.release_reply(expired);
+        assert_eq!(pool.missing_workers(), MAX_WARM_WORKERS - 1);
+        pool.release_reply(replacement);
+        assert!(pool.reply.is_none());
+        assert_eq!(pool.missing_workers(), MAX_WARM_WORKERS);
+    }
+
+    #[test]
     fn a_late_warmup_cannot_finish_the_next_accounts_pool() {
         let previous = uuid::Uuid::new_v4();
         let current = uuid::Uuid::new_v4();
@@ -341,6 +537,43 @@ mod tests {
     #[ignore = "requires an explicitly selected installed Codex runtime"]
     async fn codex_runtime_handshake_account_and_dynamic_thread() {
         runtime_dynamic_thread(false, false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an explicitly selected installed Codex runtime"]
+    async fn codex_runtime_keeps_a_single_use_follow_up_separate_from_blank_workers() {
+        let binary = PathBuf::from(std::env::var_os("CHATGSD_CODEX_PATH").expect("select Codex with CHATGSD_CODEX_PATH"));
+        let home = std::env::temp_dir().join(format!("chatgsd-follow-up-{}", uuid::Uuid::new_v4()));
+        let key = || ReplyKey {
+            scope: "test".into(), note: "pilot".into(), session: "chat".into(),
+            model: "gpt-6-luna".into(), effort: Some("low".into()), tier: None,
+        };
+        let mut server = Server::spawn(&binary, &home).await.unwrap();
+        let mut params = super::super::quick_thread(&server.cwd, Some(&key().model));
+        let fixture = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        params["config"] = json!({
+            "model_provider":"fixture",
+            "model_providers.fixture":{"name":"Local fixture","base_url":format!("http://{}", fixture.server_addr()),
+                "wire_api":"responses","requires_openai_auth":false}
+        });
+        let started = server.rpc("thread/start", params).await.unwrap();
+        let thread = started["thread"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(started["thread"]["ephemeral"], true);
+        keep_reply(key(), "run".into(), 1, server, thread.clone()).await;
+        {
+            let pool = WARM_POOL.lock().await;
+            assert!(pool.workers.is_empty() && pool.reply.is_none());
+            assert_eq!(pool.missing_workers(), MAX_WARM_WORKERS - 1);
+        }
+        let (server, held_thread, turns) = take_reply(&key(), Some("run")).await.unwrap();
+        assert_eq!(held_thread, thread);
+        assert_eq!(turns, 1);
+        assert!(take_reply(&key(), Some("run")).await.is_none());
+        keep_reply(key(), "next".into(), turns + 1, server, held_thread).await;
+        assert!(take_reply(&key(), None).await.is_none());
+        assert!(take_reply(&key(), Some("next")).await.is_none());
+        assert_eq!(WARM_POOL.lock().await.missing_workers(), MAX_WARM_WORKERS);
+        tokio::fs::remove_dir_all(home).await.unwrap();
     }
 
     #[tokio::test]

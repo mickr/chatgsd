@@ -1,3 +1,4 @@
+import "./LocalCheck.css";
 import { useLayoutEffect, useRef, useState } from "react";
 import { checkEvidence, type EvidenceVerdict } from "../../../services/evidence";
 import { errorMessage } from "../../../services/agent";
@@ -10,8 +11,8 @@ const results: Record<EvidenceVerdict, [string, string]> = {
   tooLong: ["Not checked", "Use up to eight paragraphs and 512 tokens for the claim and passage together. Shorten the text and try again."],
 };
 
-// Keep both fields out of the Ideas prompt, source library and design history.
-export function LocalCheck({ token, initialClaim, onClose, back = "Ideas" }: {
+// Keep both fields out of the chat prompt, source library and design history.
+export function LocalCheck({ token, initialClaim, onClose, back = "Sources" }: {
   token: string; initialClaim: string; onClose: () => void; back?: string;
 }) {
   const [claim, setClaim] = useState(initialClaim);
@@ -50,29 +51,29 @@ export function LocalCheck({ token, initialClaim, onClose, back = "Ideas" }: {
     }
   }
 
-  return <section className="ideas" aria-label="Local check" onKeyDown={event => {
+  return <section className="local-check" aria-label="Local check" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
-    <div className="ideas-heading">
+    <div className="local-check-heading">
       <button type="button" className="agent-panel-link" onClick={onClose}>‹ {back}</button>
-      <span className="ideas-muted">On this device</span>
+      <span className="local-check-muted">On this device</span>
     </div>
-    <div className="ideas-scroll">
+    <div className="local-check-scroll">
       <EvidenceModel>
-        <label className="ideas-label" htmlFor="local-claim">Claim</label>
+        <label className="local-check-label" htmlFor="local-claim">Claim</label>
         <textarea id="local-claim" rows={3} spellCheck={false} value={claim} placeholder="One statement to check…"
           onChange={e => { clear(); setClaim(e.target.value); }} />
-        <label className="ideas-label" htmlFor="local-passage">Source passage</label>
+        <label className="local-check-label" htmlFor="local-passage">Source passage</label>
         <textarea id="local-passage" rows={6} spellCheck={false} value={passage} placeholder="Paste the evidence, including any limits or exceptions…"
           onChange={e => { clear(); setPassage(e.target.value); }} />
-        <div className="ideas-row">
+        <div className="local-check-row">
           <button type="button" className="agent-panel-primary" disabled={!claim.trim() || !passage.trim() || busy}
             onClick={() => void check()}>{busy ? "Checking…" : "Check locally"}</button>
           {busy && <button type="button" className="agent-panel-link" onClick={clear}>Stop</button>}
         </div>
         {error && <p role="alert">{error}</p>}
         {answer && <div role="status"><strong>{results[answer][0]}</strong><p>{results[answer][1]}</p></div>}
-        <p className="ideas-muted">This check uses only these two fields. It sends nothing to your provider and saves nothing to Ideas history.</p>
+        <p className="local-check-muted">This check uses only these two fields. It sends nothing to your provider and saves nothing to report history.</p>
       </EvidenceModel>
     </div>
   </section>;

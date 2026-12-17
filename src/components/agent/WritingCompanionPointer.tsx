@@ -88,7 +88,11 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
       const viewport = editor.view.dom.closest<HTMLElement>("[data-editor-content-area]");
       const scroll = editor.view.dom.closest<HTMLElement>("[data-editor-scroll]");
       if (!viewport || !editor.view.dom.getClientRects().length) return null;
-      const block = editor.view.nodeDOM(target.from);
+      // An attached phrase can start inside a text node. Use the enclosing
+      // block for the margin and the exact selection start for the line.
+      const position = editor.state.doc.resolve(target.from);
+      const inline = position.parent.inlineContent && position.depth > 0;
+      const block = editor.view.nodeDOM(inline ? position.before() : target.from);
       if (!(block instanceof HTMLElement) || !block.getClientRects().length) return null;
       const bounds = block.getBoundingClientRect();
       const area = viewport.getBoundingClientRect();
@@ -100,7 +104,7 @@ export function WritingCompanionPointer({ editor, range, kind, originRef, replay
       const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
       const size = POINTER.size * zoom;
       const rtl = getComputedStyle(block).direction === "rtl";
-      const line = editor.view.coordsAtPos(Math.min(target.from + 1, target.to));
+      const line = editor.view.coordsAtPos(inline ? target.from : Math.min(target.from + 1, target.to));
       const editorBounds = editor.view.dom.getBoundingClientRect();
       const editorStyle = getComputedStyle(editor.view.dom);
       const proseLeft = editorBounds.left + (Number.parseFloat(editorStyle.paddingLeft) || 0) * zoom;

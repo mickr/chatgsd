@@ -209,7 +209,7 @@ it("retries a writing check directly from its error", () => {
   expect(container.textContent).not.toContain("Send another message");
 });
 
-it("scrolls to the latest streaming text after the writer has scrolled up", () => {
+it("keeps the reader’s place until they jump back to the latest reply", () => {
   act(() => container.querySelector("button")!.click());
   const log = container.querySelector<HTMLElement>('[role="log"]')!;
   Object.defineProperty(log, "scrollHeight", { value: 900 });
@@ -218,8 +218,10 @@ it("scrolls to the latest streaming text after the writer has scrolled up", () =
     act(() => log.dispatchEvent(new Event("scroll")));
     state.agent.conversation = { runId: "run", items: [{ id: "reply", type: "text", text }] };
     act(() => root.render(<Workspace />));
-    expect(log.scrollTop).toBe(900);
+    expect(log.scrollTop).toBe(12);
   }
+  act(() => button("Jump to latest").click());
+  expect(log.scrollTop).toBe(900);
 });
 
 it("keeps the newest message in view when the composer grows, unless the writer scrolled up", () => {
@@ -352,6 +354,34 @@ it("focuses chat on open and leaves the note focused when the account check fini
   act(() => root.render(<Workspace />));
   nextFrame();
   expect(document.activeElement).toBe(editor.view.dom);
+});
+
+it("keeps the first draft while Engine Room is ready and Codex is still connecting", () => {
+  Object.assign(state.agent, {
+    status: null, statusLoading: true,
+    engineRoomStatus: { status: "ready" },
+  });
+  const input = openPanel();
+  type(input, "Is this accurate?");
+  const button = () => container.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!;
+  expect(button().disabled).toBe(true);
+  act(() => button().click());
+  expect(state.agent.send).not.toHaveBeenCalled();
+  Object.assign(state.agent, { status: { status: "ready", account: null }, statusLoading: false });
+  act(() => root.render(<Workspace />));
+  expect(input.value).toBe("Is this accurate?");
+  expect(button().disabled).toBe(false);
+});
+
+it("allows an Engine Room question while the other account is still connecting", async () => {
+  Object.assign(state.agent, {
+    status: null, statusLoading: true, engineRoomStatus: { status: "ready" },
+    model: "er:deepseek-v4p1-flash",
+  });
+  const input = openPanel();
+  type(input, "Can I say every team?");
+  await send();
+  expect(state.agent.send).toHaveBeenCalledOnce();
 });
 
 it("leaves the note focused when leaving focus mode shows the panel again", () => {
@@ -506,8 +536,7 @@ it("shows the reason for a concern, and lets the writer explore or dismiss the s
 });
 
 it("says the agent is paused after Pause, and offers to write again", () => {
-  state.agent.conversation = { runId: "run", items: [{ id: "u", type: "user", text: "Hi" }],
-    expression: { expression: "pleased", sentiment: 0.6, intensity: 0.7 } };
+  state.agent.conversation = { runId: "run", items: [{ id: "u", type: "user", text: "Hi" }] };
   openPanel();
   act(() => button("Pause").click());
   expect(state.agent.stop).toHaveBeenCalledOnce();
@@ -669,10 +698,10 @@ it("says nothing when an edit kept every name and number", async () => {
   expect(container.querySelector('[aria-label="What the edit dropped"]')).toBeNull();
 });
 
-it("adds a couple of the agent's own next moves for this note under the whole-note actions and sends one as a message", async () => {
+it("uses a couple of relevant starters in place of generic actions and sends one as a message", async () => {
   state.agent.writingStarters = ["Connect Venus to the opening", "Find a source for the Venus day", "Cut the second list"];
   openPanel();
-  expect(container.querySelector('[aria-label="Work on the whole note"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="Work on the whole note"]')).toBeNull();
   const starters = [...container.querySelectorAll(".agent-panel-starters button")];
   expect(starters.map(item => item.textContent)).toEqual(["Connect Venus to the opening", "Find a source for the Venus day"]);
   await act(async () => { button("Connect Venus to the opening").click(); });
@@ -714,7 +743,7 @@ it("docks a highlight on the composer and points every action at that passage, n
   expect(container.querySelector('[aria-label="Work on the whole note"]')).not.toBeNull();
 });
 
-it("opens Research with the shortcut and keeps an unfinished question separate from chat", async () => {
+it("keeps a single composer and preserves its draft through the research shortcut and report history", async () => {
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "agent_ideas" && (args as { action: { kind: string } }).action.kind === "history")
       return { documentId: "book", entries: [] };
@@ -727,22 +756,23 @@ it("opens Research with the shortcut and keeps an unfinished question separate f
   const shortcut = () => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", {
     code: "KeyR", key: "R", metaKey: true, shiftKey: true, cancelable: true,
   })); });
+  const field = () => container.querySelector<HTMLTextAreaElement>('[aria-label="Message agent"]')!;
+  type(field(), "Compare the public documents.");
   await shortcut();
   nextFrame();
-  const field = () => container.querySelector<HTMLTextAreaElement>(".research-question textarea")!;
-  expect(field().value).toBe("");
   expect(document.activeElement).toBe(field());
-  expect(state.agent.setResearchActive).toHaveBeenCalledWith(true);
-  type(field(), "Compare the public documents.");
-  await act(async () => button("‹ Chat").click());
-  expect(state.agent.setResearchActive).toHaveBeenLastCalledWith(false);
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Message agent"]')!.value).toBe("");
-  await shortcut();
+  expect(field().value).toBe("Compare the public documents.");
+  expect(container.querySelector(".chat-source-summary")).not.toBeNull();
+  expect(container.querySelector(".research-question, #idea-input")).toBeNull();
+  await act(async () => button("Sources").click());
+  await act(async () => button("Past reports").click());
+  expect(container.textContent).toContain("Reports for this document");
+  await act(async () => button("← Back to chat").click());
   expect(field().value).toBe("Compare the public documents.");
   expect(state.agent.send).not.toHaveBeenCalled();
 });
 
-describe("Ideas and Research in document windows", () => {
+describe("Reports in document windows", () => {
   const linked = "project:Guide/book/README";
   const direct = "/drafts/README.markdown";
   const selected = "How long did the pilot run?";
@@ -777,25 +807,23 @@ describe("Ideas and Research in document windows", () => {
   it.each([linked, direct])("uses the current passage and history for %s, even when signed out", async id => {
     state.agent.status = { status: "signed_out" };
     const doc = await openDocument(id);
-    expect(button("Ideas")).toBeDefined();
-    expect(button("Research")).toBeDefined();
+    expect(button("Ideas")).toBeUndefined();
+    expect(container.querySelector(".agent-panel-context")?.textContent).not.toContain("Research");
     expect(button("Track this hypothesis")).toBeUndefined();
-    const action = (title: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${title}"]`)!;
-    const historyRequest = { scopeToken: "alpha", action: { kind: "history", noteId: id } };
+    const action = (label: string) => container.querySelector<HTMLButtonElement>('button[aria-label="' + label + '"]')!;
+    const field = container.querySelector<HTMLTextAreaElement>('[aria-label="Message agent"]')!;
     await act(async () => action("Research this selection").click());
-    expect(container.querySelector<HTMLTextAreaElement>(".research-question textarea")?.value).toBe(selected);
-    expect(invoke).toHaveBeenCalledWith("agent_ideas", historyRequest);
-    await act(async () => button("‹ Chat").click());
-    vi.mocked(invoke).mockClear();
+    expect(field.value).toBe("");
+    expect(container.querySelector(".chat-source-summary")?.textContent).toContain("Selection");
+    expect(container.textContent).not.toContain("Ready");
     await act(async () => action("Develop this idea").click());
-    expect(container.querySelector<HTMLTextAreaElement>("#idea-input")?.value).toBe(selected);
-    expect(invoke).toHaveBeenCalledWith("agent_ideas", historyRequest);
-    await act(async () => button("‹ Conversation").click());
+    expect(field.value).toBe("Develop this idea.");
     expect(await shortcut("KeyK")).toBe(true);
-    expect(container.querySelector('[aria-label="URL or excerpt"]')).not.toBeNull();
-    await act(async () => button("‹ Conversation").click());
+    expect(container.querySelector('[aria-label="Link or source text"]')).not.toBeNull();
+    await act(async () => button("Past reports").click());
+    expect(invoke).toHaveBeenCalledWith("agent_ideas", { scopeToken: "alpha", action: { kind: "history", noteId: id } });
     expect(await shortcut("KeyR")).toBe(true);
-    expect(container.querySelector('[aria-label="Research"]')).not.toBeNull();
+    expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Message agent"]')?.value).toBe("Develop this idea.");
     expect(doc.getText()).toContain("Unselected text.");
     expect(state.agent.send).not.toHaveBeenCalled();
   });
@@ -803,7 +831,7 @@ describe("Ideas and Research in document windows", () => {
   it.each([linked, direct])("keeps unauthorized documents out of history and both shortcuts (%s)", async id => {
     state.agent.workspaceProfile = { token: "isolated", isolated: true, projects: false, research: true };
     await openDocument(id);
-    expect(button("Research")).toBeUndefined();
+    expect(button("Sources")).toBeUndefined();
     expect(button("Ideas")).toBeUndefined();
     expect(await shortcut("KeyR")).toBe(false);
     expect(await shortcut("KeyK")).toBe(false);
@@ -813,7 +841,9 @@ describe("Ideas and Research in document windows", () => {
   it("allows local research on a permitted linked document with web access off", async () => {
     state.agent.workspaceProfile = { token: "private", isolated: true, projects: true, research: false };
     await openDocument(linked);
-    await act(async () => button("Research").click());
+    await act(async () => button("Sources").click());
+    expect(container.textContent).not.toContain("Enable web for folder");
+    await act(async () => button("Past reports").click());
     expect(invoke).toHaveBeenCalledWith("agent_ideas", {
       scopeToken: "private", action: { kind: "history", noteId: linked },
     });
@@ -986,6 +1016,8 @@ describe("while the agent works on a request", () => {
       act(() => root.render(<Workspace />));
     };
     reply("The intro");
+    expect(container.querySelectorAll("[data-transcript-item][data-latest]")).toHaveLength(1);
+    expect(container.querySelector("[data-latest] > .agent-panel-markdown")?.textContent).toContain("The intro");
     // It stays a moment once shown and fades out, so a run trading tools and text doesn't blink.
     expect(indicator()?.hasAttribute("data-leaving")).toBe(false);
     act(() => vi.advanceTimersByTime(600));
@@ -1371,4 +1403,407 @@ it("keeps the writer's highlight and the note's title while a background check-i
   expect(actions.every((button) => !button.disabled)).toBe(true);
   expect(container.textContent).toContain("Note");
   expect(container.textContent).not.toContain("No note selected");
+});
+
+it("routes an obvious chat question immediately, without starting a classification request", async () => {
+  const input = openPanel();
+  vi.mocked(invoke).mockClear();
+  type(input, "Can I say every team?");
+  await send();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(state.agent.send).toHaveBeenCalledWith(expect.stringContaining("Response mode: discuss."), undefined,
+    "coedit", { route: "fast", openRequest: false, plainReply: true, quickReply: true });
+});
+
+it("can warm a connection on the first keystroke without sending any text", () => {
+  const prepareReply = vi.fn();
+  Object.assign(state.agent, { prepareReply });
+  const input = openPanel();
+  prepareReply.mockClear();
+  type(input, "Can");
+  type(input, "Can I say this?");
+  expect(prepareReply.mock.calls).toEqual([[]]);
+  expect(state.agent.send).not.toHaveBeenCalled();
+});
+
+it("asks for the proposed line itself, with the facts and scope of the draft", async () => {
+  const input = openPanel();
+  type(input, "Give me a stronger opening sentence.");
+  await send();
+  const [prompt, , , options] = vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls[0];
+  expect(prompt).toContain("Response mode: suggest.");
+  expect(prompt).toContain("Return only the proposed line.");
+  expect(prompt).toContain("exact facts and scope");
+  expect(options).toMatchObject({ quickReply: true, openRequest: false });
+});
+
+it.each([
+  ["Does this sound too formal?", true],
+  ["Does this opening sound too broad?", true],
+  ["How does this paragraph read?", true],
+  ["What do you think of my opening? Reply briefly.", true],
+  ["Which result is strongest?", true],
+  ["Which result is strongest in the latest study?", false],
+  ["How does this paragraph read? Make it punchier.", false],
+  ["What do you think of the argument in the other file?", false],
+  ["Is my headline clear? Reply briefly.", true],
+  ["Give me a better line.", true],
+  ["Suggest a shorter headline.", true],
+  ["Give me a better opening sentence with the pilot date. Just the line in chat. Don't edit.", true],
+  ["Give me a new title and replace the existing one.", false],
+  ["Suggest a new title. Put it in the draft.", false],
+  ["Give me a headline after you check the sources.", false],
+  ["Does this read naturally? Rewrite it if needed.", false],
+  ["Does this sound right? What do my other notes say?", false],
+  ["Can I say the same thing as [[Other memo]]?", false],
+  ["Can I say every team? Answer in two short sentences. Don't edit.", true],
+  ["Can I say every team? Check the other notes first.", false],
+  ["Can I say this after we verify the sources?", false],
+  ["Explain the tradeoffs in this draft. Don't edit.", false],
+  ["Change the first line to the shorter one.", false],
+  ["Why did the rollout take so long?", false],
+])("chooses the quick reply route only for short wording questions (%s)", async (text, eligible) => {
+  Object.assign(state.agent, { model: "agy:gemini-4-neon", antigravityEnabled: true,
+    antigravityStatus: { status: "ready" }, quickReplies: { enabled: true, label: "Gemini 4 Hydrogen" } });
+  const input = openPanel();
+  type(input, text);
+  await send();
+  expect(state.agent.send).toHaveBeenCalledTimes(1);
+  const options = vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls[0][3];
+  expect(!!options?.quickReply).toBe(eligible);
+});
+
+it("identifies the sentence at the insertion point without asking the writer to select it", async () => {
+  act(() => {
+    editor.commands.setContent("<p>We started in March. Design joined in April. Sales came last.</p>");
+    editor.commands.setTextSelection(28);
+  });
+  const input = openPanel();
+  type(input, "Does this sentence sound natural?");
+  await send();
+  const prompt = vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls[0][0];
+  expect(prompt).toContain('Current sentence in the draft: "Design joined in April."');
+  expect(prompt).not.toContain("We started in March.");
+});
+
+it("allows a quick tone revision and leaves Continue to the selected model", async () => {
+  const item = { id: "a", type: "text", text: "Design got reviews back in five days." };
+  Object.assign(state.agent, { model: "agy:gemini-4-neon", antigravityEnabled: true, antigravityStatus: { status: "ready" },
+    quickReplies: { enabled: true, label: "Gemini 4 Hydrogen" }, conversation: { runId: null, items: [item] } });
+  const input = openPanel();
+  type(input, "A little less formal.");
+  await send();
+  expect(state.agent.send).toHaveBeenCalledWith(expect.stringContaining(item.text), undefined,
+    "coedit", expect.objectContaining({ plainReply: true, quickReply: true }));
+  state.agent.conversation = { runId: null, items: [{ ...item, stopped: true }] };
+  act(() => root.render(<Workspace />));
+  type(input, "Continue");
+  await send();
+  expect(state.agent.send).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls[1][3]?.quickReply).toBeUndefined();
+});
+
+it("keeps a tone follow-up with the last proposal and makes no reads or edits", async () => {
+  state.agent.conversation = { runId: null, items: [
+    { id: "q", type: "user", text: "Give me a better line." },
+    { id: "a", type: "text", text: "Design got reviews back in five days." },
+  ] };
+  const input = openPanel();
+  vi.mocked(invoke).mockClear();
+  const before = editor.state.doc;
+  type(input, "A little less formal.");
+  await send();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(state.agent.send).toHaveBeenCalledWith(expect.stringMatching(/Response mode: suggest\.[\s\S]*Design got reviews/),
+    undefined, "coedit", { route: undefined, openRequest: false, plainReply: true, quickReply: true });
+  expect(editor.state.doc).toBe(before);
+});
+
+it("dispatches an edit queued during a Codex wording reply as one new turn with editing tools", async () => {
+  const conversation = { runId: "quick" as string | null, sessionId: "session", items: [
+    { id: "user", type: "user", text: "Give me a better opening sentence." },
+    { id: "answer", type: "text", text: "In March" },
+  ] };
+  Object.assign(state.agent, { model: "gpt-6-luna", quickReplyActive: true, conversation });
+  const input = openPanel();
+  type(input, "Replace the opening with that sentence.");
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Queue message"]')!.click());
+  expect(state.agent.send).not.toHaveBeenCalled();
+  conversation.items[1].text += ", Design cut review time in half.";
+  conversation.runId = null;
+  Object.assign(state.agent, { quickReplyActive: false });
+  await act(async () => root.render(<Workspace />));
+  expect(state.agent.send).toHaveBeenCalledOnce();
+  const [prompt,,, options] = vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls[0];
+  expect(prompt).toContain("Replace the opening with that sentence.");
+  expect(options?.quickReply).toBeUndefined();
+  expect(container.textContent).not.toContain("Queued ·");
+});
+
+it.each([
+  ["agy:gemini", false],
+  ["gpt-6-luna", true],
+] as const)("keeps a busy %s follow-up editable and pauses it on Stop", (model, quickReplyActive) => {
+  Object.assign(state.agent, { model, quickReplyActive, antigravityEnabled: true, antigravityStatus: { status: "ready" } });
+  state.agent.conversation = { runId: "run", sessionId: "session", items: [
+    { id: "u", type: "user", text: "Suggest a line." },
+  ] };
+  const input = openPanel();
+  type(input, "Try again.");
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Queue message"]')!.click());
+  expect(input.value).toBe("");
+  expect(container.textContent).toContain("Queued · Try again.");
+  Object.assign(state.agent.conversation as object, { runId: null, cancelled: true });
+  act(() => root.render(<Workspace />));
+  expect(container.textContent).toContain("Paused · Try again.");
+  expect(state.agent.send).not.toHaveBeenCalled();
+  act(() => button("Edit").click());
+  expect(input.value).toBe("Try again.");
+});
+
+it("keeps completed answers interactive during a background writing check", () => {
+  state.agent.conversation = { runId: "background", items: [{ id: "a", type: "text", text: "Done." }] };
+  state.agent.companionChecking = true;
+  openPanel();
+  expect(container.querySelector(".agent-reply-body[data-pending]")).toBeNull();
+});
+
+it.each(["stop", "error"] as const)("halts dependent edits on research %s", async outcome => {
+  const doc = new Editor({
+    element: document.createElement("div"),
+    extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges],
+    content: "<p>Design tried the pilot.</p>",
+  });
+  onTestFinished(() => doc.destroy());
+  Object.assign(doc.storage.scratchDocument, { noteId: "note", session: 4, title: "Note" });
+  const currentNote = { id: "note", title: "Note", content: "", path: "notes/note.md", modified: 0 };
+  const conversation = {
+    runId: "running" as string | null,
+    sessionId: "session",
+    items: [
+      { id: "u", type: "user", text: "Which result is strongest?" },
+      { id: "a", type: "text", text: "Review time halved." },
+    ],
+  };
+  let reject!: (e: Error) => void;
+  const investigate = vi.fn(
+    (_prompt: string, signal: AbortSignal) =>
+      new Promise((_resolve, fail) => {
+        reject = fail;
+        signal.addEventListener("abort", () => fail(signal.reason));
+      }),
+  );
+  Object.assign(state.agent, {
+    editor: doc,
+    model: "gpt-6-luna",
+    quickReplyActive: true,
+    conversation,
+    investigate,
+    webAccess: false,
+  });
+  vi.mocked(invoke).mockImplementation(async (name, args: any) => {
+    if (name === "agent_ideas") return { documentId: "book", entries: [] };
+    if (name === "agent_capture_source")
+      return { id: "source", kind: "paste", title: args.input.title, text: args.input.text, capturedAt: "now" };
+    if (name === "evidence_model_status") return { installed: false };
+    if (String(name).includes("classif")) return { intent: "edit", route: "fast", confidence: 0.95 };
+    return [];
+  });
+  const tree = () => (
+    <AgentDocumentProvider value={{ currentNote, notesFolder: "notes", selectNote: vi.fn() }}>
+      <Workspace />
+    </AgentDocumentProvider>
+  );
+  await act(async () => root.render(tree()));
+  const input = openPanel();
+  for (const text of ["Research this note only", "Replace the intro with that finding."]) {
+    type(input, text);
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Queue message"]')!.click());
+  }
+  expect(container.querySelectorAll(".reply-queue .reply-stopped")).toHaveLength(2);
+  conversation.runId = null;
+  state.agent.quickReplyActive = false;
+  await act(async () => root.render(tree()));
+  await vi.waitFor(() => expect(investigate).toHaveBeenCalledOnce());
+  expect(state.agent.send).not.toHaveBeenCalled();
+  if (outcome === "stop") {
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Stop agent"]')!.click());
+    expect(investigate.mock.calls[0][1].aborted).toBe(true);
+  } else {
+    await act(async () => {
+      reject(new Error("Search failed."));
+    });
+  }
+  expect(container.textContent).toContain(outcome === "stop" ? "Research stopped." : "Search failed.");
+  const sends = vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls;
+  expect.soft(sends.map(([prompt]) => prompt.split("User instruction:").pop()?.trim())).toEqual([]);
+  expect.soft(container.textContent).toContain("Paused · Replace the intro with that finding.");
+});
+
+it("keeps an unsent research prompt in the composer when access is off", async () => {
+  const currentNote = { id: "note", title: "Note", content: "", path: "notes/note.md", modified: 0 };
+  vi.mocked(invoke).mockResolvedValue([]);
+  const doc = new Editor({
+    element: document.createElement("div"),
+    extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges],
+    content: "<p>Design tried the pilot.</p>",
+  });
+  onTestFinished(() => doc.destroy());
+  Object.assign(doc.storage.scratchDocument, { noteId: "note", session: 4, title: "Note" });
+  state.agent.editor = doc;
+  state.agent.webAccess = false;
+  state.agent.workspaceProfile = { token: "desk", research: true };
+  await act(async () =>
+    root.render(
+      <AgentDocumentProvider value={{ currentNote, notesFolder: "notes", selectNote: vi.fn() }}>
+        <Workspace />
+      </AgentDocumentProvider>,
+    ),
+  );
+  const input = openPanel();
+  const prompt = "Research this on the web using the published minutes for May.";
+  type(input, prompt);
+  await send();
+  expect(container.textContent).toContain("Web research is off");
+  expect(input.value).toBe(prompt);
+});
+
+it.each([
+  ["Does this sound awkward, and can you tighten it in the draft?", false],
+  ["Does this sound awkward, and can you rewrite it in the draft?", false],
+  ["Does this sound awkward?", true],
+] as const)("respects edit intent in %s", async (text, expected) => {
+  const input = openPanel();
+  type(input, text);
+  await send();
+  expect(state.agent.send).toHaveBeenCalledOnce();
+  const options = vi.mocked(state.agent.send as AgentContext.AgentContextValue["send"]).mock.calls[0][3];
+  expect(!!options?.quickReply).toBe(expected);
+});
+
+
+it("edits directly when the draft is the only permitted source", async () => {
+  const input = openPanel();
+  type(input, "Using only this note, rewrite the last sentence.");
+  await send();
+  expect(state.agent.send).toHaveBeenCalledWith(expect.stringContaining("rewrite the last sentence"), undefined,
+    "coedit", expect.objectContaining({ noWeb: true }));
+});
+
+it.each(["saved", "rejected", "unchecked"] as const)("waits for a checked and saved first turn before editing (%s)", async result => {
+  const doc = new Editor({ element: document.createElement("div"),
+    extensions: [StarterKit, Markdown, ScratchDocument, AgentChanges], content: "<p>Support joined in April.</p>" });
+  onTestFinished(() => doc.destroy());
+  Object.assign(doc.storage.scratchDocument, { noteId: "note", session: 2 });
+  const currentNote = { id: "note", title: "Note", content: "", path: "notes/note.md", modified: 0 };
+  const quote = "Support joined in April.";
+  const profile = { token: "alpha", projects: true, research: true };
+  const send = vi.fn().mockResolvedValue(true);
+  const conversation = { items: [] as object[], runId: null, sessionId: null as string | null };
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const recordResearch = vi.fn((_note: string, question: string, text: string, researchId: string) => {
+    conversation.sessionId = "new-session";
+    conversation.items = [{ id: "ask", type: "user", text: question }, { id: "checked", type: "text", text, researchId }];
+    return new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+  });
+  const investigate = vi.fn(async (_prompt, _signal, _activity, review) => ({
+    text: JSON.stringify(review
+      ? { checks: [{ id: "C1", citations: [{ id: "C1.1", verdict: result === "unchecked" ? "partial" : "supports", reason: "Review." }] }] }
+      : { title: "Start date", markdown: quote,
+        claims: [{ text: quote, status: "supported", reason: "Log.", citations: [{ quote }] }] }),
+    sources: [], failures: [],
+  }));
+  Object.assign(state.agent, { editor: doc, conversation, investigate, send, recordResearch, workspaceProfile: profile, webAccess: true });
+  vi.mocked(invoke).mockImplementation(async (command, args: any) => {
+    if (command === "agent_workspace_profile") return profile;
+    if (command === "agent_ideas") return { documentId: "book", entries: args.action.entry ? [args.action.entry] : [] };
+    if (command === "agent_capture_source") return { id: "source", kind: "paste", title: args.input.title, text: args.input.text, capturedAt: "now" };
+    if (command === "evidence_model_status") return { installed: false, bytes: 100, progress: null };
+    if (String(command).includes("classif")) return { intent: "edit", route: "fast", confidence: 0.95 };
+    return [];
+  });
+  const tree = () => <AgentDocumentProvider value={{ currentNote, notesFolder: "notes", selectNote: vi.fn() }}><Workspace /></AgentDocumentProvider>;
+  await act(async () => root.render(tree()));
+  const input = openPanel();
+  type(input, "Research this draft only. When did Support join?");
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!.click());
+  type(input, "Replace the opening with that finding.");
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Queue message"]')!.click());
+  await act(async () => { await vi.waitFor(() => expect(recordResearch).toHaveBeenCalledOnce()); });
+  expect(recordResearch.mock.calls[0][2]).toContain(result === "unchecked" ? "couldn’t verify" : quote);
+  await act(async () => root.render(tree()));
+  expect(container.textContent).toContain("Queued · Replace the opening");
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => { if (result !== "rejected") resolve(); else reject(new Error("Write interrupted")); });
+  if (result === "saved") {
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(send, container.textContent ?? "").toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0]).toContain("Replace the opening with that finding.");
+    expect(send.mock.calls[0][3].noWeb).toBe(true);
+    expect(container.textContent).not.toContain("Queued ·");
+  } else {
+    expect(send).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Paused · Replace the opening");
+    expect(container.textContent).toContain(result === "rejected" ? "Retry save" : "couldn’t verify");
+  }
+});
+
+it.each([false, true])("counts the first visible words once even when the first frame was clipped (%s)", async clipped => {
+  const input = openPanel();
+  type(input, "Does this sound awkward?");
+  const measure = vi.spyOn(performance, "measure");
+  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  let visible = !clipped;
+  bounds.mockImplementation(function (this: HTMLElement) {
+    const top = this.classList.contains("agent-panel-prose") && !visible ? 120 : 10;
+    return new DOMRect(0, top, 240, 40);
+  });
+  try {
+    await send();
+    expect(document.visibilityState).toBe("visible");
+    const show = (text: string) => {
+      state.agent.conversation = {
+        runId: "answer",
+        items: [
+          { id: "u", type: "user", text: "Does this sound awkward?" },
+          { id: "a", type: "text", text },
+        ],
+      };
+      act(() => root.render(<Workspace />));
+      const prose = container.querySelector<HTMLElement>("[data-latest] .agent-panel-prose")!;
+      expect(prose.textContent).toContain("The first line");
+      Object.defineProperty(prose, "innerText", { configurable: true, get: () => prose.textContent });
+      nextFrame();
+    };
+    show("The first line");
+    expect(measure.mock.calls.filter(([name]) => name === "chat:layout")).toHaveLength(1);
+    if (clipped) expect(measure.mock.calls.filter(([name]) => name === "chat:visible")).toHaveLength(0);
+    visible = true;
+    show("The first line is clear.");
+    nextFrame();
+    expect(measure.mock.calls.filter(([name]) => name === "chat:visible")).toHaveLength(1);
+  } finally {
+    measure.mockRestore();
+    bounds.mockRestore();
+  }
+});
+
+it.each([false, true])("keeps Continue for interrupted text with a later thought (%s)", async hasThought => {
+  state.agent.conversation = {
+    runId: null,
+    cancelled: true,
+    items: [
+      { id: "u", type: "user", text: "Plan the trip" },
+      { id: "a", type: "text", text: "The booking covers the first", stopped: true },
+      ...(hasThought ? [{ id: "t", type: "thinking", text: "Checking the date." }] : []),
+    ],
+  };
+  openPanel();
+  expect(container.querySelector("[data-transcript-item=a] .agent-reply-body[data-pending]")).toBeTruthy();
+  const resume = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Continue");
+  expect(resume).toBeTruthy();
+  await act(async () => { resume!.click(); });
+  expect(state.agent.send).toHaveBeenCalledWith(expect.stringContaining("The booking covers the first"),
+    undefined, "coedit", expect.anything());
 });

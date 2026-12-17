@@ -945,6 +945,31 @@ function objectArgs(args: unknown): Record<string, unknown> {
   return args as Record<string, unknown>;
 }
 
+function documentSnapshot(editor: Editor, range: ReturnType<typeof attachedRange>) {
+  let selection = "none";
+  if (range && range.from < range.to) {
+    const markdown = serializeSelection(editor, range);
+    selection = markdown.length > SELECTION_PREVIEW_CHARS
+      ? `(first ${SELECTION_PREVIEW_CHARS} of ${markdown.length} characters) ${JSON.stringify(markdown.slice(0, SELECTION_PREVIEW_CHARS))}`
+      : JSON.stringify(markdown);
+  }
+  return `Note: ${editor.storage.scratchDocument.title}\nSelection: ${selection}\n---\n${serializeDocument(editor)}`;
+}
+
+/** Capture small drafts at Send, before drawing the outgoing message. Long
+ * documents and editors without Markdown use the usual native read path. */
+export function quickReplySnapshot(editor: Editor, binding: RunBinding) {
+  const doc = editor.storage.scratchDocument;
+  if (editor.isDestroyed || doc.session !== binding.documentSession || doc.noteId !== binding.noteId ||
+      !editor.storage.markdown?.manager || editor.state.doc.content.size > 16_000) return;
+  try {
+    const snapshot = documentSnapshot(editor, attachedRange(editor));
+    if (snapshot.length <= 32_000) return snapshot;
+  } catch {
+    // The editor may be switching modes. A live read can still succeed.
+  }
+}
+
 export async function executeDocumentTool(
   editor: Editor | null,
   binding: RunBinding,
@@ -1002,22 +1027,11 @@ export async function executeDocumentTool(
       return { ok: true, output: "Worker cursor placed." };
     }
     if (name === "read_document") {
-      let selection = "none";
       const range = attachedRange(editor);
-      if (range && range.from < range.to) {
-        const markdown = serializeSelection(editor, range);
-        selection =
-          markdown.length > SELECTION_PREVIEW_CHARS
-            ? `(first ${SELECTION_PREVIEW_CHARS} of ${markdown.length} characters) ${JSON.stringify(markdown.slice(0, SELECTION_PREVIEW_CHARS))}`
-            : JSON.stringify(markdown);
-      }
       // Reading the whole note isn't work at its start: moving the caret there
       // would pull a following view away from where the agent will write.
       if (range && range.from < range.to) setAgentPresence(editor, range);
-      return {
-        ok: true,
-        output: `Note: ${editor.storage.scratchDocument.title}\nSelection: ${selection}\n---\n${serializeDocument(editor)}`,
-      };
+      return { ok: true, output: documentSnapshot(editor, range) };
     }
     if (name === "edit_document") {
       if (!Array.isArray(input.edits))

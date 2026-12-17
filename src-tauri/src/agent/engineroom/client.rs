@@ -133,7 +133,7 @@ impl GatewayError {
             Self::Network(message) | Self::Stream(message) => (AgentErrorKind::Other, message),
             Self::Unreadable => (AgentErrorKind::Other, "The server's reply couldn't be read.".into()),
             Self::Empty => (AgentErrorKind::Other, "The model sent back an empty reply.".into()),
-            Self::OutOfTokens => (AgentErrorKind::Other, "The model ran out of tokens before it replied.".into()),
+            Self::OutOfTokens => (AgentErrorKind::Other, "The model reached its output limit before finishing the reply.".into()),
             Self::Cancelled => (AgentErrorKind::Other, CANCELLED.into()),
         };
         AgentError { kind, message }
@@ -154,8 +154,11 @@ async fn settle<T>(app: &tauri::AppHandle, credentials: &Credentials, result: Re
 
 fn finished(text: &str, finish_reason: Option<&str>) -> Result<String, GatewayError> {
     let text = text.trim();
+    if finish_reason == Some("length") {
+        return Err(GatewayError::OutOfTokens);
+    }
     if text.is_empty() {
-        return Err(if finish_reason == Some("length") { GatewayError::OutOfTokens } else { GatewayError::Empty });
+        return Err(GatewayError::Empty);
     }
     Ok(text.to_owned())
 }
@@ -511,6 +514,17 @@ pub async fn web_search_with(app: &tauri::AppHandle, credentials: &Credentials, 
 
 static REPLY_ACTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""action"\s*:\s*"reply""#).expect("valid regex"));
 static MESSAGE_OPENING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""message"\s*:\s*""#).expect("valid regex"));
+static QUICK_OPENING: LazyLock<Regex> = LazyLock::new(||
+    Regex::new(r#"^\s*\{\s*(?:"action"\s*:\s*"reply"\s*,\s*)?"message"\s*:\s*""#).expect("valid regex")
+);
+
+/// Accept either top-level reply shape allowed by quick_action. Never look
+/// inside another action for a string to display.
+pub(super) fn quick_message(partial_json: &str) -> Option<String> {
+    let opening = QUICK_OPENING.find(partial_json)?;
+    let text = decoded_prefix(&partial_json[opening.end()..]);
+    (!text.is_empty()).then_some(text)
+}
 
 /// The message of a reply action still arriving as JSON, decoded as far as it
 /// has come. `None` until the object says it's a reply, and for any other
@@ -604,6 +618,18 @@ mod tests {
     }
 
     #[test]
+    fn quick_format_can_show_the_first_word_before_the_object_closes() {
+        let prefix = r#"{"message":"No"#;
+        assert_eq!(quick_message(prefix).as_deref(), Some("No"));
+        assert_eq!(extract_reply_message(prefix), None);
+        assert_eq!(quick_message(r#"{"action":"reply", "message":"No"#).as_deref(), Some("No"));
+        assert_eq!(quick_message(r#" {"message" : "No, \"every team\" \u00"#).as_deref(), Some("No, \"every team\" "));
+        assert_eq!(quick_message(r#"{"message":""#), None);
+        assert_eq!(quick_message(r#"{"action":"read_document","message":"Loading"}"#), None);
+        assert_eq!(quick_message(r#"{"edit":{"message":"Changed"}}"#), None);
+    }
+
+    #[test]
     fn reply_messages_stream_decoded_while_other_actions_stay_hidden() {
         assert_eq!(extract_reply_message(r#"{"action":"reply","mess"#), None);
         assert_eq!(extract_reply_message(r#"{"action":"reply","message":"Hel"#).as_deref(), Some("Hel"));
@@ -647,6 +673,7 @@ mod tests {
         let mut streamed = Streamed::default();
         assert_eq!(streamed.apply(r#"{"error":"Model overloaded"}"#), Err(GatewayError::Stream("Model overloaded".into())));
         assert_eq!(finished("  ", Some("length")), Err(GatewayError::OutOfTokens));
+        assert_eq!(finished(r#"{"message":"The pilot included"#, Some("length")), Err(GatewayError::OutOfTokens));
         assert_eq!(finished("", None), Err(GatewayError::Empty));
         assert_eq!(finished(" Hi \n", Some("stop")).unwrap(), "Hi");
     }

@@ -33,6 +33,11 @@ const EMAIL_CACHE_TTL: Duration = Duration::from_secs(300);
 static LOGIN_CANCEL: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 pub(super) static ACCOUNT_CHANGED: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 
+pub(super) async fn can_prepare_reply(app: &tauri::AppHandle) -> bool {
+    let Some((email, _)) = CACHED_EMAIL.lock().await.clone() else { return false };
+    account(app, email).await.is_ok_and(|account| account.plan_notice_seen)
+}
+
 fn changed(sender: &watch::Sender<u64>) { sender.send_modify(|generation| *generation = generation.wrapping_add(1)); }
 
 pub(super) async fn invalidate_cache() {
@@ -84,11 +89,11 @@ pub(super) async fn account(app: &tauri::AppHandle, email: String) -> Result<Cha
     Ok(ChatGptAccount { email, plan_usage: true, plan_notice_seen })
 }
 
-pub async fn status(app: &tauri::AppHandle) -> AgentStatus {
+pub async fn status(app: &tauri::AppHandle, refresh: bool) -> AgentStatus {
     let result = async {
         let _guard = AUTH_LOCK.lock().await;
         let mut server = Server::start(app).await?;
-        match read_unlocked(&mut server, true).await? {
+        match read_unlocked(&mut server, refresh).await? {
             Some(email) => {
                 *CACHED_EMAIL.lock().await = Some((email.clone(), Instant::now()));
                 Ok(Some(account(app, email).await?))

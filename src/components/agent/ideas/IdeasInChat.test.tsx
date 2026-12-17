@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -8,17 +8,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChanges, ScratchDocument } from "../../editor/AgentChanges";
 import { serializeDocument } from "../../../lib/agent/documentTools";
 import type { IdeaEntry } from "../../../lib/agent/ideas/sources";
-import { Ideas } from "./Ideas";
+import type { Artifact, Source } from "../../../lib/agent/ideas/types";
+import { ChatSources, useReportDraft } from "./ChatSources";
+import { ReportPanel } from "./ReportPanel";
+import { useChatResearch } from "./useChatResearch";
 
 const check = { text: JSON.stringify({ checks: [{ id: "C1", covered: true,
   citations: [{ id: "C1.1", verdict: "supports", reason: "The source states this directly." }] }] }),
   sources: [], failures: [] };
 const state = vi.hoisted(() => ({
+  model: "writer", models: [{ id: "writer", label: "Writing model" }], status: { status: "ready" }, webAccess: false,
+  conversation: { items: [] as { type: string; researchId: string }[], runId: null },
+  setResearchActive: vi.fn(), prepareCompanionMessage: vi.fn(), recordResearch: vi.fn(),
   investigate: vi.fn(), invoke: vi.fn(), getWorkspaceProfile: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: state.invoke }));
 vi.mock("../../../context/AgentContext", () => ({ useAgent: () => state }));
-vi.mock("../../../services/agent", () => ({ getWorkspaceProfile: state.getWorkspaceProfile, errorMessage: String }));
+vi.mock("../../../services/agent", async original => ({
+  ...await original<typeof import("../../../services/agent")>(), getWorkspaceProfile: state.getWorkspaceProfile,
+}));
 vi.mock("../AgentMarkdown", () => ({ MarkdownPreview: ({ text }: { text: string }) => <p>{text}</p> }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -32,7 +40,7 @@ const close = vi.fn();
 const handoff = vi.fn();
 const original = "Will ownership reduce review time?";
 const quote = "The median was 18 minutes. A & B [team] *flag*.";
-const source = { id: "baseline", kind: "note", origin: "metrics", title: "Review time", capturedAt: "today", text: quote };
+const source: Source = { id: "baseline", kind: "note", origin: "metrics", title: "Review time", capturedAt: "today", text: quote };
 const button = (label: string) => [...container.querySelectorAll("button")].find(b => b.textContent === label);
 const click = async (label: string) => {
   await vi.waitFor(() => expect(button(label)?.disabled, container.textContent ?? "").toBe(false));
@@ -56,6 +64,7 @@ it("keeps a local check out of the provider, library, editor and saved Ideas", a
     if (command === "evidence_check") return ["unknown"];
     return [];
   });
+  await mount();
   await click("Local check");
   expect(button("Develop")).toBeUndefined();
   fillLocal("claim", "The review happened.");
@@ -67,9 +76,9 @@ it("keeps a local check out of the provider, library, editor and saved Ideas", a
   });
   fillLocal("passage", "The request was withdrawn.");
   expect(container.textContent).not.toContain("Not established");
-  await click("‹ Ideas");
+  await click("‹ Sources");
   expect(container.textContent).not.toContain("The review happened.");
-  expect(container.querySelector<HTMLTextAreaElement>("#idea-input")?.value).toBe(original);
+  expect(container.querySelector('[aria-label="Sources and report options"]')).toBeTruthy();
   expect(state.investigate).not.toHaveBeenCalled();
   expect(JSON.stringify(entries)).toBe(saved);
   expect(serializeDocument(editor)).toBe(original);
@@ -84,6 +93,7 @@ it("discards a late local verdict after an edit and never retries on the selecte
     if (command === "evidence_check") return new Promise<string[]>(resolve => { finish = resolve; });
     return [];
   });
+  await mount();
   await click("Local check");
   fillLocal("passage", "The auditor reviewed the sample.");
   act(() => button("Check locally")!.click());
@@ -95,11 +105,28 @@ it("discards a late local verdict after an edit and never retries on the selecte
   expect(container.textContent).toContain("Evidence model unavailable");
   expect(state.investigate).not.toHaveBeenCalled();
 });
-async function mount() {
+let chat: ReturnType<typeof useChatResearch>;
+let options: ReturnType<typeof useReportDraft>;
+function IdeasInChat({ id }: { id?: string }) {
+  const [open, setOpen] = useState(id);
+  const doc = { editor, noteId: "pilot", profile, folder: "/work" };
+  chat = useChatResearch(doc, setOpen);
+  options = useReportDraft(doc);
+  return open ? <ReportPanel doc={doc} chat={chat} visible initialId={open} onClose={close}
+    compose={(next, text) => { if (text) handoff(text); options.setOptions(next); setOpen(undefined); }} />
+    : <ChatSources doc={doc} draft={{ ...options, menu: "sources" }} question={original} references={0}
+      selection={false} disabled={chat.busy} onHistory={vi.fn()} />;
+}
+async function mount(id?: string) {
+  await act(async () => { root.render(<IdeasInChat key={id || "sources"} id={id} />); });
+}
+async function ask(question: string, parent?: IdeaEntry, artifact?: Artifact, picked?: Source[]) {
   await act(async () => {
-    root.render(<Ideas editor={editor} noteId="pilot" profile={profile} folder="/work"
-      captureFirst={false} onClose={close} onHandoff={handoff} blocked={null} />);
+    expect(await chat.submit(question, [], { parent, artifact, picked })).toBe("completed");
   });
+  const latest = entries[entries.length - 1];
+  expect(state.recordResearch).toHaveBeenLastCalledWith("pilot", question, expect.any(String), latest.id);
+  await mount(latest.id);
 }
 
 beforeEach(async () => {
@@ -124,10 +151,10 @@ beforeEach(async () => {
     text: JSON.stringify({ title: "Decision", markdown: "## Pilot\n\nMeasure review time.",
       map: { nodes: ["Pilot", "Timing"], edges: [{ from: 0, to: 1 }] },
       claims: [{ text: "The median was 18 minutes.", status: "supported", reason: "Recorded at intake.", citations: [{ quote }] }] }),
-    sources: [source], failures: [],
+    sources: [], failures: [],
   }).mockResolvedValueOnce({ text: '{"revisions":[]}', sources: [], failures: [] }).mockResolvedValue(check);
   await mount();
-  await click("Develop");
+  await ask("Develop this idea. " + original, undefined, "design", [source]);
 });
 
 afterEach(() => {
@@ -142,9 +169,9 @@ it("persists the draft separately, then inserts the design, map and quotes as on
   expect(entries[0].report.claims[0].citations[0].review?.verdict).toBe("supports");
   expect(serializeDocument(editor)).toBe(original);
   await act(async () => root.render(null));
-  await mount();
-  await click("Insert into note");
-  expect(close, container.textContent ?? "").toHaveBeenCalledOnce();
+  await mount(entries[0].id);
+  await click("Insert full report");
+  expect(container.textContent).toContain("Added to the draft");
   const inserted = serializeDocument(editor);
   expect(inserted).toContain(original);
   expect(inserted).toContain("Measure review time.");
@@ -167,7 +194,7 @@ it("withholds a supported claim in the saved review when the local check disagre
     text: JSON.stringify({ markdown: "Compare the median.", claims: entries[0].report.claims }),
     sources: [], failures: [],
   });
-  await click("Verify");
+  await ask("Verify this idea.", entries[0]);
   expect(state.invoke).toHaveBeenCalledWith("evidence_check", {
     token: profile.token, pairs: [{ claim: "The median was 18 minutes.", passage: quote }],
   });
@@ -179,28 +206,23 @@ it("withholds a supported claim in the saved review when the local check disagre
 
 it("rechecks a passage that changed after the preview, just before inserting", async () => {
   passage = "The median was 24 minutes.";
-  await click("Insert into note");
+  await click("Insert full report");
   expect(serializeDocument(editor)).toBe(original);
-  expect(container.textContent).toContain("Changed or missing");
-  expect(button("Insert into note")).toBeUndefined();
+  expect(container.textContent).toContain("A source changed");
+  expect(button("Insert full report")).toBeUndefined();
   expect(close).not.toHaveBeenCalled();
 });
 
 it("rejects a new workspace even when the other note has identical text", async () => {
   state.getWorkspaceProfile.mockResolvedValueOnce({ ...profile, token: "two" });
-  await click("Insert into note");
+  await click("Insert full report");
   expect(serializeDocument(editor)).toBe(original);
-  expect(container.textContent).toContain("The workspace changed");
+  expect(container.textContent).toContain("workspace or document changed");
 });
 
 it("drafts an experiment handoff without executing anything or including the private source list", async () => {
-  const format = container.querySelector<HTMLSelectElement>('[aria-label="Document type"]')!;
-  act(() => {
-    format.value = "experiment";
-    format.dispatchEvent(new Event("change", { bubbles: true }));
-  });
   state.investigate.mockResolvedValueOnce({ text: '{"markdown":"Compare randomized samples."}', sources: [], failures: [] });
-  await click("Explore");
+  await ask("Explore this idea.", entries[0], "experiment");
   await click("Draft experiment handoff in chat");
   expect(handoff).toHaveBeenCalledOnce();
   expect(handoff.mock.calls[0][0]).toContain("Compare randomized samples.");
@@ -211,15 +233,10 @@ it("drafts an experiment handoff without executing anything or including the pri
 
 it("brings the original design and the review question to the answer turn", async () => {
   state.investigate.mockResolvedValueOnce({ text: '{"question":"How will you account for selection bias?"}', sources: [], failures: [] });
-  await click("Defend");
+  await ask("Defend this idea.", entries[0]);
   expect(entries[1].parentId).toBe(entries[0].id);
-  const field = container.querySelector<HTMLTextAreaElement>('[aria-label="Direction or answer"]')!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Randomize reports.");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
   state.investigate.mockResolvedValueOnce({ text: '{"markdown":"Measure both cohorts."}', sources: [], failures: [] });
-  await click("Answer");
+  await ask("Randomize reports.", entries[1]);
   const prompt = state.investigate.mock.calls.find(call => call[0].includes("Evaluate the user"))![0];
   expect(prompt).toContain("Measure review time.");
   expect(prompt).toContain("How will you account for selection bias?");
@@ -242,8 +259,8 @@ it("previews a relevant passage deep in a page and keeps its link through a revi
   entries = [];
   await act(async () => root.render(null));
   await mount();
-  await act(async () => { button("+ Sources (1)")!.click(); });
-  await act(async () => { container.querySelector("summary")!.click(); });
+  await click("Library");
+  await act(async () => { container.querySelector<HTMLElement>(".research-option summary")!.click(); });
   await vi.waitFor(() => expect(container.textContent).toContain(rule));
   state.investigate.mockImplementationOnce(async prompt => {
     const input = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
@@ -253,14 +270,16 @@ it("previews a relevant passage deep in a page and keeps its link through a revi
     ] }), sources: [], failures: [] };
   }).mockResolvedValueOnce(check).mockResolvedValueOnce(check)
     .mockResolvedValueOnce({ text: '{"markdown":"Count the wait.","claims":[]}', sources: [], failures: [] });
-  await click("Explore");
+  await act(async () => container.querySelector<HTMLButtonElement>(".research-option button")!.click());
+  expect(options.options.picked).toEqual([page]);
+  await ask("Explore this idea. " + original, undefined, "design", options.options.picked);
   const reviews = state.investigate.mock.calls.slice(-2);
   expect(reviews.every(call => call[3] && call[0].includes(rule))).toBe(true);
   expect(reviews[0][0]).not.toContain("Unrelated opening.");
   expect(reviews[1][0]).toContain("Unrelated opening.");
-  await click("Revisit");
+  await ask("Revisit this idea.", entries[0]);
   expect(entries[1].report.claims[0].citations).toMatchObject([{ sourceId: page.id, quote: rule, review: { verdict: "supports" } }]);
-  await click("Insert into note");
+  await click("Insert full report");
   expect(editor.getText()).toContain(rule);
   expect(serializeDocument(editor)).toContain(page.origin);
 });
@@ -272,8 +291,8 @@ it("flags local changes on a watch without sending another model request", async
     act(() => watch.click());
     passage = "Later results changed the recommendation.";
     await act(async () => { await vi.advanceTimersByTimeAsync(300_300); });
-    expect(container.textContent).toContain("Changed or missing");
-    expect(button("Insert into note")).toBeUndefined();
+    expect(container.textContent).toContain("A source changed");
+    expect(button("Insert full report")).toBeUndefined();
     expect(state.investigate).toHaveBeenCalledTimes(3);
     act(() => watch.click());
   } finally {

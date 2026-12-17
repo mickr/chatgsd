@@ -9,7 +9,6 @@ pub mod conversations;
 pub mod engineroom;
 pub mod evidence;
 pub mod events;
-pub mod expression;
 pub mod hypotheses;
 pub mod lens;
 pub mod lens_feedback;
@@ -56,6 +55,9 @@ pub struct RunContext {
     pub note_id: String,
     pub note_title: String,
     pub selection: Option<String>,
+    /// A saved chat answer. Only the live draft may be read, even in an
+    /// otherwise auto-approved editing conversation.
+    pub quick_reply: bool,
     /// Ephemeral turn with no chat history, native shell, or document edits.
     pub read_only: bool,
     /// User-initiated investigation with scoped source reads and a JSON reply.
@@ -107,6 +109,45 @@ pub(super) fn provider_for(model: Option<&str>) -> Provider {
         Provider::Antigravity
     } else {
         Provider::Codex
+    }
+}
+
+/// Opt-in native timings. Never print prompts, identifiers or model output.
+struct ChatTiming {
+    start: Option<std::time::Instant>,
+    sent: Option<std::time::Instant>,
+    first_delta: Option<std::time::Instant>,
+    prepared: bool,
+    continued: bool,
+}
+
+impl ChatTiming {
+    fn new(ctx: &RunContext) -> Self {
+        let enabled = cfg!(debug_assertions) && !ctx.read_only && std::env::var_os("CHATGSD_CHAT_TIMING").is_some();
+        Self { start: enabled.then(std::time::Instant::now), sent: None, first_delta: None, prepared: false, continued: false }
+    }
+
+    fn dispatch(&mut self) {
+        if self.start.is_some() && self.sent.is_none() {
+            self.sent = Some(std::time::Instant::now());
+        }
+    }
+
+    fn delta(&mut self) {
+        if self.start.is_some() && self.first_delta.is_none() {
+            self.first_delta = Some(std::time::Instant::now());
+        }
+    }
+
+    fn answer(&mut self, ctx: &RunContext, text: &str) {
+        let (Some(start), Some(sent)) = (self.start, self.sent) else { return };
+        if text.trim().is_empty() { return; }
+        let first = std::time::Instant::now();
+        let provider = provider_for(ctx.model.as_deref());
+        eprintln!("[chat:{provider:?}] quick={} prepared={} setup_ms={} prompt_to_delta_ms={} prompt_to_text_ms={} continued={} model={:?}",
+            ctx.quick_reply, self.prepared, (sent - start).as_millis(), (self.first_delta.unwrap_or(first) - sent).as_millis(),
+            (first - sent).as_millis(), self.continued, ctx.model.as_deref().unwrap_or("default"));
+        self.start = None;
     }
 }
 
@@ -198,6 +239,10 @@ pub struct StartRunRequest {
     session_id: Option<String>,
     prompt: String,
     #[serde(default)]
+    quick_reply: bool,
+    quick_draft: Option<String>,
+    previous_reply_run_id: Option<String>,
+    #[serde(default)]
     read_only: bool,
     #[serde(default)]
     investigation: bool,
@@ -222,7 +267,7 @@ pub struct StartRunRequest {
     context: RequestContext,
 }
 impl StartRunRequest {
-    fn restrict_investigation(mut self) -> Self {
+    fn restrict_capabilities(mut self) -> Self {
         if self.citation_review {
             self.web_access = false;
         }
@@ -234,13 +279,25 @@ impl StartRunRequest {
             self.context.selection = None;
             self.ui_guide.clear();
         }
-        if self.investigation {
-            self.read_only = true;
+        if self.investigation || self.quick_reply {
             self.permission_mode = PermissionMode::ReadOnly;
-            self.session_id = None;
             self.computer_access = false;
             self.fast_editor_model = None;
             self.skill = None;
+        }
+        if self.investigation {
+            self.read_only = true;
+            self.session_id = None;
+        }
+        if self.quick_reply {
+            // A quick reply still belongs in history. Only its tools are restricted.
+            self.web_access = false;
+            self.research_model = None;
+            self.research_brief = None;
+            self.quick_draft = self.quick_draft.filter(|s| s.len() <= 64 * 1024 && s.contains("\n---\n"));
+        } else {
+            self.quick_draft = None;
+            self.previous_reply_run_id = None;
         }
         self
     }
@@ -252,6 +309,8 @@ pub struct StartRunResponse {
 }
 struct Run {
     window_label: String,
+    /// Consumed once for the opening context. Explicit tool calls read live.
+    quick_draft: Option<String>,
     task: tauri::async_runtime::JoinHandle<()>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
     context: RunContext,
@@ -331,8 +390,8 @@ pub(super) async fn request_command_approval(
 }
 
 #[tauri::command]
-pub async fn agent_status(app: tauri::AppHandle) -> AgentStatus {
-    codex::status(&app).await
+pub async fn agent_status(app: tauri::AppHandle, refresh: Option<bool>) -> AgentStatus {
+    codex::status(&app, refresh.unwrap_or(true)).await
 }
 #[tauri::command]
 pub async fn agent_list_models(
@@ -340,20 +399,23 @@ pub async fn agent_list_models(
     include_antigravity: Option<bool>,
     include_engineroom: Option<bool>,
 ) -> Result<Vec<ModelInfo>, String> {
+    // The catalogues are independent. Keep provider order stable even when
+    // the gateway finishes before the local runtimes.
+    let (codex, antigravity, engine_room) = tokio::join!(
+        codex::list_models(&app),
+        async {
+            if include_antigravity.unwrap_or(false) { antigravity::list_models(&app).await }
+            else { Ok(Vec::new()) }
+        },
+        async {
+            if include_engineroom.unwrap_or(false) { engineroom::client::list_models(&app).await }
+            else { Ok(Vec::new()) }
+        },
+    );
     let mut models = Vec::new();
     let mut errors = Vec::new();
-    match codex::list_models(&app).await {
-        Ok(list) => models.extend(list),
-        Err(error) => errors.push(error),
-    }
-    if include_antigravity.unwrap_or(false) {
-        match antigravity::list_models(&app).await {
-            Ok(list) => models.extend(list),
-            Err(error) => errors.push(error),
-        }
-    }
-    if include_engineroom.unwrap_or(false) {
-        match engineroom::client::list_models(&app).await {
+    for catalogue in [codex, antigravity, engine_room] {
+        match catalogue {
             Ok(list) => models.extend(list),
             Err(error) => errors.push(error),
         }
@@ -436,7 +498,7 @@ pub async fn agent_start_run(
     request: StartRunRequest,
     state: State<'_, AgentState>,
 ) -> Result<StartRunResponse, String> {
-    let request = request.restrict_investigation();
+    let request = request.restrict_capabilities();
     if request.prompt.trim().is_empty() {
         return Err("Enter a message first".into());
     }
@@ -455,6 +517,9 @@ pub async fn agent_start_run(
     let effort = request.effort.filter(|e| !e.is_empty());
     let service_tier = request.service_tier.filter(|tier| !tier.is_empty());
     let provider = provider_for(model.as_deref());
+    if request.quick_reply && (provider == Provider::Omlx || request.read_only) {
+        return Err("Quick replies require an interactive chat.".into());
+    }
     if !request.pi_sources.is_empty() && !model.as_deref().is_some_and(|id| id.starts_with(pi::PREFIX)) {
         return Err("These sources are for a Pi worker only.".into());
     }
@@ -478,6 +543,7 @@ pub async fn agent_start_run(
         note_id: request.context.note_id,
         note_title: request.context.note_title,
         selection: request.context.selection,
+        quick_reply: request.quick_reply,
         read_only: request.read_only,
         investigation: request.investigation,
         citation_review: request.citation_review,
@@ -543,6 +609,7 @@ pub async fn agent_start_run(
                         model,
                         effort,
                         service_tier,
+                        previous_reply_run_id: request.previous_reply_run_id,
                     },
                     request.session_id,
                     request.prompt,
@@ -584,11 +651,12 @@ pub async fn agent_start_run(
             run_id.clone(),
             Run {
                 window_label: window.label().to_owned(),
+                quick_draft: request.quick_draft,
                 task,
                 // Local HTTP and Codex stop by abort. Streaming engines use a signal.
                 cancel: matches!(provider, Provider::Antigravity | Provider::EngineRoom).then_some(cancel_tx),
                 context: ctx.clone(),
-                steer: (provider == Provider::Codex).then_some(steer),
+                steer: (provider == Provider::Codex && !ctx.quick_reply).then_some(steer),
             },
         );
     if let Err(error) = scope::check(&app, &ctx) {
@@ -666,14 +734,37 @@ mod tests {
     }
 
     #[test]
+    fn quick_replies_preserve_history_and_selection_but_cannot_enable_actions() {
+        let wire = serde_json::json!({
+            "scopeToken": "bound", "uiGuide": "", "prompt": "Does this sound right?", "sessionId": "saved",
+            "permissionMode": "full_access", "computerAccess": true, "fastEditorModel": "er:default",
+            "webAccess": true, "researchModel": "research", "researchBrief": "custom", "skill": "author",
+            "quickReply": true, "model": "agy:gemini-4-hydrogen",
+            "quickDraft": "Note: One\nSelection: none\n---\nDraft",
+            "context": {"noteId":"one", "noteTitle":"One", "selection":"every team"}
+        });
+        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_capabilities();
+        assert!(run.quick_reply && !run.read_only && !run.investigation);
+        assert_eq!(run.quick_draft.as_deref(), Some("Note: One\nSelection: none\n---\nDraft"));
+        assert_eq!(run.session_id.as_deref(), Some("saved"));
+        assert_eq!(run.context.selection.as_deref(), Some("every team"));
+        assert_eq!(run.permission_mode, PermissionMode::ReadOnly);
+        assert!(!run.web_access && !run.computer_access);
+        assert!(run.research_model.is_none() && run.research_brief.is_none());
+        assert!(run.skill.is_none() && run.fast_editor_model.is_none());
+    }
+
+    #[test]
     fn investigation_cannot_inherit_chat_permissions_or_history() {
         let mut wire = serde_json::json!({
             "scopeToken": "bound", "uiGuide": "", "prompt": "Check this", "sessionId": "saved",
+            "quickDraft": "Note: One\nSelection: none\n---\nDraft", "previousReplyRunId": "earlier",
             "permissionMode": "full_access", "computerAccess": true, "fastEditorModel": "er:default",
             "skill": "author", "context": {"noteId":"one", "noteTitle":"One"}
         });
-        let parse = |wire| serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_investigation();
+        let parse = |wire| serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_capabilities();
         let normal = parse(wire.clone());
+        assert!(normal.quick_draft.is_none() && normal.previous_reply_run_id.is_none());
         assert!(!normal.investigation && !normal.read_only && normal.computer_access);
         assert_eq!(normal.session_id.as_deref(), Some("saved"));
 
@@ -692,7 +783,7 @@ mod tests {
             "researchModel": "someone-else", "researchBrief": "private", "uiGuide": "custom",
             "context": {"noteId":"note", "noteTitle":"Private note", "selection":"unrelated text"}
         });
-        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_investigation();
+        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_capabilities();
         assert!(run.investigation && run.read_only && run.web_access && !run.citation_review);
         assert!(run.session_id.is_none() && run.skill.is_none() && !run.computer_access);
         assert!(run.context.note_title.is_empty() && run.context.selection.is_none());
@@ -707,7 +798,7 @@ mod tests {
             "webAccess": true, "researchModel": "research", "researchBrief": "custom", "skill": "author",
             "citationReview": true, "model": "chosen", "context": {"noteId":"one", "noteTitle":"One", "selection":"private"}
         });
-        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_investigation();
+        let run = serde_json::from_value::<StartRunRequest>(wire).unwrap().restrict_capabilities();
         assert!(run.citation_review && run.investigation && run.read_only);
         assert_eq!(run.permission_mode, PermissionMode::ReadOnly);
         assert!(!run.web_access && !run.computer_access);

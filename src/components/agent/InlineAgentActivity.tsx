@@ -1,15 +1,15 @@
 import type { AgentContextValue, Conversation, TranscriptItem } from "../../context/AgentContext";
 import { displayInstruction } from "../../lib/agent/provenance";
 import { splitReply } from "../../lib/agent/ui/content";
-import type { AgentExpression, WritingFocus } from "../../services/agent";
+import type { WritingFocus } from "../../services/agent";
 
 export { displayInstruction };
 
 /** A writing check describes the passage, never the writer's mood. */
-export const writingFeedback: Record<WritingFocus, { label: string; expression: AgentExpression }> = {
-  evidence: { label: "A claim worth checking", expression: { expression: "concerned", sentiment: -0.4, intensity: 0.6 } },
-  clarity: { label: "A passage worth another look", expression: { expression: "uncertain", sentiment: -0.2, intensity: 0.5 } },
-  development: { label: "An idea to explore", expression: { expression: "curious", sentiment: 0.3, intensity: 0.5 } },
+export const writingFeedback: Record<WritingFocus, { label: string }> = {
+  evidence: { label: "A claim worth checking" },
+  clarity: { label: "A passage worth another look" },
+  development: { label: "An idea to explore" },
 };
 
 export type InlineActivityState = "thinking" | "reading" | "editing" | "researching" | "responding" | "waiting" | "done" | "paused" | "error";
@@ -98,15 +98,6 @@ export function inlineActivity(conversation: Conversation, waiting: boolean, sta
 
 
 /** The face and status line, the same wherever the agent is shown. */
-// Runtime states outrank expressive metadata: a cheerful reply must never read
-// as content through a failure or cancellation.
-export function agentMood(state: InlineActivityState, expression?: AgentExpression): AgentExpression {
-  if (state === "error") return { expression: "concerned", sentiment: -0.6, intensity: 0.7 };
-  if (state === "paused") return { expression: "neutral", sentiment: 0, intensity: 0 };
-  if (state === "waiting") return { expression: "curious", sentiment: 0, intensity: 0.5 };
-  return expression ?? { expression: state === "editing" ? "focused" : "neutral", sentiment: 0, intensity: 0.4 };
-}
-
 export function agentPresence(
   agent: Pick<AgentContextValue, "conversation" | "pendingQuestion" | "writingFocus" | "companionChecking" | "coediting" | "openRequest">,
   sending = false,
@@ -120,5 +111,5 @@ export function agentPresence(
     : feedback ? feedback.label
     : agent.coediting ? (agent.openRequest ? "Coediting with you" : "Writing with you")
     : agent.conversation.cancelled ? "Paused" : "Ready when you are";
-  return { state: activity.state, expression: feedback?.expression ?? agent.conversation.expression, label, feedback };
+  return { state: activity.state, label, feedback };
 }

@@ -275,7 +275,11 @@ fn parse_action(text: &str) -> Result<Action, String> {
     if !body.starts_with('{') {
         return Ok(Action::Reply { message: body.to_owned(), spec: None });
     }
-    let value: Value = serde_json::from_str(body).map_err(|_| UNREADABLE_ACTION.to_owned())?;
+    let value = serde_json::from_str(body).map_err(|_| UNREADABLE_ACTION.to_owned())?;
+    parse_json_action(value)
+}
+
+fn parse_json_action(value: Value) -> Result<Action, String> {
     let message = text_field(&value, "message");
     let query = || text_field(&value, "query").ok_or_else(|| "This action needs a nonempty query.".to_owned());
     match value.get("action").and_then(Value::as_str).unwrap_or_default() {
@@ -331,6 +335,22 @@ fn parse_action(text: &str) -> Result<Action, String> {
     }
 }
 
+/// The gateway requires a JSON object. For a wording question the first
+/// field can contain the answer. There is no edit or offer to dispatch.
+fn quick_action(text: &str) -> Result<Action, String> {
+    let value: Value = serde_json::from_str(unfenced(text)).map_err(|_| UNREADABLE_ACTION.to_owned())?;
+    let fields = value.as_object().ok_or_else(|| UNREADABLE_ACTION.to_owned())?;
+    if fields.len() == 1 && fields.contains_key("message") {
+        let message = text_field(&value, "message").ok_or("A reply needs a message.")?;
+        return Ok(Action::Reply { message, spec: None });
+    }
+    match value.get("action").and_then(Value::as_str) {
+        Some("reply") if value["spec"].is_null() && fields.keys().all(|k| matches!(k.as_str(), "action" | "message" | "spec")) => parse_json_action(value),
+        Some("read_document") if fields.keys().all(|k| matches!(k.as_str(), "action" | "start_line" | "end_line")) => parse_json_action(value),
+        _ => Err("Only a message or a read of the current draft is available.".into()),
+    }
+}
+
 fn protocol(read_only: bool, web_search: bool, scope: &super::scope::WorkspaceProfile) -> String {
     let offer_tool = tools::catalog(false, false, false).into_iter()
         .find(|tool| tool.name == "offer_writing_help" && tools::scope_allows(scope, tool.name));
@@ -345,7 +365,7 @@ fn protocol(read_only: bool, web_search: bool, scope: &super::scope::WorkspacePr
         actions.push(r#"- {"action":"replace_selection","new_text":"…","message":"…"}: replace_selection, for the selection sent with the request."#.into());
     }
     if !offer_schema.is_empty() {
-        actions.push(r#"- {"action":"offer","offer":{…},"message":null}: offer_writing_help, with offer holding its arguments. message is null, or text to show after the offer."#.into());
+        actions.push(r#"- {"action":"offer","offer":{…},"message":null}: offer_writing_help. Include every required field inside offer, even null values and empty arrays. Include no extra keys. Put any reply text in message outside offer."#.into());
     }
     actions.push(r#"- {"action":"read_document","start_line":1,"end_line":200}: read 1-based inclusive lines (up to 400) of the open note when <live_note> is an outline."#.into());
     if !read_only {
@@ -365,6 +385,9 @@ Each action below stands in for the tool it names in the rules above. Any other 
 }
 
 fn system_prompt(ctx: &RunContext, web_search: bool) -> String {
+    if ctx.quick_reply {
+        return format!(r#"{} Give one direct answer and at most one short reason unless asked for more. Quote only the words at issue. For a line or tone revision return just the new wording, with no introduction or follow-up. Return one JSON object {{"message":"your answer"}}. Only if the draft is incomplete, request missing lines with {{"action":"read_document","start_line":1,"end_line":100}}. No other actions are available."#, prompt::QUICK_REPLY_GUIDE);
+    }
     let rules = prompt::instructions(ctx, &[], false)
         .replace(READ_FIRST, LIVE_NOTE_SUPPLIED)
         .replace(CHECK_IN_READ_FIRST, CHECK_IN_LIVE_NOTE);
@@ -420,25 +443,38 @@ async fn replayed_history(
 async fn stream_turn(
     app: &tauri::AppHandle,
     credentials: &auth::Credentials,
-    run_id: &str,
-    model: Option<&str>,
+    ctx: &RunContext,
+    timing: &mut super::ChatTiming,
     system: &str,
     turns: &[Turn],
     cancel: &mut oneshot::Receiver<()>,
 ) -> Result<Option<(String, String)>, AgentError> {
     let mut shown = String::new();
+    timing.dispatch();
     let result = client::complete_streaming_with(
         app,
         credentials,
-        model,
+        ctx.model.as_deref(),
         system,
         turns,
         |partial| {
-            let Some(message) = client::extract_reply_message(partial) else { return };
+            timing.delta();
+            let message = if ctx.quick_reply {
+                client::quick_message(partial)
+            } else {
+                client::extract_reply_message(partial)
+            };
+            let Some(message) = message else { return };
             let Some(rest) = message.strip_prefix(shown.as_str()).filter(|rest| !rest.is_empty()).map(str::to_owned) else {
                 return;
             };
-            events::emit(app, run_id, AgentEvent::TextDelta { text: rest });
+            timing.answer(ctx, &rest);
+            let event = if ctx.read_only {
+                AgentEvent::TextDelta { text: rest }
+            } else {
+                AgentEvent::ReplyText { message_id: ctx.run_id.clone(), text: rest, complete: false }
+            };
+            events::emit(app, &ctx.run_id, event);
             shown = message;
         },
         Some(cancel),
@@ -623,6 +659,7 @@ pub async fn run(
     user_prompt: String,
     mut cancel: oneshot::Receiver<()>,
 ) -> RunResult {
+    let mut timing = super::ChatTiming::new(&ctx);
     let credentials = auth::credentials(&app).await?;
     super::scope::check(&app, &ctx).map_err(other)?;
     if ctx.investigation {
@@ -682,14 +719,16 @@ pub async fn run(
     let mut retried = false;
     for _ in 0..MAX_STEPS {
         super::scope::check(&app, &ctx).map_err(other)?;
-        let Some((raw, shown)) = stream_turn(&app, &credentials, &ctx.run_id, model, &system, &turns, &mut cancel).await? else {
+        let Some((raw, shown)) = stream_turn(&app, &credentials, &ctx, &mut timing, &system, &turns, &mut cancel).await? else {
             return Ok(());
         };
         super::scope::check(&app, &ctx).map_err(other)?;
-        let action = match parse_action(&raw) {
+        let parsed = if ctx.quick_reply { quick_action(&raw) } else { parse_action(&raw) };
+        let action = match parsed {
             Ok(action) => action,
-            // What already streamed is the answer; asking again would show it twice.
-            Err(_) if !shown.is_empty() => return Ok(()),
+            // Preserve the partial reply and let the writer choose Continue.
+            // Retrying a visible preview would duplicate it.
+            Err(_) if !shown.is_empty() => return Err(other("Engine Room stopped before finishing its reply.")),
             Err(problem) => {
                 turns.push(Turn::assistant(raw));
                 turns.push(Turn::user(format!("{problem} Answer with exactly one JSON object as described.")));
@@ -698,7 +737,14 @@ pub async fn run(
         };
         let action = match action {
             Action::Reply { message, spec } => {
-                say(&app, &ctx.run_id, &reply_remainder(&shown, &message, spec.as_ref()));
+                timing.answer(&ctx, &message);
+                if ctx.read_only {
+                    say(&app, &ctx.run_id, &reply_remainder(&shown, &message, spec.as_ref()));
+                } else {
+                    events::emit(&app, &ctx.run_id, AgentEvent::ReplyText {
+                        message_id: ctx.run_id.clone(), text: reply_remainder("", &message, spec.as_ref()), complete: true,
+                    });
+                }
                 return Ok(());
             }
             Action::Lookup(lookup) => {
@@ -732,6 +778,7 @@ pub async fn run(
         let Some((tool, input, message)) = applying(action) else { continue };
         let output = call_tool(&app, &ctx, tool, input).await;
         if output.ok {
+            timing.answer(&ctx, message.as_deref().unwrap_or_default());
             say(&app, &ctx.run_id, message.as_deref().unwrap_or_default());
             return Ok(());
         }
@@ -1113,6 +1160,19 @@ mod tests {
     }
 
     #[test]
+    fn the_gateway_does_not_fill_in_missing_fields_to_make_an_offer_pass_validation() {
+        let raw = r#"{"action":"offer","offer":{"kind":"rewrite","quote":"ten","explanation":"Spell out the number","replacement":"ten days"}}"#;
+        let (_, fields, _) = applying(parse_action(raw).unwrap()).unwrap();
+        assert_eq!(fields, serde_json::from_str::<Value>(raw).unwrap()["offer"]);
+        let malformed = r#"{"action":"offer","offer":{"kind":"question","question":"Which group?","trace":"bad","sources":42,"extra":true}}"#;
+        let (_, fields, _) = applying(parse_action(malformed).unwrap()).unwrap();
+        assert_eq!(fields["trace"], "bad");
+        assert_eq!(fields["sources"], 42);
+        assert_eq!(fields["extra"], true);
+        assert!(parse_action(r#"{"action":"offer","offer":{"kind":"evidence","quote":"ten"}}"#).is_err());
+    }
+
+    #[test]
     fn search_snippets_cannot_be_offered_as_opened_evidence() {
         assert!(parse_action(r#"{"action":"offer","offer":{"kind":"evidence","sources":[{"url":"https://example.com/"}]}}"#).is_err());
         assert!(parse_action(r#"{"action":"offer","kind":"evidence","quote":"Claim","sources":[],"trace":[{"quote":"Claim","role":"tensions","source":null}]}"#).is_ok());
@@ -1134,6 +1194,33 @@ mod tests {
         assert_eq!(reply_remainder("", "Hi", Some(&json!({"root":"r"}))), "Hi\n\n```spec\n{\n  \"root\": \"r\"\n}\n```");
         assert_eq!(reply_remainder("Hello", "Hello", None), "");
         assert_eq!(reply_remainder("Draft", "Final", None), "\n\nFinal");
+    }
+
+    #[test]
+    fn quick_questions_use_the_short_json_format_and_cannot_apply_an_action() {
+        let ctx = RunContext { quick_reply: true, ui_guide: "unused catalogue".into(), ..Default::default() };
+        let system = system_prompt(&ctx, true);
+        assert!(system.contains(r#"{"message":"your answer"}"#));
+        for excluded in ["unused catalogue", "edit_document", "offer_writing_help", "web_search"] {
+            assert!(!system.contains(excluded));
+        }
+        let reply = Action::Reply { message: "Design only.".into(), spec: None };
+        assert_eq!(quick_action(r#"{"message":"Design only."}"#).unwrap(), reply);
+        assert_eq!(quick_action(r#"{"action":"reply","message":"Design only."}"#).unwrap(), reply);
+        assert!(matches!(quick_action(r#"{"action":"read_document"}"#), Ok(Action::Lookup(Lookup::ReadDocument { .. }))));
+        for invalid in [
+            r#""A quoted reply""#, "null", "[]", "true", "plain text",
+            r#"{"message":""}"#, r#"{"message":"No","edits":[]}"#,
+            r#"{"action":"reply","message":"Yes","edits":[]}"#,
+            r#"{"action":"read_document","message":"Already changed."}"#,
+            r#"{"action":"reply","message":"Hi","spec":{}}"#,
+            r#"{"action":"edit","find":"every","replacement":"one"}"#,
+            r#"{"action":"replace_selection","new_text":"Design"}"#,
+            r#"{"action":"web_search","query":"who"}"#,
+            r#"{"action":"search_notes","query":"pilot"}"#,
+        ] {
+            assert!(quick_action(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]
@@ -1180,6 +1267,7 @@ mod tests {
             note_id: "n1".into(),
             note_title: "Draft".into(),
             selection: Some("selected snippet".into()),
+            quick_reply: false,
             read_only: false,
             investigation: false,
             citation_review: false,
@@ -1237,6 +1325,7 @@ mod tests {
             note_id: "n1".into(),
             note_title: "Long Doc".into(),
             selection: None,
+            quick_reply: false,
             read_only: false,
             investigation: false,
             citation_review: false,
@@ -1307,6 +1396,7 @@ mod tests {
             note_id: "n1".into(),
             note_title: "Meeting Summary".into(),
             selection: None,
+            quick_reply: false,
             read_only: false,
             investigation: false,
             citation_review: false,

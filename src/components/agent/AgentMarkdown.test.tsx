@@ -106,6 +106,12 @@ function clickLink(label: string) {
 }
 
 describe("AgentMarkdown link handling", () => {
+  it.each([{ streaming: true }, { stopped: true }])("blocks links in an unfinished reply %o", flags => {
+    act(() => root.render(<AgentMarkdown {...flags} text="[link](https://example.org)" />));
+    clickLink("link");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("opens relative, absolute, file://, and project: markdown links in ChatGSD", () => {
     renderReply(
       [

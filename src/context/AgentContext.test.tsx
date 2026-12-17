@@ -30,6 +30,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../services/agent", async (importOriginal) => ({
   ...(await importOriginal<typeof agent>()),
   getStatus: vi.fn(),
+  prepareReply: vi.fn().mockResolvedValue(undefined),
+  getAntigravityStatus: vi.fn(),
   getWorkspaceProfile: vi.fn(),
   onWorkspaceChanged: vi.fn().mockResolvedValue(() => {}),
   getEngineRoomStatus: vi.fn(),
@@ -88,6 +90,7 @@ vi.mock("../lib/agent/documentTools", () => ({
     focusRangeId: null,
   }),
   releaseRunBinding: vi.fn(),
+  quickReplySnapshot: vi.fn(() => "Note: Trip plan\nSelection: none\n---\nTrip plan"),
   executeDocumentTool: vi.fn(),
 }));
 
@@ -216,6 +219,38 @@ it("drops the old conversation and callbacks when another root has the same note
   act(() => oldHandler?.({ runId: "run-1", event: { type: "text_delta", text: "private" } }));
   expect(await oldSend("stale")).toBe(false);
   expect(current.conversation.items).toEqual([]);
+});
+
+it("finishes a report only after the external turn is durable for the next edit", async () => {
+  await openPanel();
+  let release!: () => void;
+  vi.mocked(agent.saveConversation).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  let finished = false;
+  let save!: Promise<void>;
+  await act(async () => {
+    save = current.recordResearch("trip", "Check the pilot", "Design took five days. [1]", "report-1")
+      .then(() => { finished = true; });
+  });
+  expect(agent.beginConversation).toHaveBeenCalledWith("trip", "Check the pilot", "default");
+  expect(agent.saveConversation).toHaveBeenCalledWith("session-traced",
+    expect.arrayContaining([expect.objectContaining({ text: "Design took five days. [1]", researchId: "report-1" })]),
+    { noteId: "trip", scopeToken: "default" });
+  expect(finished).toBe(false);
+  await act(async () => { release(); await save; });
+  expect(finished).toBe(true);
+  await act(async () => { await current.send("Add that finding to the first paragraph."); });
+  expect(agent.startRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "session-traced", readOnly: false }));
+});
+
+it("retries a failed report write into its original conversation without duplicating the turn", async () => {
+  await openPanel();
+  vi.mocked(agent.saveConversation).mockRejectedValueOnce(new Error("Disk full"));
+  const record = () => current.recordResearch("trip", "Check the pilot", "Five days.", "report-1");
+  await act(async () => { await expect(record()).rejects.toThrow("Disk full"); });
+  expect(current.conversation.items).toHaveLength(0);
+  await act(async () => { await record(); });
+  expect(agent.beginConversation).toHaveBeenCalledTimes(1);
+  expect(current.conversation.items).toHaveLength(2);
 });
 
 it("keeps the investigation outside chat, denies edits and releases the note for the next pass", async () => {
@@ -608,6 +643,202 @@ it("forgets a saved item by revision without editing", async () => {
 });
 
 describe("AgentProvider model list", () => {
+  it("dispatches in the send event once the listeners are registered", async () => {
+    await openPanel();
+    await act(async () => {
+      const sent = current.send("Is this accurate?", true, "coedit", { quickReply: true, plainReply: true });
+      expect(agent.startRun).toHaveBeenCalledOnce();
+      expect(await sent).toBe(true);
+    });
+  });
+
+  it("waits for both listeners before dispatching the first request", async () => {
+    let finish!: (unlisten: () => void) => void;
+    vi.mocked(agent.onToolRequest).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const ref = { current: editor };
+    await act(async () => { root.render(<AgentProvider editorRef={ref} editor={editor}><Probe /></AgentProvider>); });
+    act(() => current.toggle());
+    await settle();
+    await act(async () => {
+      const sent = current.send("How does this read?");
+      await Promise.resolve();
+      expect(agent.startRun).not.toHaveBeenCalled();
+      finish(() => {});
+      expect(await sent).toBe(true);
+      expect(agent.startRun).toHaveBeenCalledOnce();
+    });
+  });
+
+  it.each(["same draft", "changed draft", "cancelled", "new conversation", "edit"] as const)(
+    "only continues a completed quick reply on an unchanged draft (%s)", async (scenario) => {
+      await openPanel();
+      const quick = { quickReply: true, plainReply: true };
+      await act(async () => { await current.send("Give me a better line.", true, "coedit", quick); });
+      act(() => {
+        mocks.eventHandler?.({ runId: "run-1", event: { type: "session", sessionId: "pilot" } });
+        mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: "Design took five days." } });
+        if (scenario === "changed draft") editor.commands.insertContent("A new fact.");
+        mocks.eventHandler?.({ runId: "run-1", event: {
+          type: "done", stopReason: scenario === "cancelled" ? "cancelled" : "completed",
+        } });
+      });
+      await settle();
+      if (scenario === "new conversation") act(() => current.newConversation());
+      vi.mocked(agent.startRun).mockResolvedValueOnce({ runId: "run-2" });
+      await act(async () => {
+        if (scenario === "edit") await current.send("Apply that line.");
+        else await current.send("A little less formal.", true, "coedit", quick);
+      });
+      const next = vi.mocked(agent.startRun).mock.lastCall![0];
+      expect(agent.startRun).toHaveBeenCalledTimes(2);
+      expect(next.previousReplyRunId).toBe(scenario === "same draft" ? "run-1" : undefined);
+      if (scenario === "edit") expect(next.quickDraft).toBeUndefined();
+      else expect(next.quickDraft).toContain("Trip plan");
+    },
+  );
+
+  it("prepares only the Codex model for chat, without sending a draft or crossing providers", async () => {
+    vi.mocked(agent.listModels).mockResolvedValue([
+      { id: "gpt-x", label: "GPT X" },
+      { id: "er:luna-fast", label: "Other provider" },
+      { id: "gpt-6-luna", label: "Luna", efforts: ["low", "high"] },
+      { id: "gpt-5.6-luna", label: "Luna 5.6", efforts: ["low", "high"] },
+    ]);
+    expect(agent.prepareReply).not.toHaveBeenCalled();
+    await openPanel();
+    expect(agent.prepareReply).toHaveBeenLastCalledWith("default", "gpt-x");
+    act(() => {
+      current.setModel("gpt-5.6-luna");
+      current.setEffort("high");
+    });
+    await settle();
+    expect(agent.prepareReply).toHaveBeenLastCalledWith("default", "gpt-5.6-luna");
+    expect(agent.startRun).not.toHaveBeenCalled();
+    await act(async () => {
+      await current.send("Does this sound right?", true, "coedit", { route: "fast", quickReply: true, plainReply: true });
+    });
+    expect(agent.startRun).toHaveBeenLastCalledWith(expect.objectContaining({
+      model: "gpt-5.6-luna", effort: "high", quickReply: true, readOnly: false, permissionMode: "read_only",
+      webAccess: false, computerAccess: false, fastEditorModel: null, researchModel: null,
+    }));
+    expect(current.quickReplyActive).toBe(true);
+    expect(await current.steer("Use that in the draft.")).toBe(false);
+    expect(agent.steerRun).not.toHaveBeenCalled();
+    vi.mocked(agent.prepareReply).mockClear();
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } }));
+    await settle();
+    expect(agent.prepareReply).toHaveBeenCalledWith("default", "gpt-5.6-luna");
+    expect(current.quickReplyActive).toBe(false);
+  });
+
+  it("keeps a wording question and its tone follow-up on the same selected Codex model", async () => {
+    vi.mocked(agent.listModels).mockResolvedValue([
+      { id: "gpt-x", label: "Writer", efforts: ["low"] },
+      { id: "gpt-6-luna", label: "Luna", efforts: ["low"] },
+    ]);
+    await openPanel();
+    expect(agent.prepareReply).toHaveBeenLastCalledWith("default", "gpt-x");
+    const quick = { quickReply: true, plainReply: true };
+    await act(async () => {
+      await current.send("Give me a stronger opening sentence.", true, "coedit", { ...quick, route: "fast" });
+    });
+    const first = vi.mocked(agent.startRun).mock.lastCall![0];
+    expect(first).toMatchObject({ model: "gpt-x", effort: "low", quickReply: true });
+    expect(first.serviceTier).toBeUndefined();
+    act(() => {
+      mocks.eventHandler?.({ runId: "run-1", event: { type: "session", sessionId: "pilot" } });
+      mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: "Design halved review time." } });
+      mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } });
+    });
+    await settle();
+    vi.mocked(agent.startRun).mockResolvedValueOnce({ runId: "run-2" });
+    await act(async () => { await current.send("A little less formal.", true, "coedit", quick); });
+    expect(vi.mocked(agent.startRun).mock.lastCall![0]).toMatchObject({
+      model: "gpt-x", effort: "low", previousReplyRunId: "run-1", sessionId: "pilot",
+    });
+  });
+
+  it("still honors the classifier's fast route outside short chat replies", async () => {
+    vi.mocked(agent.listModels).mockResolvedValue([
+      { id: "gpt-x", label: "Writer" }, { id: "gpt-6-luna", label: "Luna" },
+    ]);
+    await openPanel();
+    await act(async () => { await current.send("Fix the typo.", true, "coedit", { route: "fast" }); });
+    expect(vi.mocked(agent.startRun).mock.lastCall![0].model).toBe("gpt-6-luna");
+  });
+
+  it("does not prepare a Codex thread before plan confirmation", async () => {
+    vi.mocked(agent.getStatus).mockResolvedValue({ ...READY, account: { ...READY.account!, planNoticeSeen: false } });
+    await openPanel();
+    expect(agent.prepareReply).not.toHaveBeenCalled();
+  });
+
+  it("can prepare again after a long pause without polling or sending the composer's contents", async () => {
+    vi.mocked(agent.listModels).mockResolvedValue([{ id: "gpt-6-luna", label: "Luna" }]);
+    await openPanel();
+    vi.mocked(agent.prepareReply).mockClear();
+    const time = vi.spyOn(performance, "now").mockReturnValue(180_000);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      current.prepareReply?.();
+      expect(agent.prepareReply).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      current.prepareReply?.();
+      expect(agent.prepareReply).toHaveBeenCalledExactlyOnceWith("default", "gpt-6-luna");
+      time.mockReturnValue(360_000);
+      current.prepareReply?.();
+      expect(agent.prepareReply).toHaveBeenCalledTimes(2);
+      expect(agent.startRun).not.toHaveBeenCalled();
+    } finally {
+      time.mockRestore();
+      visibility.mockRestore();
+    }
+  });
+
+  it("only uses Hydrogen Low after opt-in, preserves the selection and falls back when Low disappears", async () => {
+    const neon = { id: "agy:gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"] };
+    const hydrogen = { id: "agy:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "high"] };
+    vi.mocked(agent.getAntigravityStatus).mockResolvedValue({ status: "ready", binaryPath: null, detail: null });
+    vi.mocked(agent.listModels).mockResolvedValue([neon, hydrogen]);
+    act(() => {
+      current.setAntigravityEnabled(true);
+      current.setModel(neon.id);
+      current.setEffort("high");
+    });
+    await settle();
+    await openPanel();
+    const eligible = { plainReply: true, quickReply: true };
+    const send = async (options = {}) => {
+      await act(async () => { await current.send("Can I say this?", true, "coedit", options); });
+      const request = vi.mocked(agent.startRun).mock.lastCall![0];
+      act(() => {
+        mocks.eventHandler?.({ runId: "run-1", event: { type: "session", sessionId: "wording" } });
+        mocks.eventHandler?.({ runId: "run-1", event: { type: "done", stopReason: "completed" } });
+      });
+      await settle();
+      return request;
+    };
+    expect(current.quickReplies).toEqual({ label: hydrogen.label, enabled: false });
+    expect(await send(eligible)).toMatchObject({ model: neon.id, effort: "high" });
+    act(() => current.setQuickReplies(true));
+    await settle();
+    expect(notes.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ agentQuickReplies: true }));
+    expect(await send(eligible)).toMatchObject({
+      quickReply: true, model: hydrogen.id, effort: "low", sessionId: "wording", readOnly: false,
+      permissionMode: "read_only", computerAccess: false, webAccess: false, researchModel: null, fastEditorModel: null,
+    });
+    expect(current.model).toBe(neon.id);
+    expect(current.effort).toBe("high");
+    expect(await send()).toMatchObject({ model: neon.id, effort: "high", sessionId: "wording" });
+    expect(await send({ ...eligible, skill: "copyedit" })).toMatchObject({ model: neon.id, skill: "copyedit" });
+    vi.mocked(agent.listModels).mockResolvedValue([neon, { ...hydrogen, efforts: ["high"] }]);
+    act(() => current.reloadModels());
+    await settle();
+    expect(current.quickReplies).toBeNull();
+    expect(await send(eligible)).toMatchObject({ model: neon.id, effort: "high" });
+  });
+
   it("retries a failed model request while the account stays ready", async () => {
     vi.mocked(agent.listModels)
       .mockRejectedValueOnce(new Error("Network down"))
@@ -642,6 +873,69 @@ describe("AgentProvider Engine Room", () => {
   beforeEach(() => {
     vi.mocked(agent.getEngineRoomStatus).mockResolvedValue(ENGINE_ROOM_READY);
     vi.mocked(agent.listModels).mockResolvedValue([{ id: "gpt-x", label: "GPT X" }, FLASH, KIMI]);
+  });
+
+  it("does not start a Codex turn on Engine Room's account while opening the panel", async () => {
+    let connected!: (value: typeof READY) => void;
+    vi.mocked(agent.getStatus).mockImplementationOnce(() => new Promise(resolve => { connected = resolve; }));
+    await act(async () => { await current.refreshEngineRoomStatus(); });
+    const profileLoads = vi.mocked(agent.getWorkspaceProfile).mock.calls.length;
+    const listings = vi.mocked(agent.listModels).mock.calls.length;
+    act(() => current.toggle());
+    await settle();
+    expect(agent.getStatus).toHaveBeenLastCalledWith(false);
+    expect(current.engineRoomStatus?.status).toBe("ready");
+    expect(await current.send("Can I say this?")).toBe(false);
+    expect(agent.startRun).not.toHaveBeenCalled();
+    act(() => connected(READY));
+    await settle();
+    // AgentPanel keys its composer to the workspace. Even a transient
+    // unmount while the first status arrives would erase the writer's text.
+    expect(agent.getWorkspaceProfile).toHaveBeenCalledTimes(profileLoads);
+    expect(agent.listModels).toHaveBeenCalledTimes(listings);
+    await act(async () => { await current.refreshStatus(); });
+    expect(agent.getStatus).toHaveBeenLastCalledWith(true);
+    expect(await act(() => current.send("Can I say this?"))).toBe(true);
+    expect(lastRun().model).toBe("gpt-x");
+  });
+
+  it("keeps wording replies on the chosen Engine Room model and restores editing on the next turn", async () => {
+    act(() => current.setModel(KIMI.id));
+    await openPanel();
+    expect(current.model).toBe(KIMI.id);
+    expect(agent.prepareReply).not.toHaveBeenCalled();
+    await act(async () => {
+      await current.send("Can I say this?", true, "coedit", { quickReply: true, plainReply: true });
+    });
+    expect(lastRun()).toMatchObject({
+      model: KIMI.id, quickReply: true, permissionMode: "read_only", readOnly: false, webAccess: false, researchModel: null,
+    });
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "session", sessionId: "writing" } }));
+    await finish();
+    await act(async () => { await current.send("Use that in the first line."); });
+    expect(lastRun()).toMatchObject({ model: KIMI.id, sessionId: "writing", permissionMode: "ask" });
+    expect(lastRun().quickReply).toBeUndefined();
+  });
+
+  it("keeps a live Engine Room reply when Codex finishes connecting", async () => {
+    let connected!: (value: typeof READY) => void;
+    vi.mocked(agent.getStatus).mockImplementationOnce(() => new Promise(resolve => { connected = resolve; }));
+    await act(async () => { await current.refreshEngineRoomStatus(); });
+    act(() => { current.setModel(FLASH.id); current.toggle(); });
+    await settle();
+    expect(current.statusLoading).toBe(true);
+    await act(async () => {
+      await current.send("Is this accurate?", true, "coedit", { quickReply: true, plainReply: true });
+    });
+    expect(lastRun().model).toBe(FLASH.id);
+    act(() => connected(READY));
+    await settle();
+    expect(current.conversation.runId).toBe("run-1");
+    expect(agent.cancelRun).not.toHaveBeenCalled();
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "text_delta", text: "Only for Design." } }));
+    await finish();
+    const items = current.conversation.items;
+    expect(items[items.length - 1]).toMatchObject({ type: "text", text: "Only for Design." });
   });
 
   it("chats and edits on Engine Room alone, without ChatGPT or Antigravity", async () => {
@@ -941,13 +1235,7 @@ describe("AgentProvider ask_user", () => {
   });
 });
 
-describe("AgentProvider expressions", () => {
-  const focused: agent.AgentExpression = {
-    expression: "focused", sentiment: 0.2, intensity: 0.7,
-  };
-  const pleased: agent.AgentExpression = {
-    expression: "pleased", sentiment: 0.8, intensity: 0.5,
-  };
+describe("AgentProvider reply streaming", () => {
   const emit = (event: agent.AgentEvent, runId = "run-1") => {
     act(() => mocks.eventHandler?.({ runId, event }));
   };
@@ -957,137 +1245,40 @@ describe("AgentProvider expressions", () => {
     await act(async () => { await current.send("Plan the trip"); });
   }
 
-  it("updates live metadata without completing the run, changing its transcript, or answering a question", async () => {
-    await startRunAndAsk({ question: "Which day?", options: [], form: null });
-    emit({ type: "session", sessionId: "expression-session" });
-    const items = current.conversation.items;
-    const question = current.pendingQuestion;
-
-    emit({ type: "expression", ...focused });
-
-    expect(current.conversation.expression).toEqual(focused);
-    expect(current.conversation.runId).toBe("run-1");
-    expect(current.conversation.items).toBe(items);
-    expect(current.pendingQuestion).toBe(question);
-    expect(agent.toolRespond).not.toHaveBeenCalled();
-    expect(agent.saveConversation).not.toHaveBeenCalled();
-  });
-
-  it("keeps the final successful expression in memory but never saves or restores it", async () => {
+  it("reconciles provider snapshots without losing adjacent messages", async () => {
     await begin();
-    emit({ type: "session", sessionId: "expression-session" });
-    emit({ type: "expression", ...pleased });
-    const items = current.conversation.items;
-    emit({ type: "done", stopReason: "completed" });
-    await settle();
-
-    expect(current.conversation.expression).toEqual(pleased);
-    expect(current.conversation.runId).toBeNull();
-    expect(agent.saveConversation).toHaveBeenLastCalledWith("expression-session", items);
-
-    vi.mocked(agent.loadConversation).mockResolvedValueOnce([
-      ...items,
-      { id: "old-expression", type: "expression", ...pleased },
-      { id: "old-face-tool", type: "tool", name: "set_expression", input: pleased, ok: true, output: "Updated." },
+    const reply = (messageId: string, text: string, complete = false) =>
+      emit({ type: "reply_text", messageId, text, complete });
+    reply("one", "Fir");
+    reply("one", "st");
+    reply("two", "Pending");
+    reply("one", "First revised", true);
+    reply("one", "First revised", true);
+    reply("one", "late");
+    reply("two", "", true);
+    reply("three", "Second", true);
+    expect(current.conversation.items.filter(item => item.type === "text")).toMatchObject([
+      { text: "First revised" }, { text: "Second" },
     ]);
-    await act(async () => { await current.openConversation("expression-session"); });
-    expect(current.conversation.expression).toBeUndefined();
-    expect(current.conversation.items).toEqual(items);
   });
 
-  it("resets on a new run and ignores old expressions both during startup and after it", async () => {
+  it("keeps the stopped partial, ignores late text and saves its status", async () => {
     await begin();
-    emit({ type: "expression", ...pleased });
-    emit({ type: "done", stopReason: "completed" });
-    vi.mocked(agent.startRun).mockImplementationOnce(async () => {
-      mocks.eventHandler?.({ runId: "run-1", event: { type: "expression", ...pleased } });
-      return { runId: "run-2" };
-    });
-    await act(async () => { await current.send("Add a packing list"); });
-    expect(current.conversation.runId).toBe("run-2");
-    expect(current.conversation.expression).toBeUndefined();
-    emit({ type: "expression", ...focused }, "run-2");
-    emit({ type: "expression", ...pleased });
-    expect(current.conversation.expression).toEqual(focused);
-    expect(current.conversation.runId).toBe("run-2");
-  });
-
-  it("clears immediately on Stop and ignores expressions until cancellation finishes", async () => {
-    await begin();
-    emit({ type: "expression", ...focused });
-
+    emit({ type: "session", sessionId: "stream" });
+    emit({ type: "text_delta", text: "Paid for" });
     await act(async () => { await current.stop(); });
-    expect(current.conversation.expression).toBeUndefined();
-    expect(current.conversation.runId).toBe("run-1");
-    emit({ type: "expression", ...pleased });
-    expect(current.conversation.expression).toBeUndefined();
-
-    // A completion already in flight must not revive a stopped expression.
-    emit({ type: "done", stopReason: "completed" });
-    emit({ type: "expression", ...pleased });
-    expect(current.conversation.expression).toBeUndefined();
-    expect(current.conversation.runId).toBeNull();
-  });
-
-  it("ignores buffered expressions when Stop was requested before startup finished", async () => {
-    act(() => current.toggle());
-    await settle();
-    await act(async () => {
-      const sending = current.send("Plan the trip");
-      await current.stop();
-      mocks.eventHandler?.({ runId: "run-1", event: { type: "expression", ...focused } });
-      await sending;
-    });
-    expect(agent.cancelRun).toHaveBeenCalledWith("run-1");
-    expect(current.conversation.expression).toBeUndefined();
-    expect(current.conversation.runId).toBe("run-1");
+    emit({ type: "text_delta", text: " late" });
     emit({ type: "done", stopReason: "cancelled" });
-    expect(current.conversation.runId).toBeNull();
-  });
-
-  it.each<agent.AgentEvent>([
-    { type: "done", stopReason: "cancelled" },
-    { type: "error", kind: "other", message: "Connection lost" },
-  ])("clears expressions on $type and ignores late expressions", async (terminal) => {
-    await begin();
-    emit({ type: "expression", ...focused });
-    emit(terminal);
-    emit({ type: "expression", ...pleased });
-
-    expect(current.conversation.expression).toBeUndefined();
-    expect(current.conversation.runId).toBeNull();
-    if (terminal.type === "error")
-      expect(current.conversation.error?.message).toBe("Connection lost");
-    else
-      expect(current.conversation.cancelled).toBe(true);
-  });
-
-  it("resets the previous expression when an automatic check-in starts", async () => {
-    await begin();
-    emit({ type: "expression", ...pleased });
-    emit({ type: "done", stopReason: "completed" });
     await settle();
-    vi.mocked(agent.startRun).mockResolvedValueOnce({ runId: "check-in" });
-    vi.mocked(agent.reviewWriting).mockResolvedValue({ focus: null, anchor: null, route: "fast", request: "continue" });
-    vi.useFakeTimers();
-
-    act(() => editor.commands.insertContent("Saturday "));
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-
-    expect(current.conversation.runId).toBe("check-in");
-    expect(current.conversation.expression).toBeUndefined();
-    expect(current.conversation.items[current.conversation.items.length - 1]).toMatchObject({ type: "activity" });
-
-    // A check-in with nothing to add leaves no "Checking in" line in the conversation.
-    emit({ type: "done", stopReason: "completed" }, "check-in");
-    expect(current.conversation.items.some((item) => item.type === "activity")).toBe(false);
+    expect(current.conversation.items.slice(-1)[0]).toMatchObject({ text: "Paid for", stopped: true });
+    expect(agent.saveConversation).toHaveBeenLastCalledWith("stream", current.conversation.items);
   });
 
   it("hides expression calls and results without hiding failed document tools", async () => {
     await begin();
     emit({ type: "tool_call", callId: "read", name: "read_document", input: {} });
     const readingItems = current.conversation.items;
-    emit({ type: "tool_call", callId: "face", name: "set_expression", input: focused });
+    emit({ type: "tool_call", callId: "face", name: "set_expression", input: {} });
     emit({ type: "tool_result", callId: "face", ok: true, output: "Updated." });
     emit({ type: "tool_call", callId: "bad-face", name: "set_expression", input: {} });
     emit({ type: "tool_result", callId: "bad-face", ok: false, output: "Invalid expression." });
@@ -1388,6 +1579,20 @@ describe("AgentProvider coediting", () => {
     expect(current.coediting).toBe(false);
     act(() => current.focusPanel());
     expect(current.coediting).toBe(false);
+  });
+
+  it("keeps a paused companion paused through a read-only chat question", async () => {
+    await openPanel();
+    await act(async () => { await current.stop(); });
+    await act(async () => {
+      expect(await current.send("Is this clear?", false, "coedit", {
+        quickReply: true, plainReply: true, route: "fast", openRequest: false,
+      })).toBe(true);
+    });
+    await complete();
+    expect(current.coediting).toBe(false);
+    expect(current.openRequest).toBe(false);
+    expect(agent.startRun).toHaveBeenCalledOnce();
   });
 
   it("drops a pending check-in when the document is replaced", async () => {
@@ -1864,6 +2069,21 @@ describe("structured writing offers", () => {
     await act(async () => { await current.startCompanion(); });
     await deliver(args);
   }
+  it.each([true, false])("only discards a rejected automatic proposal when the provider echoes its validation error (%s)", async (echo) => {
+    await readyWithModels();
+    vi.mocked(agent.reviewWriting).mockResolvedValue({ focus: "clarity", anchor: 0, route: "fast" });
+    await act(async () => { await current.startCompanion(); });
+    await act(async () => {
+      await mocks.toolHandler?.({ runId: "run-1", requestId: "bad", name: "offer_writing_help", args: { kind: "rewrite" } });
+    });
+    const rejection = vi.mocked(agent.toolRespond).mock.lastCall!;
+    expect(rejection).toEqual(["bad", false, expect.stringContaining("missing or unexpected fields")]);
+    const message = echo ? rejection[2] : "Lost connection.";
+    act(() => mocks.eventHandler?.({ runId: "run-1", event: { type: "error", kind: "other", message } }));
+    expect(current.conversation.error).toEqual(echo ? null : { kind: "other", message });
+    expect(current.writingOffer).toBeNull();
+    expect(editor.getText()).toBe("Trip plan");
+  });
   it("makes a short unrequested rewrite itself, away from the writer's cursor, and takes it back on Undo", async () => {
     act(() => { editor.commands.setContent("<p>Trip plan</p><p>Pack light.</p>"); editor.commands.setTextSelection(14); });
     await backgroundOffer(offer);
@@ -2488,3 +2708,73 @@ describe("AgentProvider permission modes", () => {
     }));
   });
 });
+
+it("tracks overlapping reply previews and marks only the unconfirmed message as interrupted", async () => {
+  await openPanel();
+  await act(async () => { await current.send("Compare the teams"); });
+  const emit = (event: agent.AgentEvent) => act(() => { mocks.eventHandler?.({ runId: "run-1", event }); });
+  emit({ type: "reply_text", messageId: "design", text: "Design reviewed", complete: false });
+  emit({ type: "reply_text", messageId: "support", text: "Support joined", complete: false });
+  const [first, second] = current.conversation.items.filter(item => item.type === "text");
+  expect(current.conversation.pendingReplies).toEqual(new Set([first.id, second.id]));
+  emit({ type: "reply_text", messageId: "design", text: "Design reviewed three reports.", complete: true });
+  expect(current.conversation.pendingReplies).toEqual(new Set([second.id]));
+  emit({ type: "done", stopReason: "completed" });
+  await settle();
+  expect(current.conversation.pendingReplies).toBeUndefined();
+  const [design, support] = current.conversation.items.filter(item => item.type === "text");
+  expect(design.text).toBe("Design reviewed three reports.");
+  expect(design.stopped).toBeFalsy();
+  expect(support.stopped).toBe(true);
+  expect(current.conversation.cancelled).toBe(true);
+});
+
+it.each(["text_delta", "reply_text"] as const)("marks interrupted %s before a thought", async kind => {
+  await openPanel();
+  await act(async () => {
+    await current.send("Plan the trip");
+  });
+  const emit = (event: agent.AgentEvent) =>
+    act(() => {
+      mocks.eventHandler?.({ runId: "run-1", event });
+    });
+  const text = "The booking covers the first";
+  emit(kind === "text_delta" ? { type: kind, text } : { type: kind, text, messageId: "reply", complete: false });
+  emit({ type: "thinking_delta", text: "Checking the date." });
+  await act(async () => {
+    await current.stop();
+  });
+  emit({ type: "done", stopReason: "cancelled" });
+  await settle();
+  expect(current.conversation.cancelled).toBe(true);
+  expect(current.conversation.items.find(i => i.type === "text" && i.text === text)).toMatchObject({
+    text,
+    stopped: true,
+  });
+});
+
+it.each([false, true])(
+  "leaves an unfinished preview interrupted when a run ends (final snapshot provided = %s)",
+  async complete => {
+    await openPanel();
+    await act(async () => {
+      await current.send("Plan the trip");
+    });
+    const emit = (event: agent.AgentEvent) =>
+      act(() => {
+        mocks.eventHandler?.({ runId: "run-1", event });
+      });
+    emit({ type: "reply_text", messageId: "m", text: "The pilot included", complete: false });
+    if (complete)
+      emit({ type: "reply_text", messageId: "m", text: "The pilot included eight reports.", complete: true });
+    emit({ type: "done", stopReason: "completed" });
+    await settle();
+    const answer = current.conversation.items.find(i => i.type === "text" && i.text.startsWith("The pilot"));
+    if (complete) {
+      expect(answer).toMatchObject({ text: "The pilot included eight reports." });
+      expect(answer?.type === "text" && !!answer.stopped).toBe(false);
+    } else if (answer) {
+      expect(answer).toMatchObject({ stopped: true });
+    }
+  },
+);

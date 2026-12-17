@@ -12,6 +12,9 @@ import { ask, runIdea } from "./workflow";
 
 export interface Assignment {
   question: string;
+  intent?: IdeaEntry["intent"];
+  draftSource?: IdeaEntry["draftSource"];
+  reviewOf?: IdeaEntry;
   artifact: Artifact;
   route: ResearchAssignment;
   sources: Source[];
@@ -27,16 +30,14 @@ export interface ResearchProgress extends IdeaProgress {
   lens?: "read" | "challenge" | "revisit" | "narrow" | "decision";
 }
 
-export const isResearch = (item: IdeaEntry) => item.intent === "research" && !!item.research;
-
 // A summary can contain information from any earlier source, including one it never cited.
 export function canContinue(prior: IdeaEntry, sources: Source[]) {
-  return isResearch(prior) && prior.sources.every(old =>
+  return prior.sources.every(old =>
     sources.some(item => item.id === old.id && item.kind === old.kind && item.origin === old.origin && item.text === old.text));
 }
 
 export async function runResearch(
-  { question, artifact, route, sources, parent, direction, localLens }: Assignment,
+  { question, artifact, route, sources, parent, direction, localLens, intent = "research", reviewOf }: Assignment,
   profile: WorkspaceProfile,
   investigate: ReturnType<typeof useAgent>["investigate"],
   signal: AbortSignal,
@@ -53,11 +54,11 @@ export async function runResearch(
   if (web && (workers.length ? workers.every(w => isLocalResearchModel(w.model)) : isLocalResearchModel(route.researcher))) {
     throw new Error("Local models only read attached sources.");
   }
-  if (!web && !sources.length) throw new Error("Attach a source or enable web research.");
+  if (!web && !sources.length && intent === "research") throw new Error("Attach a source or enable web research.");
   if (sources.some(s => s.kind === "service" || (s.kind === "project" && !profile.projects))) {
     throw new Error("A source is outside this assignment.");
   }
-  if (parent && !canContinue(parent, sources)) throw new Error("A source changed. Start a new question with the current selection.");
+  if ([parent, reviewOf].some(entry => entry && !canContinue(entry, sources))) throw new Error("A source changed. Start a new question with the current selection.");
   if ((await changedPassages(sources, profile)).length) throw new Error("A local source changed. Remove it and attach the latest copy.");
   signal.throwIfAborted();
   const reads = new Map(sources.map(s => [s.origin ?? s.id, s]));
@@ -101,7 +102,8 @@ export async function runResearch(
     await lens.read(sources);
   }
   const swarm = workers.length ? await runSwarm({
-    workers, lead: route.researcher, question: question.trim(), artifact, sources, web, signal, dispatch, focus: lens?.guide.focus,
+    workers, lead: route.researcher, question: [question.trim(), direction].filter(Boolean).join("\n"), artifact,
+    sources, web, signal, dispatch, focus: lens?.guide.focus,
     progress: states => {
       team = states;
       show({ stage: "draft", sources: [...reads.values()] });
@@ -116,8 +118,11 @@ export async function runResearch(
   }
   const leadWeb = !swarm && web;
   const result = await runIdea({
-    idea: question.trim(), artifact, direction, intent: "research", web: leadWeb,
-    sources: swarm?.sources ?? sources, previous: parent?.report, workers: swarm?.reports, guide: lens?.guide,
+    reviewQuestion: route.researcher === route.reviewer ? question : undefined,
+    idea: question.trim(), artifact, direction, intent, web: leadWeb, assigned: true,
+    previousQuestion: intent === "research" && parent?.idea !== question ? parent?.idea : undefined,
+    sources: swarm?.sources ?? sources, previous: (reviewOf ?? parent)?.report,
+    question: reviewOf ? parent?.report.markdown : undefined, workers: swarm?.reports, guide: lens?.guide,
   }, (prompt, _abort, review) => dispatch(prompt,
     { model: review ? route.reviewer : route.researcher, web: !review && leadWeb }, undefined, review),
   signal, event => show({ ...event, sources: event.sources ?? swarm?.sources }), async pairs => {
@@ -142,7 +147,7 @@ export async function runResearch(
       };
       const verify = (candidates: Claim[]) => {
         show({ stage: "verify", sources: result.sources, lens: "revisit" });
-        return reviewCitations(candidates, result.sources, prompt => localRequest(prompt, "citation"));
+        return reviewCitations(candidates, result.sources, prompt => localRequest(prompt, "citation"), undefined, route.researcher === route.reviewer ? question : undefined);
       };
       await lens.revisit(result.report.claims, result.sources, verify);
       signal.throwIfAborted();
@@ -171,7 +176,7 @@ export async function runResearch(
       if (worker.failed) result.report.gaps.push("Worker " + (index + 1) + " did not finish. " + worker.task);
     }
   }
-  if (!result.report.claims.some(c => c.citations.length)) {
+  if (intent === "research" && !result.report.claims.some(c => c.citations.length)) {
     result.report.gaps.unshift("No citation matched the supplied or opened passages. Treat this draft as unverified.");
   }
   return result;

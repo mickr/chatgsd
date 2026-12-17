@@ -168,6 +168,12 @@ export interface StartRunRequest {
   citationReview?: boolean;
   /** Background writing check-ins can read the note but cannot edit or use other apps. */
   readOnly?: boolean;
+  /** A reply in the current chat, limited to reading the live draft. */
+  quickReply?: boolean;
+  /** Small, unsaved read_document snapshot at Send. Never part of a prewarm. */
+  quickDraft?: string;
+  /** Only the immediately preceding completed reply on this unchanged draft. */
+  previousReplyRunId?: string;
   /** Local harness permission mode for Codex and Antigravity runs. */
   permissionMode?: PermissionMode;
   model: string | null;
@@ -191,12 +197,6 @@ export interface StartRunRequest {
   context: RunContext;
 }
 export type AgentErrorKind = "auth" | "usage_limit" | "not_eligible" | "other";
-/** Model-authored UI metadata, independent of the run's activity or completion. */
-export interface AgentExpression {
-  expression: "neutral" | "curious" | "focused" | "uncertain" | "pleased" | "concerned";
-  sentiment: number;
-  intensity: number;
-}
 export type ComputerPermission = "accessibility" | "screen_recording";
 export interface ComputerUnavailable { message: string; permissions: ComputerPermission[] }
 export type SubagentStatus =
@@ -240,7 +240,7 @@ export type AgentEvent =
   | { type: "session"; sessionId: string }
   | { type: "text_delta"; text: string }
   | { type: "thinking_delta"; text: string }
-  | ({ type: "expression" } & AgentExpression)
+  | { type: "reply_text"; messageId: string; text: string; complete: boolean }
   | { type: "tool_call"; callId: string; name: string; input: unknown }
   | { type: "tool_result"; callId: string; ok: boolean; output: string }
   | { type: "file_change"; callId: string; path: string; edit: FileEdit }
@@ -363,8 +363,8 @@ export type TraceMemory =
 export const recordTraceMemory = (folder: string, documentId: string, email: string, record: TraceMemory) =>
   invoke<void>("agent_record_trace_memory", { folder, documentId, email, record });
 /** Starts a saved conversation for a note, returning its session ID. */
-export const beginConversation = (noteId: string, title: string) =>
-  invoke<string>("agent_begin_conversation", { noteId, title });
+export const beginConversation = (noteId: string, title: string, reportScope?: string) =>
+  invoke<string>("agent_begin_conversation", { noteId, title, reportScope });
 export const forgetMemory = (folder: string, documentId: string, email: string, revision: number, key: string) =>
   invoke<void>("agent_forget_memory", { folder, documentId, email, revision, key });
 
@@ -389,7 +389,7 @@ export const reviewWriting = (context: WritingReviewContext) =>
 /** The decision model's read of a meeting: what kind it is, and where it says something that matters. */
 export const readMeeting = (meeting: MeetingContext) => invoke<MeetingRead>("agent_read_meeting", { meeting });
 
-export const getStatus = () => invoke<AgentStatus>("agent_status");
+export const getStatus = (refresh = true) => invoke<AgentStatus>("agent_status", { refresh });
 export const getAntigravityStatus = () => invoke<AntigravityStatus>("antigravity_status");
 export const antigravityInstall = () => invoke<AntigravityStatus>("antigravity_install");
 export const antigravitySignIn = () => invoke<AntigravityLoginStart>("antigravity_sign_in");
@@ -416,6 +416,9 @@ export const setupComputerPermissions = (permission: ComputerPermission) =>
   invoke<string>("agent_computer_permissions", { permission });
 export const listModels = (includeAntigravity = false, includeEngineroom = false) =>
   invoke<ModelInfo[]>("agent_list_models", { includeAntigravity, includeEngineroom });
+/** Opens a blank, single-use Codex thread. No note or composer text. */
+export const prepareReply = (scopeToken: string, model: string) =>
+  invoke<void>("agent_prepare_reply", { scopeToken, model });
 /** `refresh` asks the gateway for the account and its capabilities; otherwise the saved session answers. */
 export const getEngineRoomStatus = (refresh = false) =>
   invoke<EngineRoomStatus>("engineroom_status", { refresh });
@@ -504,7 +507,8 @@ export const loadConversation = (noteId: string, sessionId: string) =>
 export const saveConversation = (
   sessionId: string,
   items: unknown[],
-) => invoke<void>("agent_save_conversation", { sessionId, items });
+  report?: { noteId: string; scopeToken: string },
+) => invoke<void>("agent_save_conversation", { sessionId, items, report });
 export const signIn = () => invoke<ChatGptAccount>("chatgpt_sign_in");
 export const cancelSignIn = () => invoke<void>("chatgpt_cancel_sign_in");
 export const signOut = () => invoke<void>("chatgpt_sign_out");

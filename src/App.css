@@ -2957,9 +2957,9 @@ table.not-prose th {
 /* Long pasted messages start collapsed, fading out at the fold. */
 .agent-panel-user[data-clamped] p { max-height: 15em; overflow: hidden; mask-image: linear-gradient(to bottom, black 70%, transparent); }
 .agent-panel-user > button { margin-top: 6px; }
-/* Long transcripts: skip layout and paint for messages scrolled out of view. Cards
-   are left out because the containment would clip their focus rings. */
-.agent-panel-messages > [data-transcript-item] > :is(.agent-panel-user, .agent-panel-tool, .agent-panel-markdown) { content-visibility: auto; contain-intrinsic-size: auto 48px; }
+/* WebKit can skip the first frame of a new reply under content-visibility.
+   Defer layout only for older messages. Keep card focus rings unclipped. */
+.agent-panel-messages > [data-transcript-item]:not([data-latest]) > :is(.agent-panel-user, .agent-panel-tool, .agent-panel-markdown) { content-visibility: auto; contain-intrinsic-size: auto 48px; }
 @media (prefers-reduced-motion: reduce) {
   .agent-panel { transition: none; }
   .agent-panel-caret, .agent-panel-prose [data-animated="true"], .agent-presence-caret[data-writing="false"] { animation: none; }
@@ -3067,4 +3067,38 @@ table.not-prose th {
   .agent-swarm-dot[data-status="running"],
   .agent-swarm-dot[data-status="draining"] { animation: none; }
   .agent-swarm-orb-group { display: none; }
+}
+
+/* Chat replies share the editor palette. */
+.agent-reply-body > * + * { margin-top: 8px; }
+.agent-reply-body[data-pending] :is(a,button,input,select,textarea) { pointer-events: none; cursor: default; }
+.agent-reply-body[data-pending] [data-markdown="code-header"] button,
+.agent-reply-body[data-pending] [data-diagram-toggle] { visibility: hidden; }
+.agent-panel-prose :not(pre) > code span { color: var(--hls-light); }
+.dark .agent-panel-prose :not(pre) > code span { color: var(--hls-dark); }
+.reply-diagram { margin: 6px auto 10px; max-width: 100%; height: auto; }
+/* The diagram lives in an isolated image and cannot inherit the webview palette. */
+.dark .reply-diagram { filter: invert(1) hue-rotate(180deg); }
+.reply-figure { position: relative; }
+.reply-figure button { position: absolute; right: 54px; top: -23px; font-size: 11px; cursor: pointer; }
+.agent-panel-prose .reply-figure pre[hidden], .reply-diagram[hidden] { display: none; }
+.reply-activity, .reply-queue { max-height: 180px; overflow: auto; }
+.reply-stopped { display: flex; align-items: center; gap: 8px; color: var(--color-text-muted); font-size: 11px; padding: 4px 0; }
+.reply-stopped .agent-panel-link { flex-shrink: 0; }
+.jump-latest { align-self: center; margin: 4px auto; }
+.agent-panel-computer-notice { font-size: 12px; color: var(--color-text-muted); }
+.agent-panel-computer-notice summary { cursor: pointer; }
+.agent-panel-computer-notice[open] > * + * { margin-top: 8px; }
+.reply-research { font-size: 12px; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.reply-research > * + * { margin-top: 6px; }
+.reply-research summary, .reply-research button { cursor: pointer; }
+.reply-research > div:not(.agent-panel-markdown) { display: flex; gap: 12px; flex-wrap: wrap; }
+.reply-research button { color: var(--color-text); }
+.reply-research button:hover { text-decoration: underline; }
+.reply-research button:disabled { opacity: .55; cursor: default; }
+.reply-research blockquote { margin: 5px 0 8px; padding-left: 10px; border-left: 2px solid var(--color-border); }
+.agent-face { flex-shrink: 0; display: block; }
+.agent-face [data-looking] { transform: translate(-2px, 1px); }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-face g { transition: transform 120ms ease-out; }
 }

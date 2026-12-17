@@ -26,6 +26,7 @@ import {
   editedDocuments,
   executeDocumentTool,
   parseDocument,
+  quickReplySnapshot,
   serializeDocument,
   trimTrailingEmptyParagraph,
   releaseRunBinding,
@@ -81,6 +82,25 @@ afterEach(() => {
   for (const editor of editors.splice(0)) editor.destroy();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("captures a small unsaved draft exactly as read_document does without moving the cursor", async () => {
+  const editor = openNote("The **pilot** worked.");
+  editor.commands.insertContentAt(editor.state.doc.content.size - 1, " Only in Design.");
+  const binding = captureRunBinding(editor, "run")!;
+  const { doc, selection } = editor.state;
+  const snapshot = quickReplySnapshot(editor, binding);
+  expect(snapshot).toContain("The **pilot** worked. Only in Design.");
+  expect(snapshot).toBe((await executeDocumentTool(editor, binding, "read_document", {})).output);
+  expect(editor.state.doc).toBe(doc);
+  expect(editor.state.selection).toBe(selection);
+  editor.storage.scratchDocument.session++;
+  expect(quickReplySnapshot(editor, binding)).toBeUndefined();
+});
+
+it("leaves a large document for the normal read after dispatch", () => {
+  const editor = openNote("A longer sentence. ".repeat(1000));
+  expect(quickReplySnapshot(editor, captureRunBinding(editor, "run")!)).toBeUndefined();
 });
 
 it("checks memory anchors against the bound live note without changing prose or selection", async () => {

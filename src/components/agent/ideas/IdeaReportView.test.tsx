@@ -78,6 +78,7 @@ function click(text: string, tag?: string) {
 it("browses branches in both directions and hands the selected idea to Develop", () => {
   const onDevelop = vi.fn();
   render({ onDevelop });
+  click("Map", '[role="tab"]');
 
   expect(container.querySelector('[aria-label="Branches"]')?.textContent).toContain("NeedsReview reminders");
   click("Review reminders");
@@ -101,12 +102,13 @@ it("uses accessible keyboard tabs and opens the draft as a preview", () => {
   const map = control("Map", '[role="tab"]')!;
   const design = control("Design", '[role="tab"]')!;
   const evidence = control("Evidence", '[role="tab"]')!;
+  expect(design.getAttribute("aria-selected")).toBe("true");
   map.focus();
   act(() => map.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
   expect(document.activeElement).toBe(design);
   expect(design.getAttribute("aria-selected")).toBe("true");
   expect(container.querySelector("[data-design]")?.textContent).toBe(report.markdown);
-  act(() => design.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true })));
+  act(() => design.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
   expect(document.activeElement).toBe(evidence);
   expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe(evidence.getAttribute("aria-controls"));
 });
@@ -156,14 +158,14 @@ it("shows the counterevidence, exact line and surrounding text and inserts the v
   click("Show context", "summary");
   expect(container.querySelector("mark")?.textContent).toBe(quote);
   expect(container.querySelector("figure details")?.textContent).toContain("I always check it.");
-  click("Insert into note");
+  click("Insert full report");
   expect(onInsert.mock.calls[0][0]).toContain("**Contradicts the claim** " + reason);
 });
 
 it("inserts the design, checked map, supported evidence and gaps together", () => {
   const onInsert = vi.fn<(markdown: string) => void>();
   render({ onInsert });
-  click("Insert into note");
+  click("Insert full report");
   expect(onInsert).toHaveBeenCalledTimes(1);
   const [[markdown]] = onInsert.mock.calls;
   expect(markdown).toContain(report.markdown);
@@ -200,7 +202,25 @@ it("keeps unsupported inferences out of research findings and puts reviewer obje
   expect(onInsert.mock.calls[1][0]).toMatch(/^> \*\*Needs review\*\*/);
   expect(onInsert.mock.calls[1][0].split("\n")[0]).toContain(reason);
   click("Evidence", '[role="tab"]');
-  expect([...container.querySelectorAll("button")].filter(b => b.textContent === "Append finding with citations")).toHaveLength(1);
+  expect(control("Append finding with citations")).toBeUndefined();
+  expect(control("Append supported findings (1)")).toBeDefined();
+});
+
+it("keeps individual insertion next to the evidence when there are multiple supported findings", () => {
+  const onInsert = vi.fn();
+  const claims = report.claims.map(claim => ({ ...claim, citations: claim.citations.map(citation => ({
+    ...citation, review: { verdict: "supports" as const, reason: "Confirmed." },
+  })) }));
+  render({ research: true, onInsert, report: { ...report, claims }, sources: [{
+    ...sources[0], text: claims.map(c => c.citations[0].quote).join(" "),
+  }] });
+  click("Evidence", '[role="tab"]');
+  const buttons = [...container.querySelectorAll("button")].filter(b => b.textContent === "Append finding with citations");
+  expect(buttons).toHaveLength(2);
+  act(() => buttons[1].click());
+  expect(onInsert.mock.calls[0][0]).toContain(claims[1].text);
+  expect(onInsert.mock.calls[0][0]).not.toContain(claims[0].text);
+  expect(control("Append supported findings (2)")).toBeDefined();
 });
 
 it("shows assumptions and proposals in evidence and keeps them out of appended findings", () => {
@@ -228,9 +248,9 @@ it("cannot export a historic label without a matching reviewed passage as suppor
 
 it("keeps preview and stale reports from inserting into the note", () => {
   render();
-  expect(control("Insert into note")).toBeUndefined();
+  expect(control("Insert full report")).toBeUndefined();
   render({ stale: true, onInsert: vi.fn() });
-  expect(control("Insert into note")).toBeUndefined();
+  expect(control("Insert full report")).toBeUndefined();
   expect(container.querySelector('[role="status"]')?.textContent).toContain("Sources changed.");
 });
 
@@ -250,7 +270,7 @@ it("keeps unsafe diagram instructions and unchecked report assets out of the pre
   click("Design", '[role="tab"]');
   expect(container.querySelector("[data-design]")?.textContent).toContain("Store the queue on the device.");
   expect(container.querySelector("[data-design]")?.textContent).not.toContain("bad.invalid");
-  click("Insert into note");
+  click("Insert full report");
   const [[markdown]] = onInsert.mock.calls;
   expect(markdown).toContain(report.markdown);
   expect(markdown).not.toContain("mermaid");

@@ -105,7 +105,7 @@ Switch the skill off in Skills to stop discovery. Existing entries stay put.
 
 ### Check a claim on this device
 
-In a saved note, open **Ideas → Local check** in the agent panel. Install the
+In a saved note, open **Sources → Report settings → Local checks → Local check** in the agent panel. Install the
 optional evidence model there or in **Settings → Integrations**. The 879 MB
 download comes from Hugging Face. After installation the check runs offline.
 
@@ -113,7 +113,7 @@ Enter one claim and paste the source passage, including any exceptions. For
 example, a vendor may say it reviews access every month. That statement alone
 doesn't establish that an auditor verified the reviews. **Check locally**
 compares the wording, sends neither field to a provider and saves neither to
-Ideas history. Check dates, attribution and scope yourself before relying on a
+report history. Check dates, attribution and scope yourself before relying on a
 result. [See the evaluation and limits](evals/document-analysis/README.md).
 
 If you're building tools, [test the local evidence model](evals/document-analysis/README.md#test-agent-output-from-a-build)
@@ -121,7 +121,7 @@ against invented tool contracts, run logs and findings. `npm run model:test`
 checks the recorded results. `npm run model:improve` fits alternatives and
 checks their judgments against the Rust code before staging any weights.
 
-Other Ideas actions still use your selected provider. If the model is installed,
+The rest of chat uses the provider you choose. If the model is installed,
 it also checks claims the reviewer supported with one quote. It can flag them
 for another look. It cannot turn a disputed or unsupported claim into a fact.
 
@@ -132,45 +132,46 @@ checks. It applies to the lens, leaving chat and other agent features unchanged.
 
 ### Research from the editor
 
-**Research** and **Ideas** work in the main editor, linked project windows
-and standalone Markdown files. Choose a notes folder once to set up the
-workspace. Project files and standalone documents stay where they are.
-An isolated workspace limits access to its notes and permitted projects.
+Ask in the agent panel while writing a note, editing a linked project file or
+working on a standalone Markdown file. Choose a notes folder once to set up
+the workspace. An isolated workspace limits access to its notes and permitted
+projects. Each document keeps its own reports, even when two files have the
+same name.
 
-The two tools share your workspace's source library. Each document has its
-own history. Open a linked file directly in the same workspace and you'll
-see the same saved work. Two files named `README.md` in different folders
-keep separate histories.
-
-Press **⌘⇧R** or **Ctrl+Shift+R** in the document. You can also choose
-**Research** in the agent panel. Highlighted text starts the question. Choose
-**Use selection as source** to attach that passage and write a separate
-question. ChatGSD saves the excerpt with the report. The rest of the note
-stays out of the assignment. The writing companion pauses while Research is open.
-
-1. Ask a question and choose the output you want. For example, “Which of
-   these three accounts describe the same test, and what should I check next?”
-2. **Attach** a passage, PDF or public link. For a post behind a login, paste
-   the text and its original link together. ChatGSD labels it as pasted text.
-   **Library** and **Notes** let you preview and choose other sources. Opening
-   a public URL contacts that site and saves a copy to the library. **Search
-   the web** separately lets a supported researcher look for more sources.
-3. Choose the **Researcher** and **Citation reviewer**. **⌘Return** or
-   **Ctrl+Enter** starts the run. The reviewer checks claims against quotes
-   and context in a fresh session without tools. Hosted roles receive the
+1. Ask a question such as “Research this draft only. Which teams had March
+   data?” You can also select a passage and choose **Research**, or press
+   **⌘⇧R** or **Ctrl+Shift+R** to prepare the question in chat. An attached
+   selection shares just that passage. The rest of the draft stays out.
+2. Choose **Sources** for **This note**, **Library**, **Notes** or **Attach**.
+   To open **Attach** directly, use **⌘⇧K** or **Ctrl+Shift+K**. Paste a
+   passage, choose a PDF or enter a public URL. Opening a URL contacts that
+   site. For a post behind a login, paste the excerpt with its original link.
+   **Save & attach** labels that as pasted text and keeps the link unopened.
+3. Check the source names and web setting above your message. Attached
+   passages default to web off. **Search the web** allows additional public
+   lookups when your workspace permits them. “Do not use the web” overrides
+   that choice for this question. If a requested passage is missing, chat
+   keeps your question so you can attach it.
+4. Press **Enter** to send. **Sources → Report settings** offers other
+   formats, researchers and citation reviewers. The reviewer gets claims and
+   passages in a fresh session without tools. Hosted roles receive the
    material for their part of the job. The optional local evidence model
    can withhold support for a claim based on a single quote.
-4. Keep writing in the same note. You can hide the panel while the agents
-   work. Switching notes stops unfinished research. Reopen a completed run
-   from **Research history** in its original note. **Run details** shows
-   which model and provider handled each role, even after you disconnect.
-5. Open **Evidence** to inspect the exact passages. Append a finding, the
-   supported findings together, or the full draft with its caveats. One undo
-   removes the insertion. **Implementation plan**, **Decision record** and
-   **Experiment** reuse the evidence for another draft. **Draft in chat**
-   puts the request in the composer and waits for you to send it.
+5. Keep writing while the agent works. Switching notes stops an unfinished
+   investigation. If you stop, a check fails or a save fails, a queued edit
+   stays paused for review. **Retry save** keeps the result and skips another
+   model run.
+6. Click a citation to read the passage. **Open report** shows the draft,
+   evidence, map and run details. **Sources → Past reports** reopens earlier
+   work for this document. **Follow up in chat** keeps those sources and role
+   choices with the web off. **Keep looking** continues the original search.
+7. Tell the agent what to change, or use **Add findings** for one undoable
+   insertion. The full report also lets you append a single finding or a
+   draft with its caveats. If the draft has changed, **Check current draft**
+   prepares another question with the latest text. If a linked passage has
+   changed, reattach it first.
 
-For a local run, choose **Connect oMLX**. ChatGSD lists models at
+For a local run, choose **Connect oMLX** under **Report settings**. ChatGSD lists models at
 `http://127.0.0.1:8000/v1/models` and initially assigns both roles to the first
 one. You can change each role independently. Direct oMLX calls have no tools
 or web search. ChatGSD never sends a failed local assignment to a hosted
@@ -179,7 +180,7 @@ Codex for web search. Engine Room search depends on the account.
 
 #### Send out a swarm
 
-Choose **Swarm** in **Agents**. Start with the three suggested tasks, or
+Choose **Sources → Report settings → Swarm**. Start with the three suggested tasks, or
 write your own. For example, ask one worker to find the original measurement,
 one to check whether two accounts describe the same test, and one to propose
 a repeatable way to settle a disagreement. Pick a model for each job. You
@@ -197,18 +198,17 @@ can assign the same model several times or mix models.
   role makes separate requests. Only hosted workers can use the web during
   a swarm. Turning web search off still sends each hosted role its inputs.
   A hosted lead receives source excerpts and the workers’ notes, including
-  notes from local workers. Check the message above **Run swarm**.
+  notes from local workers. Check the access description in **Report settings**.
 - Choose 2 to 8 workers. Up to 3 run at once. ChatGSD groups jobs using the
   same local model so oMLX can finish one batch before loading another model.
   A local worker that returns malformed notes gets one retry on the same
-  model. **Stop research** stops active jobs and clears the queue.
+  model. **Stop agent** stops active workers and cancels waiting workers.
 
 Open **Worker notes** to inspect each worker’s leads, matched quotes and
 gaps. The lead writes one draft. The reviewer checks claims against the
 original passages, so multiple workers repeating a claim add no evidence.
-**Follow up** restores the sources, tasks and model choices with web access
-off. Pick **Implementation plan** or **Experiment** to turn the same material
-into something you can build or test.
+Choose **Follow up in chat** and change **Format** in **Report settings** to
+turn the same evidence into an implementation plan or an experiment.
 
 #### How the reading lens guides research
 
@@ -249,51 +249,34 @@ changes only when you choose to append a result.
 
 ### Develop an idea
 
-1. Open a document. Select a passage and choose **Develop this idea**, or open
-   **Ideas** in the agent panel. You can edit the starting question there.
-2. Use **Sources** to paste an excerpt, capture a public URL with web research
-   enabled, or choose a PDF with selectable text on macOS. With the app active,
-   press **⌘⇧K** or **Ctrl+Shift+K** to open capture. Press **Enter** to save.
-3. Check the suggested sources. Expand a source to see the passages that
-   match your idea. ChatGSD searches the full readable text locally and ranks
-   passages again as the review changes focus. The selected model receives
-   relevant excerpts and can read other permitted material during an investigation.
-4. Choose the document type and select **Develop**. Open **Map** to follow a
-   branch, **Design** to read the draft, or **Evidence** to inspect the claims.
-   The first draft appears before the evidence review finishes. The agent can
-   check and revise the draft twice.
-5. Open a claim to see each quotation, its context and the reviewer's reason.
-   ChatGSD matches quotes exactly, then asks the selected model to judge each
-   citation using the quoted words and attribution alone. When there is more
-   context, a separate session checks for qualifications and contradictions.
-   Context can weaken a verdict but cannot supply a missing fact. Neither
-   session sees the writer's verdict or has chat history or tools.
-   The same checks run after every revision. A missing
-   review cannot establish support. Use **Verify** to recheck an older design.
-   **Defend** asks a review question. Enter your answer and select **Answer**.
-6. Select **Insert into note** to append the design, diagram, evidence, and
-   open questions. Undo once to remove the insertion.
+Ask “Develop this idea. Propose a small May trial with one criterion for
+expansion.” You can also select a passage and choose **Develop**. Review the
+sources above the message, add material if useful and press **Enter**.
+The first draft can appear during review. The agent can revise it twice.
 
-Captures stay in the current folder and account's library. Removing a capture
-leaves the copies in earlier designs intact. Design history follows the note
-and is separate for each combination of project and connected-service access.
-If a note or local passage changes, choose **Revisit** before insertion.
-With web research on, **Revisit** also fetches public pages again. Older
-partial web captures refresh on the next review with web research enabled.
-Recapture older partial pastes or PDFs to include the missing text. Web
-downloads over 2,000,000 bytes and PDF files or extracted text over 20 MiB
-are rejected. PDF pages without selectable text, paged tool responses and
-other partial reads are marked as excerpts. The reviewer judges the supplied
-evidence. It cannot establish that a source is accurate or up to date.
-Enable **Watch local sources** on a saved draft to check for new matches and
-changed passages every five minutes while Ideas is open. These checks run
-locally. Choose **Revisit** to send the updated material to the model.
+**Open report** shows the written proposal. Use **Map** to explore a branch
+or **Evidence** to check a claim against the quoted text, surrounding context
+and the reviewer’s reasons. Context can weaken a verdict. The quote itself
+must establish the claim. A missing review cannot establish support.
 
-Investigations use the selected provider. Codex and Antigravity can delegate
-read-only reviews. Engine Room can make direct lookups. Connected tools must
-declare read-only access and have an Allow policy. For an experiment, choose
-**Draft experiment handoff in chat** to prepare a request for your agent.
-Review it before sending. Ideas does not run the experiment.
+Choose **Follow up in chat** and ask the agent to explore, connect, challenge,
+verify, defend or revisit the idea. For “Defend this idea,” the agent asks
+one review question. Reply through **Follow up in chat**. To prepare a test,
+choose **Experiment** under **Sources → Report settings → Format**. **Draft
+experiment handoff in chat** puts the proposed experiment in the composer
+for review. You decide whether to send it.
+
+When the whole proposal fits in the reply, **Insert proposal** puts just that
+text into your note. **Insert full report** adds the proposal, map, evidence
+and open questions. Either action is one change. Undo once to remove it. **Watch local sources** checks for
+changes every five minutes while the report is open, without a model call.
+
+Captures stay in the current folder and account’s library. Removing one
+leaves earlier reports intact. Reattach a fresh copy to update a snapshot.
+Web downloads over 2,000,000 bytes and PDF files or extracted text over 20 MiB
+are rejected. PDF pages without selectable text and other partial reads are
+marked as excerpts. The reviewer checks the supplied evidence. It cannot
+establish whether a source is accurate or up to date.
 
 ### Edit a note
 
@@ -407,24 +390,30 @@ Accepted rewrites and moves use the same progressive typing reveal and agent
 caret as other agent edits; reduced motion shows the complete change immediately.
 Changed or ambiguous passages disable acceptance until a fresh offer is made.
 
-A cheap Decisions classifier chooses Luna for straightforward work and the
-selected model for heavier reasoning. Low-confidence routing uses the selected
-model; if Luna is unavailable, the selected model is the fallback. Explicit
-messages also classify Discuss, Suggest, Edit, Research, and Clarify. Telling the
-agent to change the text (rewrite, tighten, fix, shorten, move) is an edit and
-is made in the note right away; it shows a version first only when you ask to
-see one. Below 0.75 confidence no mode is sent and the agent reads the message
-itself. A message is never held back by the classifier: one that fails to
-classify, takes longer than 1.2 seconds, or exceeds 8,000 characters is sent as
-written on the selected model.
+For ChatGPT, a Decisions classifier can choose Luna for straightforward work.
+Clear conversational turns skip the extra request. Ambiguous requests have a
+350 ms classification budget. If the classifier is unavailable, uncertain or
+times out, the selected model handles the message. A request to change the
+draft makes the edit directly. Ask to see a version first for a preview.
 
-The face combines an image-generated shell with animated LED eyes. The editing
-model chooses expressions, sentiment, and intensity through a bounded
-`set_expression` tool, based on the conversation rather than keyword matching.
-These updates are expressive UI metadata, not claims of feelings or completion,
-and never override errors, pauses, or waiting for your answer. Cursor-following
-gaze stays local and is never sent to the model. Reduced-motion preferences
-disable both gaze tracking and animation.
+Short wording questions, single-line suggestions and tone follow-ups can
+use a read-only turn in chat. Codex and Engine Room keep your selected model
+for these replies. Codex prepares an empty thread while the panel is open.
+That step sends no draft or typed message. If you ask for an edit while the
+reply is coming in, the request waits for a turn with editing tools.
+
+With Gemini 4 Neon or Carbon selected, open the model picker and turn on
+**Quick replies** to use Gemini 4 Hydrogen on Low for short wording questions
+and tone changes in chat. The switch appears when your Antigravity account
+offers that model and effort. It starts off. The quicker model keeps your
+conversation and selection, and can read the live draft. Edits, research and
+requests with attached sources keep their usual settings.
+See [native timing measurements](docs/chat-dynamics.md#where-the-time-goes).
+
+The agent's face reflects its activity. When it points to a passage, the
+pointer travels from the face to the words under discussion. The writer keeps
+control of the mouse, selection and typing cursor. The face stays on the
+launcher when the panel closes. Reduced motion is respected.
 
 Small gutter markers identify passages changed in the latest editing turn.
 Hover, click, or focus a marker to inspect a read-only, word-level before/after

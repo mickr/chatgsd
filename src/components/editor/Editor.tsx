@@ -28,6 +28,7 @@ import { NoteReadingViews } from "./NoteReadingViews";
 import { AgentChanges, ScratchDocument, setChangeMeta } from "./AgentChanges";
 import { ArgumentMap } from "./ArgumentMap";
 import { Checklist } from "./Checklist";
+import { AgentFace } from "../agent/AgentFace";
 import { AgentFollow } from "./AgentFollow";
 import { ListenPlayer, ListenToggle } from "./ListenPlayer";
 import {
@@ -104,12 +105,12 @@ import {
   ImageIcon,
   TableIcon,
   SpinnerIcon,
+  AgentIcon,
   CircleCheckIcon,
   CopyIcon,
   DownloadIcon,
   ShareIcon,
   PanelLeftIcon,
-  AgentIcon,
   PinIcon,
   SearchIcon,
   MarkdownIcon,
@@ -1637,6 +1638,9 @@ export function Editor({
       editor.commands.setContent(currentNote.content);
     }
     clearDocumentHistory(editor);
+    // Loading is synchronous. A background WebView can defer its first paint
+    // indefinitely, but live edits still need to enter the save queue.
+    isLoadingRef.current = false;
 
     // Scroll to top after content is set (must be after setContent to work reliably)
     scrollContainerRef.current?.scrollTo(0, 0);
@@ -1651,8 +1655,6 @@ export function Editor({
 
       // Scroll again in RAF to ensure it takes effect after DOM updates
       scrollContainerRef.current?.scrollTo(0, 0);
-
-      isLoadingRef.current = false;
 
       if (consumePendingNewNote?.(loadingNoteId)) {
         if (!focusAndSelectTitle(editor)) {
@@ -2398,7 +2400,7 @@ export function Editor({
               aria-label="Toggle agent panel"
               aria-pressed={agentPanelOpen}
             >
-              <AgentIcon className="w-4.5 h-4.5 stroke-[1.5]" />
+              {agentPanelOpen ? <AgentIcon className="w-4.5 h-4.5 stroke-[1.5]" /> : <AgentFace size={21} />}
             </IconButton>
           )}
           {isSaving ? (

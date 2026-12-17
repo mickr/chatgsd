@@ -5,6 +5,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -62,6 +63,7 @@ import { fileChange, noteEditChange, type NoteChange } from "../lib/agent/turnCh
 import { CONTEXT_READ, attachedBrief, type AttachedContext, type ContextRead } from "../lib/agent/context";
 import {
   captureRunBinding,
+  quickReplySnapshot,
   releaseRunBinding,
   executeDocumentTool,
   type RunBinding,
@@ -94,7 +96,7 @@ export interface SwarmItem {
   board?: agent.SwarmBoardEntry[];
 }
 export type TranscriptItem =
-  | { id: string; type: "text"; text: string }
+  | { id: string; type: "text"; text: string; stopped?: true; researchId?: string }
   | { id: string; type: "thinking"; text: string }
   | {
       id: string;
@@ -197,14 +199,15 @@ export interface WritingHelpOptions {
 
 export interface Conversation {
   items: TranscriptItem[];
+  /** Local transcript IDs awaiting a final answer. Only completed or stopped
+   * text is meaningful to a reopened conversation. */
+  pendingReplies?: ReadonlySet<string>;
   sessionId: string | null;
   runId: string | null;
   context: agent.RunContext | null;
   error: { kind: agent.AgentErrorKind | "writing_review"; message: string } | null;
   cancelled: boolean;
   computerUnavailable?: agent.ComputerUnavailable;
-  /** Ephemeral model-authored presentation; never part of the saved transcript. */
-  expression?: agent.AgentExpression;
   /** Per-chat override for local harness permission mode; null/undefined inherits global setting. */
   permissionOverride?: agent.PermissionMode | null;
 }
@@ -254,6 +257,8 @@ interface HeldThoughtReview {
 type Investigation = ReturnType<typeof investigationEvents> & { citationReview: boolean; assignment?: ResearchRoute };
 interface ActiveRun {
   investigation?: Investigation;
+  quickReply?: boolean;
+  replyDocument?: Editor["state"]["doc"];
   thoughtReview?: HeldThoughtReview;
   returnedThought?: string;
   /** Description of an argument map that was open when the writer sent this chat message. */
@@ -262,8 +267,14 @@ interface ActiveRun {
   noteId: string;
   cancelRequested: boolean;
   lastSeq?: number;
+  /** Only unfinished provider messages are candidates for Stop or reconciliation. */
+  replies?: Map<string, string>;
+  tailId?: string;
+  sentAt?: number;
+  completedReplies?: Set<string>;
   suggestion?: {
     text: string;
+    rejectedOffer?: string;
     document: Editor["state"]["doc"];
     requested?: WritingRequest;
     startersOnly?: true;
@@ -284,10 +295,13 @@ export interface WritingSuggestion {
 }
 export interface ActiveWritingOffer { id: string; prepared: PreparedWritingOffer; stale: boolean }
 interface SendOptions {
+  noWeb?: boolean;
   investigation?: Investigation;
   thoughtReview?: HeldThoughtReview;
   checkIn?: boolean;
   route?: agent.ModelRoute;
+  plainReply?: boolean;
+  quickReply?: boolean;
   research?: boolean;
   requested?: WritingRequest;
   /** Whether later edits by the user may continue this request. Defaults to true for a message. */
@@ -342,6 +356,9 @@ export interface AgentContextValue {
   supportsPriority: boolean;
   priorityDescription: string | null;
   setPriorityMode: (enabled: boolean) => void;
+  quickReplies: { enabled: boolean; label: string } | null;
+  setQuickReplies: (enabled: boolean) => void;
+  prepareReply?: () => void;
   models: agent.ModelInfo[];
   modelsLoading: boolean;
   modelsError: string | null;
@@ -418,6 +435,8 @@ export interface AgentContextValue {
   memory: agent.NoteMemory | null;
   forgetMemory: (key: string) => Promise<void>;
   companionChecking: boolean;
+  /** A follow-up needs a fresh turn to get the normal editing tools. */
+  quickReplyActive: boolean;
   /** The companion work under way is help the writer asked for, not a background check. */
   companionRequested: boolean;
   writingFocus: agent.WritingFocus | null;
@@ -448,6 +467,7 @@ export interface AgentContextValue {
   /** Confirm an unsure trace assumption in one click, turning it solid and saving it to working memory. */
   confirmArgumentStep: (step: number) => void;
   startCompanion: () => Promise<void>;
+  recordResearch: (noteId: string, question: string, text: string, researchId: string) => Promise<void>;
   setResearchActive: (active: boolean) => void;
   dismissWritingSuggestion: () => void;
   /** Take back the change the agent just made on its own. */
@@ -510,6 +530,18 @@ export const PANEL_MAX = 640;
 export const clampPanelWidth = (width: number) =>
   Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, width)));
 
+// The native profile already includes the saved accounts. Discovering a
+// provider for the first time must not tear down that profile and its draft.
+// A subsequent account change still invalidates pending work immediately.
+function useProviderStatus<T>(sameAccount: (a: T, b: T) => boolean) {
+  type State = { status: T | null; revision: number };
+  const [state, setStatus] = useReducer((previous: State, status: T | null): State => {
+    const changed = previous.status !== null && (status === null || !sameAccount(previous.status, status));
+    return { status, revision: previous.revision + Number(changed) };
+  }, { status: null, revision: 0 });
+  return [state.status, setStatus, state.revision] as const;
+}
+
 export function AgentProvider({
   editorRef,
   editor,
@@ -526,14 +558,18 @@ export function AgentProvider({
   const [savedModel, setSavedModel] = useState<string | null>(null);
   const [savedEffort, setSavedEffort] = useState<string | null>(null);
   const [priorityMode, updatePriorityMode] = useState(false);
+  const [quickRepliesEnabled, updateQuickReplies] = useState(false);
   const [models, setModels] = useState<agent.ModelInfo[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
-  const [status, setStatus] = useState<agent.AgentStatus | null>(null);
+  const [status, setStatus, codexRevision] = useProviderStatus<agent.AgentStatus>(
+    (a, b) => a.status === b.status && a.account?.email === b.account?.email,
+  );
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [antigravityEnabled, updateAntigravityEnabled] = useState(false);
-  const [antigravityStatus, setAntigravityStatus] = useState<agent.AntigravityStatus | null>(null);
+  const [antigravityStatus, setAntigravityStatus, antigravityRevision] =
+    useProviderStatus<agent.AntigravityStatus>((a, b) => a.status === b.status);
   const [antigravityLoading, setAntigravityLoading] = useState(false);
   const [antigravityError, setAntigravityError] = useState<string | null>(null);
   const [antigravityInstalling, setAntigravityInstalling] = useState(false);
@@ -541,7 +577,9 @@ export function AgentProvider({
     useState<agent.AntigravityInstallProgress | null>(null);
   const [antigravitySigningIn, setAntigravitySigningIn] = useState(false);
   const [antigravityAuthUrl, setAntigravityAuthUrl] = useState<string | null>(null);
-  const [engineRoomStatus, setEngineRoomStatus] = useState<agent.EngineRoomStatus | null>(null);
+  const [engineRoomStatus, setEngineRoomStatus, gatewayRevision] = useProviderStatus<agent.EngineRoomStatus>(
+    (a, b) => a.status === b.status && a.serverUrl === b.serverUrl && a.account?.email === b.account?.email,
+  );
   const [engineRoomLoading, setEngineRoomLoading] = useState(false);
   const [engineRoomError, setEngineRoomError] = useState<string | null>(null);
   const [engineRoomBusy, setEngineRoomBusy] = useState(false);
@@ -593,10 +631,15 @@ export function AgentProvider({
   >({});
   const conversationsRef = useRef(conversations);
   const runs = useRef(new Map<string, ActiveRun>());
+  // Keep this out of saved history. The document and transcript are immutable,
+  // so identity checks also catch changes while an answer was streaming.
+  const previousReply = useRef<{
+    runId: string; document: Editor["state"]["doc"]; items: TranscriptItem[];
+  } | null>(null);
   const buffered = useRef<Array<agent.AgentEventPayload | agent.ToolRequest>>(
     [],
   );
-  const listenersReady = useRef<Promise<unknown>>(Promise.resolve());
+  const registeringListeners = useRef<Promise<unknown> | null>(null);
   const persistQueue = useRef(Promise.resolve());
   const transcriptQueue = useRef(Promise.resolve());
   const folderRef = useRef(notesFolder);
@@ -620,10 +663,8 @@ export function AgentProvider({
   const noteId = currentNote?.id;
   const [profileVersion, setProfileVersion] = useState(0);
   const scope = useMemo(() => ({ active: false, folder: notesFolder, profileVersion,
-    account: status?.account?.email, gateway: engineRoomStatus?.serverUrl,
-    gatewayAccount: engineRoomStatus?.account?.email, codexReady, engineRoomReady, antigravityReady }),
-    [notesFolder, profileVersion, status?.account?.email, engineRoomStatus?.serverUrl,
-      engineRoomStatus?.account?.email, codexReady, engineRoomReady, antigravityReady]);
+    codexRevision, gatewayRevision, antigravityRevision }),
+    [notesFolder, profileVersion, codexRevision, gatewayRevision, antigravityRevision]);
   const [loaded, setLoaded] = useState<{ scope: typeof scope; profile: Awaited<ReturnType<typeof agent.getWorkspaceProfile>> } | null>(null);
   const profile = loaded?.scope === scope ? loaded.profile : null;
   const researchAllowed = !!profile && (!profile.isolated || profile.research);
@@ -663,6 +704,7 @@ export function AgentProvider({
     setReviewScores(null);
     reviewedPassages.current = { session: -1, passages: [] };
     conversationsRef.current = {};
+    previousReply.current = null;
     setConversations({});
     setHistory([]);
     historyNote.current = null;
@@ -786,18 +828,26 @@ export function AgentProvider({
     return list;
   }, [scope]);
   const saveConversation = useCallback(
-    (noteId: string) => {
+    (noteId: string, reportScope?: string) => {
       const conversation = conversationsRef.current[noteId];
-      if (!conversation?.sessionId || !conversation.items.length) return;
-      transcriptQueue.current = transcriptQueue.current
-        .then(async () => {
-          if (!scope.active) return;
-          await agent.saveConversation(conversation.sessionId!, conversation.items);
-          if (scope.active && historyNote.current) await refreshHistory(historyNote.current);
-        })
-        .catch((error) => {
-          toast.error(`Couldn't save this conversation: ${agent.errorMessage(error)}`);
-        });
+      const session = conversation?.sessionId;
+      if (!session || !conversation.items.length) return;
+      const write = transcriptQueue.current.then(async () => {
+        if (!scope.active) {
+          if (reportScope) throw new Error("The workspace changed before saving the report.");
+          return;
+        }
+        if (reportScope) await agent.saveConversation(session, conversation.items, { noteId, scopeToken: reportScope });
+        else await agent.saveConversation(session, conversation.items);
+      });
+      // Keep later writes moving on failure. Report callers also need the
+      // original outcome before they can release a queued follow-up.
+      transcriptQueue.current = write.then(async () => {
+        if (scope.active && historyNote.current) await refreshHistory(historyNote.current);
+      }).catch(error => {
+        if (!reportScope) toast.error(`Couldn't save this conversation: ${agent.errorMessage(error)}`);
+      });
+      if (reportScope) return write;
     },
     [scope, refreshHistory],
   );
@@ -817,17 +867,18 @@ export function AgentProvider({
         );
       });
   }, [scope]);
-  const refreshStatus = useCallback(async () => {
+  const readStatus = useCallback(async (refresh: boolean) => {
     setStatusLoading(true);
     setStatusError(null);
     try {
-      setStatus(await agent.getStatus());
+      setStatus(await agent.getStatus(refresh));
     } catch (error) {
       setStatusError(agent.errorMessage(error));
     } finally {
       setStatusLoading(false);
     }
   }, []);
+  const refreshStatus = useCallback(() => readStatus(true), [readStatus]);
   const refreshAntigravityStatus = useCallback(async () => {
     setAntigravityLoading(true);
     setAntigravityError(null);
@@ -851,8 +902,10 @@ export function AgentProvider({
     }
   }, []);
   useEffect(() => {
-    if (open || readingLens) void refreshStatus();
-  }, [open, readingLens, refreshStatus]);
+    // Ask the runtime for its local account on open. Sign-in, manual
+    // refresh and authentication errors still request a token refresh.
+    if (open || readingLens) void readStatus(false);
+  }, [open, readingLens, readStatus]);
   // An auth error may be Engine Room's (its model or a fast editor), which the
   // backend has already signed out; reading the saved session shows that.
   const refreshAccounts = useCallback(() => {
@@ -884,6 +937,7 @@ export function AgentProvider({
     setSavedModel(null);
     setSavedEffort(null);
     updatePriorityMode(false);
+    updateQuickReplies(false);
     setSavedResearchModel(null);
     updateResearchBrief(null);
     updateReadingLens(false);
@@ -900,6 +954,7 @@ export function AgentProvider({
         setSavedModel(settings.agentModel ?? null);
         setSavedEffort(settings.agentReasoningEffort ?? null);
         updatePriorityMode(settings.agentPriorityMode ?? false);
+        updateQuickReplies(settings.agentQuickReplies ?? false);
         updateComputerAccess(settings.agentComputerAccess ?? true);
         updatePermissionMode(agent.parsePermissionMode(settings.agentPermissionMode));
         updateWebAccess(settings.agentWebAccess ?? true);
@@ -935,10 +990,6 @@ export function AgentProvider({
     for (const [runId, run] of runs.current) {
       if (run.binding.documentSession === editor.storage.scratchDocument.session) continue;
       run.cancelRequested = true;
-      updateConversation(run.noteId, (conversation) => ({
-        ...conversation,
-        expression: undefined,
-      }));
       if (!runId.startsWith("pending:"))
         void agent.cancelRun(runId).catch((error) =>
           toast.error(`Couldn't stop the previous note's agent: ${agent.errorMessage(error)}`));
@@ -951,6 +1002,8 @@ export function AgentProvider({
     () => setModelsRequest((value) => value + 1),
     [],
   );
+  // listModels always includes Codex. Discovering that it is signed in
+  // after another provider has loaded does not need a second catalogue.
   useEffect(() => {
     let active = true;
     setModels([]);
@@ -974,7 +1027,7 @@ export function AgentProvider({
     return () => {
       active = false;
     };
-  }, [ready, codexReady, antigravityReady, engineRoomReady, modelsRequest]);
+  }, [ready, codexRevision, antigravityReady, engineRoomReady, modelsRequest]);
   // A saved model the account can no longer use falls back to the first listed.
   useEffect(() => {
     let active = true;
@@ -1010,12 +1063,21 @@ export function AgentProvider({
       : (efforts[0] ?? "");
   const priorityTier = activeModelInfo?.serviceTiers?.find((tier) => tier.id === "priority") ?? null;
   const supportsPriority = priorityTier !== null;
+  // Only offer the measured variant on the same Gemini account. If the
+  // catalogue changes, the writer's selected model keeps handling the turn.
+  const quickReplyModel = antigravityReady && profile && !profile.isolated &&
+    (model === "agy:gemini-4-neon" || model === "agy:gemini-4-carbon")
+    ? models.find(item => item.id === "agy:gemini-4-hydrogen" && item.efforts?.includes("low"))
+    : undefined;
   const priorityDescription = priorityTier?.description || null;
   // Research defaults to Luna, the light model, when the account lists one.
   const codexModels = useMemo(
     () => models.filter((item) => agent.modelProvider(item.id) === "chatgpt"),
     [models],
   );
+  const codexChatModel = agent.modelProvider(model) === "chatgpt" ? model : "";
+  const fastChatModel = !codexChatModel || codexChatModel.includes("luna") ? codexChatModel
+    : codexModels.find(item => item.id.includes("luna"))?.id ?? codexChatModel;
   const researchModel = !researchAllowed ? "" : codexModels.some((item) => item.id === savedResearchModel)
     ? (savedResearchModel ?? "")
     : (codexModels.find((item) => item.id.includes("luna"))?.id ?? codexModels[0]?.id ?? "");
@@ -1115,12 +1177,40 @@ export function AgentProvider({
         const sessionId = await agent.beginConversation(noteId, title);
         updateConversation(noteId, (conversation) => conversation.sessionId ? conversation : { ...conversation, sessionId });
       } catch (error) {
-        toast.error(`Couldn't keep this map in the conversation: ${agent.errorMessage(error)}`);
+        toast.error(`Couldn't save this conversation: ${agent.errorMessage(error)}`);
         return;
       }
     }
     saveConversation(noteId);
   }, [scope, updateConversation, saveConversation]);
+  const recordResearch = useCallback(async (noteId: string, question: string, text: string, researchId: string) => {
+    if (!scope.active || !profile) throw new Error("Reopen the document to save this report.");
+    const before = conversationsRef.current[noteId];
+    const sessionId = before?.sessionId ?? await agent.beginConversation(noteId, question, profile.token);
+    if (!scope.active || conversationsRef.current[noteId]?.sessionId !== before?.sessionId) {
+      throw new Error("The conversation changed before saving the report.");
+    }
+    const questionId = crypto.randomUUID();
+    updateConversation(noteId, conversation => ({
+      ...conversation, sessionId, cancelled: false, error: null,
+      items: [...conversation.items, { id: questionId, type: "user", text: question },
+        { id: crypto.randomUUID(), type: "text", text, researchId }],
+    }));
+    try {
+      await saveConversation(noteId, profile.token);
+    } catch (error) {
+      // The report card owns retry. Keep the new session for that retry,
+      // but never leave a phantom turn or duplicate the question.
+      updateConversation(noteId, conversation => {
+        const start = conversation.items.findIndex(item => item.id === questionId);
+        if (start < 0) return conversation;
+        const items = conversation.items.slice();
+        items.splice(start, 2);
+        return { ...conversation, items };
+      });
+      throw error;
+    }
+  }, [scope, profile, updateConversation, saveConversation]);
   /** A map the writer asked for (or drew in chat) joins the conversation, and what it learned joins memory. */
   const recordTrace = useCallback((noteId: string, offerId: string, prepared: PreparedWritingOffer, delivered = false) => {
     const record = traceRecord(offerId, prepared, delivered);
@@ -1159,7 +1249,7 @@ export function AgentProvider({
     const next = swarmId && [...runs.current].find(([, other]) =>
       other.noteId === run.noteId && other.investigation?.assignment?.swarmId === swarmId);
     updateConversation(run.noteId, conversation => conversation.runId !== id ? conversation : {
-      ...conversation, runId: next ? next[0] : null, expression: undefined,
+      ...conversation, runId: next ? next[0] : null,
     });
   }, [editorRef, updateConversation]);
 
@@ -1192,19 +1282,6 @@ export function AgentProvider({
         }
         if (run.cancelRequested) run.investigation.reject(new DOMException("Investigation stopped.", "AbortError"));
         else run.investigation.receive(event);
-        return;
-      }
-      if (event.type === "expression") {
-        if (run.cancelRequested ||
-            conversationsRef.current[run.noteId]?.runId !== payload.runId) return;
-        updateConversation(run.noteId, (conversation) => ({
-          ...conversation,
-          expression: {
-            expression: event.expression,
-            sentiment: event.sentiment,
-            intensity: event.intensity,
-          },
-        }));
         return;
       }
       if (event.type === "tool_call" && event.name === "set_expression") return;
@@ -1258,10 +1335,14 @@ export function AgentProvider({
         }
         if (!fresh)
           setWritingFinding((finding) => finding?.documentSession === run.binding.documentSession ? null : finding);
+        // A rejected background proposal says nothing about the writer's
+        // last edit. Only suppress that exact validation error when echoed
+        // back by the provider. Requested reviews and service errors surface.
+        const declined = event.type === "error" && event.kind === "other" &&
+          !run.suggestion.requested && !run.thoughtReview && run.suggestion.rejectedOffer === event.message;
         updateConversation(run.noteId, (conversation) => ({
           ...conversation, runId: null,
-          ...(event.type === "error" ? { error: { kind: event.kind, message: event.message } } : {}),
-          expression: undefined,
+          ...(event.type === "error" && !declined ? { error: { kind: event.kind, message: event.message } } : {}),
         }));
         releaseRunBinding(editor, run.binding);
         runs.current.delete(payload.runId);
@@ -1290,18 +1371,37 @@ export function AgentProvider({
             });
           return { ...conversation, items };
         }
-        if (event.type === "text_delta") {
+        if (event.type === "reply_text" || event.type === "text_delta") {
+          if (run.cancelRequested) return conversation;
+          if (event.type === "reply_text" && run.completedReplies?.has(event.messageId)) return conversation;
+          if (run.sentAt !== undefined && event.text.trim()) {
+            if (import.meta.env.DEV) performance.measure("chat:first-token", { start: run.sentAt });
+            run.sentAt = undefined;
+          }
           const items = [...conversation.items];
           const last = items[items.length - 1];
-          if (last?.type === "text")
-            items[items.length - 1] = { ...last, text: last.text + event.text };
-          else
-            items.push({
-              id: crypto.randomUUID(),
-              type: "text",
-              text: event.text,
-            });
-          return { ...conversation, items };
+          const identified = event.type === "reply_text";
+          const id = identified ? run.replies?.get(event.messageId)
+            : last?.type === "text" && last.id === run.tailId ? last.id : undefined;
+          const index = !id ? -1 : last?.id === id ? items.length - 1 : items.findIndex(item => item.id === id);
+          const previous = items[index];
+          const complete = identified && event.complete;
+          const text = complete || previous?.type !== "text" ? event.text : previous.text + event.text;
+          const key = id ?? crypto.randomUUID();
+          if (identified) {
+            run.replies ??= new Map();
+            if (complete) {
+              run.replies.delete(event.messageId);
+              if (text) (run.completedReplies ??= new Set()).add(event.messageId);
+            } else run.replies.set(event.messageId, key);
+          } else run.tailId = key;
+          if (text) items[index < 0 ? items.length : index] = { id: key, type: "text", text };
+          else if (index >= 0) items.splice(index, 1);
+          // Some providers interleave deltas, thoughts and tool activity. An
+          // identifier stays pending even when a different item becomes last.
+          const pendingReplies = new Set(run.replies?.values());
+          if (run.tailId) pendingReplies.add(run.tailId);
+          return { ...conversation, items, pendingReplies };
         }
         // Questions show as cards; edits appear in the activity log.
         if (event.type === "tool_call" && event.name !== "ask_user")
@@ -1425,19 +1525,26 @@ export function AgentProvider({
             items: [...conversation.items, { id: crypto.randomUUID(), type: "skill_offer", ...offer }],
           };
         }
+        // Plain deltas finish with the run. Identified previews require an
+        // explicit final snapshot, even when the provider reports success.
+        const unfinished = new Set(run.replies?.values());
+        if (run.tailId && (event.type === "error" || event.stopReason === "cancelled" || run.cancelRequested)) {
+          unfinished.add(run.tailId);
+        }
+        conversation = { ...conversation, pendingReplies: undefined,
+          items: unfinished.size ? conversation.items.map(item =>
+            item.type === "text" && unfinished.has(item.id) ? { ...item, stopped: true } : item) : conversation.items };
+
         if (event.type === "error")
           return {
             ...conversation,
             runId: null,
-            expression: undefined,
             error: { kind: event.kind, message: event.message },
           };
         return {
           ...conversation,
           runId: null,
-          expression: event.stopReason === "cancelled" || run.cancelRequested
-            ? undefined : conversation.expression,
-          cancelled: event.stopReason === "cancelled",
+          cancelled: event.stopReason === "cancelled" || run.cancelRequested || unfinished.size > 0,
         };
       });
       if (event.type === "tool_result" &&
@@ -1463,6 +1570,11 @@ export function AgentProvider({
             conversation.items[conversation.items.length - 1]?.type === "activity"
               ? { ...conversation, items: conversation.items.slice(0, -1) } : conversation);
         saveConversation(run.noteId);
+        const items = conversationsRef.current[run.noteId]?.items;
+        if (run.replyDocument && event.type === "done" && event.stopReason === "completed" &&
+            !run.cancelRequested && !run.replies?.size && items?.[items.length - 1]?.type === "text") {
+          previousReply.current = { runId: payload.runId, document: run.replyDocument, items };
+        }
         if (event.type === "error" && event.kind === "auth")
           refreshAccounts();
       }
@@ -1526,7 +1638,9 @@ export function AgentProvider({
           if (run.thoughtReview && typeof key === "string") run.returnedThought = key;
           await agent.toolRespond(request.requestId, true, `Writing offer prepared with id ${request.runId}. It will appear when this response finishes${run.suggestion ? "" : ` (or compose it in a spec block with WritingSuggestion id "${request.runId}" or TraceStep/TraceOutcome offerId "${request.runId}")`}. No document changes were made. Finish now; do not repeat the card in prose.`);
         } catch (error) {
-          await agent.toolRespond(request.requestId, false, agent.errorMessage(error)).catch(() => {});
+          const reason = agent.errorMessage(error);
+          if (run.suggestion && !run.offer) run.suggestion.rejectedOffer = reason;
+          await agent.toolRespond(request.requestId, false, reason).catch(() => {});
         }
         return;
       }
@@ -1606,7 +1720,7 @@ export function AgentProvider({
         if (disposed) unlisten();
         else unlisteners.push(unlisten);
       });
-    listenersReady.current = Promise.all([
+    const pending = Promise.all([
       register(
         agent.onAgentEvent((payload) => {
           if (!disposed) processEvent(payload);
@@ -1618,8 +1732,12 @@ export function AgentProvider({
         }),
       ),
     ]);
-    // Retain the rejection for send(), but avoid an unhandled rejection before a user sends.
-    void listenersReady.current.catch(() => {});
+    registeringListeners.current = pending;
+    // Keep failures for send() to report. Once both listeners are registered,
+    // dispatch in the input event before React paints the outgoing message.
+    void pending.then(() => {
+      if (!disposed && registeringListeners.current === pending) registeringListeners.current = null;
+    }, () => {});
     return () => {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
@@ -1635,7 +1753,7 @@ export function AgentProvider({
     run.cancelRequested = true;
     runs.current.delete(id);
     releaseRunBinding(editorRef.current, run.binding);
-    updateConversation(run.noteId, (conversation) => ({ ...conversation, runId: null, expression: undefined }));
+    updateConversation(run.noteId, (conversation) => ({ ...conversation, runId: null }));
     if (!id.startsWith("pending:")) void agent.cancelRun(id).catch(() => {});
     if (reviewedPassages.current.session === run.binding.documentSession) reviewedPassages.current.passages = [];
   }, [currentNote, editorRef, updateConversation]);
@@ -1648,6 +1766,7 @@ export function AgentProvider({
       const assignment = options.investigation?.assignment;
       const local = agent.isLocalResearchModel(assignment?.model);
       if (!editor || !currentNote || !prompt.trim() || (!ready && !local)) return false;
+      if (!checkIn && !options.investigation && !providerReady(agent.modelProvider(model))) return false;
       if (assignment && !local && (!models.some(item => item.id === assignment.model) ||
         !providerReady(agent.modelProvider(assignment.model)))) {
         throw new Error("The selected research model is unavailable. Choose another model.");
@@ -1668,17 +1787,23 @@ export function AgentProvider({
         return false;
       }
       const readOnly = !!options.investigation || (checkIn && mode === "companion");
+      const provider = agent.modelProvider(model);
+      const quickReply = options.quickReply && options.plainReply && mode === "coedit" &&
+        !readOnly && !checkIn && !options.skill && !options.attached?.length && !options.reads?.length &&
+        (provider !== "antigravity" || (quickRepliesEnabled && !!quickReplyModel));
       if (!readOnly) {
         reviewVersion.current++;
         setAssessingWriting(false);
         setWritingFinding(null);
       }
-      if (!assignment) setCoeditingSession((session) => ({
-        documentSession: binding.documentSession,
-        openRequest: checkIn
-          ? session?.documentSession === binding.documentSession && session.openRequest
-          : options.openRequest ?? true,
-      }));
+      if (!assignment) setCoeditingSession((session) => {
+        const sameDocument = session?.documentSession === binding.documentSession;
+        if (quickReply && sameDocument && session.halted) return session;
+        return {
+          documentSession: binding.documentSession,
+          openRequest: checkIn ? sameDocument && session.openRequest : options.openRequest ?? true,
+        };
+      });
       if (dismissedSuggestions.current.session !== binding.documentSession)
         dismissedSuggestions.current = { session: binding.documentSession, texts: [] };
       const openMapSnapshot =
@@ -1699,8 +1824,16 @@ export function AgentProvider({
             }
           : undefined;
       if (!checkIn) { setWritingSuggestion(null); setWritingOffer(null); }
+      const replyDocument = quickReply && provider === "chatgpt" ? editor.state.doc : undefined;
+      const prior = previousReply.current;
+      const previousReplyRunId = prior && prior.document === replyDocument &&
+        prior.items === conversationsRef.current[binding.noteId]?.items ? prior.runId : undefined;
+      if (!readOnly) previousReply.current = null;
       const run: ActiveRun = {
+        sentAt: performance.now(),
         binding,
+        quickReply,
+        replyDocument,
         noteId: binding.noteId,
         thoughtReview: options.thoughtReview,
         hadOpenMap: openMapSnapshot,
@@ -1715,18 +1848,22 @@ export function AgentProvider({
       runs.current.set(temporaryId, run);
       const sessionId =
         conversationsRef.current[binding.noteId]?.sessionId ?? null;
-      const routedModel = assignment?.model ?? (readOnly && !options.investigation && companionModel
+      const hydrogen = quickReply && provider === "antigravity" ? quickReplyModel : undefined;
+      const routedModel = assignment?.model ?? hydrogen?.id ?? (readOnly && !options.investigation && companionModel
         ? companionModel
-        : options.route === "fast" && agent.modelProvider(model) === "chatgpt"
-          ? models.find((item) => item.id.includes("luna"))?.id ?? model
+        // A short reply is already on the lightweight path. Keep the chosen
+        // model and its prepared thread for the question and tone follow-ups.
+        : !quickReply && options.route === "fast" && fastChatModel
+          ? fastChatModel
           : model);
-      // Check-ins never edit, and an Engine Room model makes its own edits.
-      const fastEditor = !readOnly && fastEditorHandoff && engineRoomReady && fastEditorModel &&
+      const canAct = !readOnly && !quickReply;
+      const allowWeb = !quickReply && !options.noWeb && webAccess && (!readOnly || (!local && !!options.research));
+      const fastEditor = canAct && fastEditorHandoff && engineRoomReady && fastEditorModel &&
         !agent.isEngineRoomModel(routedModel)
         ? fastEditorModel
         : null;
       const routedModelInfo = models.find((item) => item.id === routedModel);
-      const routedEffort =
+      const routedEffort = hydrogen ? "low" :
         !readOnly && effort && routedModelInfo?.efforts?.includes(effort)
           ? effort
           : null;
@@ -1739,18 +1876,18 @@ export function AgentProvider({
         noteId: binding.noteId,
         noteTitle: binding.noteTitle,
         selection: binding.selectionMarkdown,
-        computerAccess: allowComputer,
-        webAccess,
+        computerAccess: canAct && allowComputer,
+        webAccess: allowWeb,
       };
       updateConversation(binding.noteId, (conversation) => ({
         ...conversation,
         sessionId,
         context: readOnly ? conversation.context : context,
         runId: temporaryId,
+        pendingReplies: undefined,
         error: null,
         computerUnavailable: undefined,
         cancelled: false,
-        expression: undefined,
         items: readOnly ? conversation.items : [
           ...conversation.items,
           {
@@ -1768,7 +1905,7 @@ export function AgentProvider({
         ],
       }));
       try {
-        await listenersReady.current;
+        if (registeringListeners.current) await registeringListeners.current;
         if (!scope.active || runs.current.get(temporaryId) !== run) return false;
         // The main conversation never saw background runs that drew maps; also include an open map being discussed.
         const traces = readOnly ? null : pendingTraceContext(conversationsRef.current[binding.noteId]?.items ?? []);
@@ -1778,31 +1915,36 @@ export function AgentProvider({
             : null;
         const attachedContext = !readOnly && options.attached?.length ? attachedBrief(options.attached, options.reads) : null;
         const prefix = [traces?.text, openMapContext, attachedContext].filter(Boolean).join("\n\n");
-        const effectivePermission = readOnly
+        const effectivePermission = !canAct
           ? "read_only"
           : (conversationsRef.current[binding.noteId]?.permissionOverride ?? permissionMode);
         options.investigation?.signal.throwIfAborted();
+        const quickDraft = quickReply ? quickReplySnapshot(editor, binding) : undefined;
         const { runId } = await agent.startRun({
           scopeToken: profile.token,
           ...(options.investigation && { investigation: true }),
           ...(assignment && { researchTask: true }),
           ...(assignment?.piSources && { piSources: assignment.piSources }),
           ...(citationReview && { citationReview: true }),
+          ...(quickReply && { quickReply: true }),
+          ...(quickDraft && { quickDraft }),
+          ...(previousReplyRunId && sessionId && { previousReplyRunId }),
           readOnly,
           permissionMode: effectivePermission,
           model: routedModel || null,
           ...(routedEffort ? { effort: routedEffort } : {}),
           ...(routedServiceTier ? { serviceTier: routedServiceTier } : {}),
-          uiGuide: options.investigation ? "" : uiGuide,
+          uiGuide: options.investigation ? "" : options.plainReply
+            ? "Answer in concise Markdown. Skip interactive cards and suggestions." : uiGuide,
           sessionId: readOnly ? null : sessionId,
           prompt: prefix ? `${prefix}\n\nThe writer's message:\n${prompt.trim()}` : prompt.trim(),
-          computerAccess: readOnly ? false : allowComputer,
-          webAccess: readOnly ? !local && !!options.research && webAccess : webAccess,
-          researchModel: citationReview || assignment || !researchAllowed ? null : mode === "companion"
+          computerAccess: canAct && allowComputer,
+          webAccess: allowWeb,
+          researchModel: quickReply || citationReview || assignment || !researchAllowed ? null : mode === "companion"
             ? (agent.modelProvider(routedModel) === "chatgpt" ? routedModel || null : researchModel || null)
             : researchModel || null,
-          researchBrief: citationReview || assignment ? null : researchBrief,
-          ...(!readOnly && (!profile.isolated || profile.skills) && options.skill ? { skill: options.skill } : {}),
+          researchBrief: quickReply || citationReview || assignment ? null : researchBrief,
+          ...(canAct && (!profile.isolated || profile.skills) && options.skill ? { skill: options.skill } : {}),
           fastEditorModel: fastEditor,
           context,
         });
@@ -1848,7 +1990,6 @@ export function AgentProvider({
         updateConversation(run.noteId, (conversation) => ({
           ...conversation,
           runId: null,
-          expression: undefined,
           error: { kind: "other", message: agent.errorMessage(error) },
         }));
         if (!runs.current.size) buffered.current = [];
@@ -1865,6 +2006,9 @@ export function AgentProvider({
       model,
       effort,
       priorityMode,
+      quickReplyModel,
+      fastChatModel,
+      quickRepliesEnabled,
       webAccess,
       models,
       researchModel,
@@ -1919,7 +2063,7 @@ export function AgentProvider({
     const id = currentNote && conversationsRef.current[currentNote.id]?.runId;
     const run = id ? runs.current.get(id) : undefined;
     // A background check has no request to steer, only Codex consumes steer messages, and a run still starting has nowhere to send it.
-    if (!message || !id || !run || run.suggestion || run.cancelRequested || id.startsWith("pending:") || agent.modelProvider(model) !== "chatgpt") return false;
+    if (!message || !id || !run || run.suggestion || run.quickReply || run.cancelRequested || id.startsWith("pending:") || agent.modelProvider(model) !== "chatgpt") return false;
     try {
       await agent.steerRun(id, message);
     } catch (error) {
@@ -1945,10 +2089,6 @@ export function AgentProvider({
     }
     const run = runs.current.get(id);
     if (run) run.cancelRequested = true;
-    updateConversation(currentNote!.id, (conversation) => ({
-      ...conversation,
-      expression: undefined,
-    }));
     if (id.startsWith("pending:")) return;
     try {
       await agent.cancelRun(id);
@@ -2213,6 +2353,10 @@ export function AgentProvider({
     updateFastEditorHandoff(enabled);
     persist({ agentFastEditorHandoff: enabled });
   }, [persist]);
+  const setQuickReplies = useCallback((enabled: boolean) => {
+    updateQuickReplies(enabled);
+    persist({ agentQuickReplies: enabled });
+  }, [persist]);
   const setFastEditorModel = useCallback((next: string) => {
     setSavedFastEditorModel(next);
     persist({ agentFastEditorModel: next });
@@ -2430,6 +2574,33 @@ export function AgentProvider({
   const conversation = currentNote
     ? (conversations[currentNote.id] ?? emptyConversation())
     : emptyConversation();
+  // Opening the panel or finishing a turn can hide Codex's thread handshake.
+  // A cold send works independently. Never send draft or composer text here.
+  const prepareModel = open && currentNoteId && !conversation.runId && codexReady &&
+    status?.account?.planNoticeSeen && !modelsLoading ? codexChatModel : "";
+  const prepareScope = profile?.token;
+  const prepareReply = useMemo(() => {
+    if (!prepareModel || !prepareScope) return;
+    // A panel can stay open past the native thread's lifetime. A return to
+    // the composer gives us another chance, without polling while idle.
+    let last = -Infinity;
+    return () => {
+      const now = performance.now();
+      if (document.visibilityState !== "visible" || now - last < 10_000) return;
+      last = now;
+      void agent.prepareReply(prepareScope, prepareModel).catch(() => {});
+    };
+  }, [prepareModel, prepareScope]);
+  useEffect(() => {
+    if (!prepareReply) return;
+    prepareReply();
+    window.addEventListener("focus", prepareReply);
+    document.addEventListener("visibilitychange", prepareReply);
+    return () => {
+      window.removeEventListener("focus", prepareReply);
+      document.removeEventListener("visibilitychange", prepareReply);
+    };
+  }, [prepareReply]);
   const chatPermissionMode = conversation.permissionOverride ?? null;
   const effectivePermissionMode = chatPermissionMode ?? permissionMode;
   const setChatPermissionMode = useCallback(
@@ -2478,6 +2649,7 @@ export function AgentProvider({
     [scope, pendingQuestion, updateConversation],
   );
   const companionChecking = assessingWriting || (!!conversation.runId && !!runs.current.get(conversation.runId)?.suggestion);
+  const quickReplyActive = !!conversation.runId && !!runs.current.get(conversation.runId)?.quickReply;
   // Before its run starts, an explicit request is the one requestWritingHelp is preparing;
   // assessingWriting changing with it re-renders, so the ref is current here.
   const companionRequested = companionChecking && (
@@ -3095,6 +3267,9 @@ export function AgentProvider({
       supportsPriority,
       priorityDescription,
       setPriorityMode,
+      quickReplies: quickReplyModel ? { enabled: quickRepliesEnabled, label: quickReplyModel.label } : null,
+      setQuickReplies,
+      prepareReply,
       models,
       modelsLoading,
       modelsError,
@@ -3140,6 +3315,7 @@ export function AgentProvider({
       openRequest,
       memory, forgetMemory,
       companionChecking,
+      quickReplyActive,
       companionRequested,
       writingFocus,
       writingStarters,
@@ -3196,6 +3372,7 @@ export function AgentProvider({
       dismissSkillOffer,
       conversation,
       investigate,
+      recordResearch,
       send,
       steer,
       stop,
@@ -3233,6 +3410,10 @@ export function AgentProvider({
       supportsPriority,
       priorityDescription,
       setPriorityMode,
+      quickReplyModel,
+      quickRepliesEnabled,
+      setQuickReplies,
+      prepareReply,
       models,
       modelsLoading,
       modelsError,
@@ -3278,6 +3459,7 @@ export function AgentProvider({
       openRequest,
       memory, forgetMemory,
       companionChecking,
+      quickReplyActive,
       companionRequested,
       writingFocus,
       writingStarters,
@@ -3332,6 +3514,7 @@ export function AgentProvider({
       dismissSkillOffer,
       conversation,
       investigate,
+      recordResearch,
       send,
       steer,
       stop,

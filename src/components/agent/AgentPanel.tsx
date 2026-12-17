@@ -1,12 +1,18 @@
+import { AgentFace } from "./AgentFace";
+import { useChatResearch } from "./ideas/useChatResearch";
+import { useReplyScroll } from "./useReplyScroll";
+import { watchReply } from "./replyTiming";
+import { replyActivity } from "./ReplyActivity";
 import { WorkingMemory } from "./WorkingMemory";
 import { HypothesisCard } from "./HypothesisCard";
-import { Ideas } from "./ideas/Ideas";
-import { ResearchPanel, type ResearchDraft } from "./ideas/ResearchPanel";
+import { ChatSources, SourceButton, useReportDraft, reportModels } from "./ideas/ChatSources";
+import { ReportPanel } from "./ideas/ReportPanel";
+import { excludesWeb, reportIntent, type ReportOptions } from "../../lib/agent/ideas/chatScope";
+import { isLocalResearchModel } from "../../services/agent";
 import { serializeSelection } from "../../lib/agent/documentTools";
 import { McpServices } from "./McpServices";
 import { ContextCenter } from "./ContextCenter";
 import type { AttachedContext, ContextRead } from "../../lib/agent/context";
-import { SentimentMeter } from "./SentimentMeter";
 import { AntigravitySignIn } from "./AntigravitySignIn";
 import { EngineRoomSignIn } from "./EngineRoomSignIn";
 import {
@@ -91,7 +97,7 @@ import {
   type AgentProvider,
   type PermissionMode,
 } from "../../services/agent";
-import { confidentIntent, inlineAgentPrompt, leavesRequestOpen, routeMessage, type ResponseMode } from "../../lib/agent/inlineDecision";
+import { chatDecision, classifyWithBudget, confidentIntent, conversationalTurn, inlineAgentPrompt, leavesRequestOpen, quickReplyPrompt, quickWordingTurn, type ResponseMode } from "../../lib/agent/inlineDecision";
 import { agentPresence, displayInstruction } from "./InlineAgentActivity";
 import { ModelPicker } from "./ModelPicker";
 import { WritingCompanionPointer } from "./WritingCompanionPointer";
@@ -347,53 +353,44 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
   const [reviewIndex, setReviewIndex] = useState(-1);
   const [sending, setSending] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
-  const [ideasMode, setIdeasMode] = useState<"develop" | "capture" | "research" | null>(null);
-  const research = ideasMode === "research";
-  const IdeaSurface = research ? ResearchPanel : Ideas;
-  const researchInput = useRef<HTMLTextAreaElement>(null);
-  const researchDraft = useRef<ResearchDraft | undefined>(undefined);
-  const { setResearchActive, prepareCompanionMessage, focusPanel } = agent;
-  const openResearch = useCallback(() => {
-    setContextOpen(false);
-    // Pause note starters in the same render that opens the panel from the editor.
-    prepareCompanionMessage();
-    setResearchActive(true);
-    setIdeasMode("research");
-    focusPanel();
-  }, [focusPanel, prepareCompanionMessage, setResearchActive]);
-  useLayoutEffect(() => {
-    if (research) return () => setResearchActive(false);
-  }, [research, setResearchActive]);
+  const [reportId, setReportId] = useState<string>();
+  const hasReport = reportId !== undefined;
   const projectFile = currentNote && isProjectFileId(currentNote.id);
   const profile = agent.workspaceProfile;
   const accessNotice = projectFile && profile && !profile.projects
     ? "Linked projects are disabled for this workspace."
-    : standalone && profile?.isolated ? "Open this file from an allowed project or the notes folder to use Ideas and Research." : null;
+    : standalone && profile?.isolated ? "Open this file from an allowed project or the notes folder to check sources and save reports." : null;
   const ideaDocument = notesFolder && currentNote && profile && agent.editor && !accessNotice
     ? { noteId: currentNote.id, folder: notesFolder, profile, editor: agent.editor }
     : null;
-  const canOpenIdeas = !!ideaDocument;
-  useEffect(() => { setIdeasMode(null); }, [currentNote?.id]);
+  const draft = currentNote ? (drafts[currentNote.id] ?? "") : "";
+  const reportDraft = useReportDraft(ideaDocument);
+  const requestedReport = reportIntent(draft, reportDraft.options);
+  const preparing = hasReport || !!reportDraft.menu || !!requestedReport;
+  const search = useChatResearch(ideaDocument, setReportId, preparing);
+  const canCheck = !!ideaDocument && !search.busy && !reportDraft.busy;
+  useLayoutEffect(() => { setReportId(undefined); }, [currentNote?.id, profile?.token]);
+  const startReport = (intent: "research" | "develop" | "attach") => {
+    setReportId(undefined);
+    setContextOpen(false);
+    agent.prepareCompanionMessage();
+    if (intent !== "attach") reportDraft.setOptions({ ...reportDraft.options, intent });
+    reportDraft.setMenu(intent === "attach" ? "attach" : null);
+    if (intent === "develop" && !draft.trim()) setDraft("Develop this idea.");
+    agent.focusPanel();
+  };
   useEffect(() => {
     const openTool = (event: KeyboardEvent) => {
-      if (!canOpenIdeas || !(event.metaKey || event.ctrlKey) || !event.shiftKey ||
+      if (!canCheck || !(event.metaKey || event.ctrlKey) || !event.shiftKey ||
           event.altKey || event.repeat || event.isComposing || event.defaultPrevented) return;
-      if (event.code === "KeyR") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!ideasMode || research) openResearch();
-        return;
-      }
-      if (event.code !== "KeyK" || research) return;
+      if (event.code !== "KeyR" && event.code !== "KeyK") return;
       event.preventDefault();
       event.stopPropagation();
-      setContextOpen(false);
-      setIdeasMode("capture");
-      if (!visible) agent.focusPanel();
+      startReport(event.code === "KeyK" ? "attach" : "research");
     };
     window.addEventListener("keydown", openTool, true);
     return () => window.removeEventListener("keydown", openTool, true);
-  }, [canOpenIdeas, ideasMode, research, openResearch, visible, agent.focusPanel]);
+  });
   // ⌘⇧J opens the context center while the panel is open; ⌘J alone toggles the panel.
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
@@ -415,7 +412,11 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
   const skillListId = useId();
   const mentionListId = useId();
   const { skills } = useSkills();
-  const scroll = useRef<HTMLDivElement>(null);
+  const { scroll, behind, latest } = useReplyScroll(visible, currentNote?.id, !hasReport, agent.conversation.items[0]?.id);
+  const [quote, setQuote] = useState<{ item: string; text: string; picked: boolean }>();
+  const [queue, setQueue] = useState<{ key: string; noteId: string; text: string; scope: string; sessionId?: string | null; options: ReportOptions; paused?: boolean }[]>([]);
+  const dispatching = useRef(false);
+  const timing = useRef<ReturnType<typeof watchReply> | undefined>(undefined);
   const status = agent.status;
   const conversation = agent.conversation;
   // A sent message carries note context for the model; show only what the user typed.
@@ -426,16 +427,15 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
   const home = useRef<HTMLSpanElement>(null);
   const [pointerReplay, setPointerReplay] = useState(0);
   const offerInTranscript = useMemo(() => !!agent.writingOffer && hasWritingOfferCard(conversation.items, agent.writingOffer.id), [conversation.items, agent.writingOffer?.id]);
-  const running = conversation.runId !== null;
+  const running = search.busy || conversation.runId !== null;
   // A background check-in keeps the conversation's earlier context (none on a
   // note just opened), so only the writer's own run owns the title and passage.
   const writerRun = running && !agent.companionChecking;
-  const contextTitle = writerRun && !ideasMode
+  const contextTitle = writerRun && !hasReport && !search.busy
     ? conversation.context?.noteTitle
     : currentNote?.title;
   const hasRunSelection = writerRun && !!conversation.context?.selection;
   const selectionSummary = writerRun && !hasRunSelection ? null : selection;
-  const draft = currentNote ? (drafts[currentNote.id] ?? "") : "";
   const codexReady = status?.status === "ready";
   const antigravityReady = !!agent.antigravityEnabled && agent.antigravityStatus?.status === "ready";
   const engineRoomReady = agent.engineRoomStatus?.status === "ready";
@@ -446,27 +446,42 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     : undefined;
   const needsPlanNotice =
     provider === "chatgpt" && status?.account?.planUsage && !status.account.planNoticeSeen;
-  const showChatGptSignIn = status?.status === "signed_out" && !antigravityReady && !engineRoomReady;
-  const reason = !currentNote
-    ? "Open a note to start a conversation."
-    : !anyReady && agent.statusLoading
-      ? "Checking your ChatGPT account…"
-      : !anyReady && agent.antigravityEnabled && agent.antigravityLoading
-        ? "Checking Antigravity…"
-        : !anyReady && agent.engineRoomLoading
-          ? "Checking Engine Room…"
-          : !anyReady && !status
-            ? (agent.statusError ?? "ChatGPT is unavailable. Try again.")
-            : !anyReady
-              ? (status?.detail ??
-                (status?.status === "signed_out"
-                  ? "Sign in with ChatGPT to get started."
-                  : "Codex is unavailable. Try again."))
-              : needsPlanNotice
-                ? "Confirm ChatGPT plan use above to continue."
-                : agent.modelsLoading
-                  ? "Loading models…"
-                  : agent.modelsError;
+  const route = requestedReport && reportDraft.options.route;
+  const reportRoles = route ? [route.researcher, route.reviewer, ...(route.workers ?? []).map(w => w.model)] : [];
+  const localReport = !!reportRoles.length && reportRoles.every(isLocalResearchModel);
+  const showChatGptSignIn = !localReport && status?.status === "signed_out" && !antigravityReady && !engineRoomReady;
+  const selectedReady = provider === "chatgpt" ? codexReady : provider === "engineroom" ? engineRoomReady : antigravityReady;
+  const reason = (() => {
+    if (reportDraft.busy) return "Attaching sources…";
+    if (search.busy) return null;
+    if (search.pending) return "Retry saving the report or dismiss it before sending another message.";
+    if (!currentNote) return "Open a note to start a conversation.";
+    if (!profile) return "Loading workspace…";
+    if (reportRoles.length) {
+      if (reportRoles.some(id => isLocalResearchModel(id) && !reportDraft.local.some(m => m.id === id))) {
+        return "Connect the assigned model in Sources → Report settings.";
+      }
+      const connected = reportModels(agent, reportDraft.local);
+      if (reportRoles.some(id => !connected.some(m => m.id === id))) {
+        return "Choose a connected model for each role in Sources.";
+      }
+      if (reportRoles.some(id => !isLocalResearchModel(id) && modelProvider(id) === "chatgpt") &&
+          status?.account?.planUsage && !status.account.planNoticeSeen) return "Confirm ChatGPT plan use above to continue.";
+      return null;
+    }
+    // Wait for the selected provider. Another account may be ready first.
+    if (agent.statusLoading && (!anyReady || (provider === "chatgpt" && !status))) return "Checking your ChatGPT account…";
+    if (agent.antigravityEnabled && agent.antigravityLoading && (!anyReady || (provider === "antigravity" && !agent.antigravityStatus))) return "Checking Antigravity…";
+    if (agent.engineRoomLoading && (!anyReady || (provider === "engineroom" && !agent.engineRoomStatus))) return "Checking Engine Room…";
+    if (!anyReady && !status) return agent.statusError ?? "ChatGPT is unavailable. Try again.";
+    if (!anyReady) return status?.detail ?? (status?.status === "signed_out"
+      ? "Sign in with ChatGPT to get started." : "Codex is unavailable. Try again.");
+    if (needsPlanNotice) return "Confirm ChatGPT plan use above to continue.";
+    if (agent.modelsLoading) return "Loading models…";
+    if (agent.modelsError) return agent.modelsError;
+    if (!selectedReady) return "Choose a model from a connected account.";
+    return null;
+  })();
   useLayoutEffect(() => {
     const editor = agent.editor;
     if (!editor) {
@@ -504,45 +519,57 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
   const { composerFocusRequest, takeComposerFocus } = agent;
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (takeComposerFocus()) (researchInput.current ?? composer.current)?.focus({ preventScroll: true });
+      if (takeComposerFocus()) {
+        const source = composer.current?.closest(".agent-panel")?.querySelector<HTMLTextAreaElement>('.chat-sources textarea[aria-label="Link or source text"]');
+        (reportDraft.menu === "attach" && source ? source : composer.current)?.focus({ preventScroll: true });
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [composerFocusRequest, takeComposerFocus]);
-  useLayoutEffect(() => {
-    if (visible && scroll.current)
-      scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [visible, conversation.items, conversation.error, conversation.computerUnavailable, conversation.cancelled, running, agent.writingOffer?.id, agent.writingSuggestion]);
-  // The composer grows when its pills return after a send, shrinking the log.
-  // A log resting at its end stays there, so the newest message isn't covered.
   useEffect(() => {
-    const log = scroll.current;
-    if (!log) return;
-    let atEnd = true;
-    const onScroll = () => {
-      atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
-    };
-    const observer = new ResizeObserver(() => {
-      if (atEnd) log.scrollTop = log.scrollHeight;
-    });
-    log.addEventListener("scroll", onScroll, { passive: true });
-    observer.observe(log);
-    return () => {
-      log.removeEventListener("scroll", onScroll);
-      observer.disconnect();
-    };
-  }, []);
+    setQuote(undefined);
+  }, [currentNote?.id, conversation.sessionId]);
+  useLayoutEffect(() => () => {
+    timing.current?.cancel();
+    timing.current = undefined;
+  }, [currentNote?.id, visible, hasReport]);
+  const readQuote = () => {
+    if (quote?.picked) return;
+    const selection = window.getSelection();
+    const parent = selection?.anchorNode?.parentElement?.closest<HTMLElement>("[data-transcript-item]");
+    const text = selection?.toString().trim();
+    const item = parent?.dataset.transcriptItem;
+    setQuote(item && text && text.length <= 4000 && parent?.contains(selection?.focusNode ?? null) &&
+      conversation.items.some(row => row.id === item && row.type === "text")
+      ? { item, text, picked: false } : undefined);
+  };
   useEffect(() => {
     setReviewIndex(-1);
   }, [currentNote?.id]);
   const { pendingQuestion, answerQuestion } = agent;
   const waiting = !!pendingQuestion;
-  // While Codex works on a request, a message redirects it instead of waiting its turn.
-  const steering = running && !agent.companionChecking && !waiting && provider === "chatgpt";
+  // An edit sent during a read-only reply needs its own turn with editing tools.
+  const steering = !requestedReport && !excludesWeb(draft) && !search.busy && running && !agent.companionChecking && !agent.quickReplyActive && !waiting && provider === "chatgpt";
+  const queuing = writerRun && !waiting && !steering;
+  const queueScope = JSON.stringify([currentNote?.id, agent.editor?.storage.scratchDocument.session, agent.model, profile?.token,
+    agent.quickReplies?.enabled, agent.webAccess, agent.computerAccess, agent.permissionMode, conversation.permissionOverride, selection?.range]);
+  const queued = queue.filter(entry => entry.noteId === currentNote?.id);
   // Text is flowing while the latest reply grew moments ago. A reply that has
   // stopped growing, or an older one under a new run, gets the working
   // indicator instead of a caret promising words that aren't coming.
   const lastItem = conversation.items[conversation.items.length - 1];
   const lastText = lastItem?.type === "text" ? lastItem.text : null;
+  const stoppedReply = useMemo(() => {
+    if (writerRun) return;
+    for (let i = conversation.items.length - 1; i >= 0; i--) {
+      const item = conversation.items[i];
+      if (item.type === "user") break;
+      if (item.type === "text") return item.stopped ? item : undefined;
+    }
+  }, [writerRun, conversation.items]);
+  useLayoutEffect(() => {
+    if (import.meta.env.DEV) timing.current?.update(conversation);
+  });
   const seenText = useRef(lastText);
   const [flowing, setFlowing] = useState(false);
   useEffect(() => {
@@ -593,9 +620,9 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
   useEffect(() => {
     if (asked && !agent.companionRequested && !sending) setAsked(null);
   }, [asked, agent.companionRequested, sending]);
-  const sendLabel = pendingQuestion ? "Send answer" : steering ? "Steer agent" : "Send message";
+  const sendLabel = pendingQuestion ? "Send answer" : steering ? "Steer agent" : queuing ? "Queue message" : "Send message";
   // A skill starts a request, so answers and steering stay plain text.
-  const offersSkills = agent.workspaceProfile?.skills && visible && !!currentNote && !pendingQuestion && !steering && skills !== null;
+  const offersSkills = agent.workspaceProfile?.skills && visible && !!currentNote && !pendingQuestion && !writerRun && skills !== null;
   const typedSkill = offersSkills && !menusClosed ? skillQuery(draft, caret) : null;
   const skillMatches = useMemo(
     () => (typedSkill === null || !skills ? [] : matchSkills(skills, typedSkill)),
@@ -620,7 +647,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     draft,
     caret,
     noteId: currentNote?.id ?? null,
-    enabled: !!agent.workspaceProfile && visible && !!currentNote && !pendingQuestion && !steering && !menusClosed && !skillMenuOpen,
+    enabled: !!agent.workspaceProfile && visible && !!currentNote && !pendingQuestion && !writerRun && !menusClosed && !skillMenuOpen,
     setDraft,
     placeCaret,
   });
@@ -653,11 +680,24 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
   );
   const submit = async () => {
     if (!currentNote || reason || sending || !draft.trim()) return;
+    const submitted = performance.now();
     const id = currentNote.id;
     if (pendingQuestion) {
       const text = draft.trim();
       setDrafts((previous) => ({ ...previous, [id]: "" }));
       await answerQuestion(text);
+      return;
+    }
+    const options = reportDraft.options;
+    if (requestedReport && (quote?.picked || invoked)) {
+      search.setNotice("Clear the quoted reply or skill before starting a report with sources.");
+      return;
+    }
+    reportDraft.setMenu(null);
+    if (queuing) {
+      setQueue(previous => [...previous, { key: crypto.randomUUID(), text: draft, noteId: id, scope: queueScope, sessionId: conversation.sessionId, options }]);
+      reportDraft.setOptions({});
+      setDraft("");
       return;
     }
     const text = draft;
@@ -669,13 +709,29 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
       if (!(await agent.steer(text))) setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
       return;
     }
+    const reference = quote?.picked ? quote : undefined;
+    setQuote(undefined);
     mention.clear(id);
     const restore = () => {
       setDrafts((previous) => ({ ...previous, [id]: previous[id] || text }));
       mention.restore(id, references);
+      if (reference) setQuote(reference);
     };
+    const investigation = !reference && !skill ? search.submit(text, references, options) : null;
+    if (investigation) {
+      reportDraft.setOptions({});
+      const outcome = await investigation;
+      if (outcome !== "completed") {
+        pauseQueue(id);
+        if (outcome === "failed") {
+          restore();
+          reportDraft.setOptions(options);
+        }
+      }
+      return;
+    }
     if (!references.length) {
-      await deliver(text, restore, { skill });
+      await deliver(text, restore, { skill, reference, submitted });
       return;
     }
     const editor = agent.editor;
@@ -686,7 +742,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
       restore();
       return;
     }
-    await deliver(text, restore, { skill, ...context });
+    await deliver(text, restore, { skill, reference, submitted, ...context });
   };
   /**
    * Route and send one message; `restore` puts it back if it never left. A
@@ -695,35 +751,114 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
    * So does one sent in a mode the panel already knows, such as an interview.
    */
   const deliver = async (text: string, restore: () => void,
-    { skill = null, mode, attached, reads }: {
+    { skill = null, mode, attached, reads, reference, submitted }: {
+      submitted?: number;
+      reference?: typeof quote;
       skill?: string | null; mode?: ResponseMode; attached?: AttachedContext[]; reads?: ContextRead[];
     } = {}) => {
     const editor = agent.editor;
+    const session = editor?.storage.scratchDocument.session;
+    const start = submitted ?? performance.now();
     setSending(true);
     try {
+      const report = search.needsReportCheck(text) ? await search.allowFollowUp() : undefined;
+      if (report === false) {
+        restore();
+        return false;
+      }
+      const limits = excludesWeb(text) || report?.noWeb ? { noWeb: true } : {};
       if (!editor) {
-        const sent = await agent.send(text, undefined, "coedit", { attached, reads });
+        const sent = await agent.send(text, undefined, "coedit", { attached, reads, ...limits });
         if (!sent) restore();
         return sent;
       }
-      const session = editor.storage.scratchDocument.session;
       agent.prepareCompanionMessage();
+      const continuation = !skill && !mode && !reference && !!stoppedReply &&
+        /^continue(?: from where you stopped)?[.! ]*$/i.test(text.trim());
+      if (continuation) {
+        mode = "discuss";
+        reference = { text: stoppedReply.text.slice(-4000), item: stoppedReply.id, picked: true };
+      }
+      const toneFollowUp = !skill && !mode && (reference || lastItem?.type === "text") &&
+        /^(?:(?:make (?:that|it)|a (?:little|bit)|try) )*(?:less formal|more formal|shorter|warmer|friendlier|more direct|punchier|less wordy|more casual)[.!? ]*$/i.test(text.trim());
+      const revisePrevious = !!toneFollowUp && !reference;
+      if (toneFollowUp) {
+        mode = "suggest";
+        if (!reference && lastItem?.type === "text") reference = { text: lastItem.text, item: lastItem.id, picked: true };
+      }
+      // Only the opt-in Gemini shortcut changes models for short replies.
+      const quickReply = !skill && !attached?.length && !reads?.length &&
+        (provider !== "antigravity" || agent.quickReplies?.enabled) &&
+        (toneFollowUp || (!reference && !mode && quickWordingTurn(text)));
+      const plainReply = quickReply || provider === "antigravity" && !skill && !attached?.length &&
+        (mode === "suggest" || continuation || (!mode && conversationalTurn(text) &&
+          !/\b(?:search|research|sources?|table|compare|options|diagram|interactive|show|list|map|form)\b/i.test(text)));
+      if (plainReply && !mode && provider !== "chatgpt") mode = "discuss";
       const decision = codexReady && provider === "chatgpt" && !skill && !mode
-        ? await routeMessage(editor, text, conversation.items)
+        ? chatDecision(text) ?? await classifyWithBudget(editor, text, conversation.items)
         : null;
       // The note changed while routing: this message was never meant for the new one.
       if (editor.isDestroyed || editor.storage.scratchDocument.session !== session) {
         restore();
         return false;
       }
-      const sent = await agent.send(inlineAgentPrompt(editor, text, mode ?? confidentIntent(decision)), undefined, "coedit",
-        { route: decision?.route, openRequest: leavesRequestOpen(decision), ...(skill ? { skill } : {}), attached, reads });
-      if (!sent) restore();
+      if (import.meta.env.DEV && scroll.current) {
+        timing.current?.cancel();
+        timing.current = watchReply(scroll.current, conversation, start);
+      }
+      const prompt = quickReply
+        ? quickReplyPrompt(editor, text, reference?.text, revisePrevious)
+        : inlineAgentPrompt(editor, text, mode ?? confidentIntent(decision), reference?.text, continuation);
+      const sent = await agent.send(prompt, undefined, "coedit",
+        { route: decision?.route, openRequest: mode === "suggest" || mode === "discuss" ? false : leavesRequestOpen(decision),
+          ...(plainReply && { plainReply }), ...(quickReply && { quickReply }), ...limits, ...(skill ? { skill } : {}), attached, reads });
+      if (!sent) {
+        timing.current?.cancel();
+        timing.current = undefined;
+        restore();
+      }
       return sent;
     } finally {
       setSending(false);
     }
   };
+  function pauseQueue(noteId?: string) {
+    setQueue(previous => previous.map(item => item.noteId === noteId ? { ...item, paused: true } : item));
+  }
+  // Only drain in the same conversation, document and access scope. A paused
+  // entry must go back through the composer for review before it can run.
+  useEffect(() => {
+    if (!queue.length) return;
+    // A report can start the first conversation. Bind the waiting messages to
+    // that session only after its checked turn has made it to durable storage.
+    const startsHere = lastItem?.type === "text" && lastItem.researchId && lastItem.researchId === search.savedId;
+    const paused = (entry: (typeof queue)[number]) => entry.scope !== queueScope || (!search.busy && (
+      search.interrupted || !!conversation.cancelled || !!conversation.error || !conversation.items.length ||
+      (entry.sessionId !== conversation.sessionId && (entry.sessionId != null || !startsHere))
+    ));
+    if (queue.some(entry => !entry.paused && paused(entry))) {
+      setQueue(previous => previous.map(entry => paused(entry) ? { ...entry, paused: true } : entry));
+      return;
+    }
+    if (!search.busy && startsHere && conversation.sessionId && queued.some(item => !item.paused && !item.sessionId)) {
+      setQueue(previous => previous.map(item => !item.paused && !item.sessionId ? { ...item, sessionId: conversation.sessionId } : item));
+      return;
+    }
+    const next = queued[0];
+    if (!next || next.paused || running || sending || waiting || reason || !visible || hasReport || dispatching.current) return;
+    dispatching.current = true;
+    setQueue(previous => previous.filter(entry => entry.key !== next.key));
+    const investigation = search.submit(next.text, [], next.options);
+    const finish = (completed: boolean) => {
+      dispatching.current = false;
+      setQueue(previous => completed ? [...previous] : [
+        { ...next, paused: true },
+        ...previous.map(item => item.noteId === next.noteId ? { ...item, paused: true } : item),
+      ]);
+    };
+    if (investigation) void investigation.then(outcome => finish(outcome === "completed"), () => finish(false));
+    else void deliver(next.text, () => {}).then(finish, () => finish(false));
+  }, [queue, queueScope, search.busy, search.interrupted, search.savedId, conversation.sessionId, running, sending, waiting, reason, visible, hasReport, conversation.cancelled, conversation.error, conversation.items.length]);
   // A suggestion goes out as its own message and leaves a half-written draft alone.
   // A background check-in gives way to a suggestion click just as it does to a typed message.
   const sendSuggestion = !reason && !sending && !writerRun && !waiting
@@ -736,6 +871,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     return turns.length - 1;
   }, [turns]);
   const selectionRange = selectionSummary?.range;
+  const pointer = agent.writingTarget ?? (hasRunSelection && !search.busy ? selectionRange : undefined);
   // An edit or a review goes to the main agent in a mode it already knows;
   // the rest are read-only offers. With a highlight, each works on it, not on
   // the passage around the cursor; without one, on the whole note.
@@ -763,10 +899,10 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     }));
   const selectionActions = selectionRange && !reason ? actionsFor(SELECTION_ACTIONS, selectionRange) : [];
   // Local research, source capture and local checks work without a hosted account.
-  if (ideaDocument && selectionRange)
+  if (canCheck && selectionRange)
     selectionActions.unshift(
-      { label: "Research", title: "Research this selection", icon: SearchIcon, onSelect: openResearch },
-      { label: "Develop", title: "Develop this idea", icon: FileDescriptionIcon, onSelect: () => setIdeasMode("develop") },
+      { label: "Research", title: "Research this selection", icon: SearchIcon, onSelect: () => startReport("research") },
+      { label: "Develop", title: "Develop this idea", icon: FileDescriptionIcon, onSelect: () => startReport("develop") },
     );
   const passage = selectionRange && currentNote && !projectFile && !standalone ? () => {
     const editor = agent.editor;
@@ -796,7 +932,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     if (agent.editor && workRange) scrollPositionIntoView(agent.editor, workRange.from);
   }, [agent.editor, workRange]);
   const presence = agentPresence(agent, sending);
-  const suggestion = agent.writingSuggestion;
+  const suggestion = preparing || search.busy ? null : agent.writingSuggestion;
   const navigate = (direction: number) => {
     const next =
       reviewIndex < 0
@@ -815,7 +951,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     }
     return null;
   }, [conversation.items]);
-  const offer = agent.writingOffer;
+  const offer = preparing || search.busy ? null : agent.writingOffer;
   useEffect(() => {
     if (!visible || contextOpen || offer?.prepared.requested !== "challenge") return;
     // Selection actions can leave keyboard focus in the note or on the WebView body.
@@ -862,10 +998,10 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
       inert={!visible}
     >
       {visible && <ResizeHandle />}
-      {visible && agent.editor && agent.writingFocus && agent.writingTarget && (
+      {visible && agent.editor && pointer && (
         <WritingCompanionPointer
           key="writing-companion-pointer"
-          editor={agent.editor} range={agent.writingTarget} kind={agent.writingFocus}
+          editor={agent.editor} range={pointer} kind={agent.writingFocus ?? "clarity"}
           preparedOffer={offer && !offer.stale ? offer.prepared : null}
           originRef={home} replayTrigger={pointerReplay + agent.writingOfferReplay}
           followTarget={agent.argumentMap && offer && !offer.stale
@@ -879,10 +1015,10 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
       <div className="agent-panel-inner" style={{ width: agent.width }}>
         <header className="agent-panel-header">
           {/* Where the writing pointer starts when it travels to a passage. */}
-          <span ref={home} className="shrink-0" aria-hidden="true" />
-          {research ? <div className="research-heading">
+          <span ref={home} className="shrink-0" aria-hidden="true"><AgentFace looking={!!pointer} /></span>
+          {hasReport ? <div className="research-heading">
             <SearchIcon className="size-4" />
-            <span>Research</span>
+            <span>Report</span>
             <small title={contextTitle}>{contextTitle}</small>
           </div> : <>
           <ModelPicker
@@ -899,6 +1035,8 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
             supportsPriority={!!agent.supportsPriority}
             priorityDescription={agent.priorityDescription ?? null}
             onTogglePriority={agent.setPriorityMode}
+            quickReplies={agent.quickReplies}
+            onToggleQuickReplies={agent.setQuickReplies}
             fastEditor={fastEditorLabel ? { enabled: agent.fastEditorHandoff, label: fastEditorLabel } : null}
             onToggleFastEditor={agent.setFastEditorHandoff}
           />
@@ -919,7 +1057,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
                 <IconButton
                   tabIndex={0}
                   aria-label="Earlier conversations"
-                  disabled={running || !agent.history.length}
+                  disabled={running || (!agent.history.length && !ideaDocument)}
                 >
                   <HistoryIcon className="w-4 h-4" />
                 </IconButton>
@@ -934,6 +1072,9 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
                 <DropdownMenu.Label className="agent-panel-history-label">
                   Conversations about this note
                 </DropdownMenu.Label>
+                {ideaDocument && <DropdownMenu.Item className="agent-panel-history-item" onSelect={() => setReportId("")}>
+                  Reports for this document
+                </DropdownMenu.Item>}
                 {agent.history.map((entry) => (
                   <DropdownMenu.Item
                     key={entry.id}
@@ -982,24 +1123,16 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
             onManage={onManageServers ? () => { setContextOpen(false); onManageServers(); } : undefined}
           />
         )}
-        {!research && <div className="agent-panel-context">
+        {!hasReport && <div className="agent-panel-context">
           <span className="truncate font-medium text-text" title={contextTitle}>
             {contextTitle || "No note selected"}
           </span>
           <span aria-hidden="true">·</span>
           <span role="status" aria-live="polite" className="min-w-0 truncate">
-            {presence.label}
+            {search.busy ? search.phase : !anyReady ? (localReport ? "On this Mac" : "Connect an agent") : presence.label}
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-2.5 self-center">
-          {ideaDocument && !ideasMode && <>
-            <button type="button" title="Research a question (⌘⇧R)" aria-keyshortcuts="Meta+Shift+R Control+Shift+R"
-              className="agent-panel-link shrink-0" onClick={openResearch}>Research</button>
-            <button type="button" title="Develop an idea or capture a source (⌘⇧K)"
-              className="agent-panel-link shrink-0" onClick={() => setIdeasMode("develop")}
-              disabled={running && !agent.companionChecking}>Ideas</button>
-          </>}
-          <SentimentMeter />
-          {(agent.coediting || running || agent.canFollowAlong) && (
+          {!search.busy && (agent.coediting || running || agent.canFollowAlong) && (
             <button
               type="button"
               className="agent-panel-link shrink-0"
@@ -1017,20 +1150,20 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
         {currentNote && !notesFolder && onChooseWorkspace && (
           <p className="mx-4 mb-2 text-xs text-text-muted">
             <button type="button" className="agent-panel-link" onClick={onChooseWorkspace}>Choose a notes folder</button>
-            {" "}to use Ideas and Research. This file stays where it is.
+            {" "}to check sources and save reports. This file stays where it is.
           </p>
         )}
         {accessNotice && <p className="mx-4 mb-2 text-xs text-text-muted">{accessNotice}</p>}
-        {ideasMode && ideaDocument ? (
-          <IdeaSurface key={ideaDocument.noteId} {...ideaDocument}
-            questionRef={researchInput} draftRef={researchDraft}
-            blocked={running && !agent.companionChecking ? "Agent busy" : research ? null : reason}
-            visible={visible} onHandoff={text => {
-              setDraft(draft.trim() ? `${draft}\n\n${text}` : text);
-              setIdeasMode(null);
+        {hasReport && ideaDocument ? (
+          <ReportPanel key={ideaDocument.noteId} doc={ideaDocument} initialId={reportId}
+            chat={search} visible={visible} onClose={() => setReportId(undefined)}
+            compose={(options, text) => {
+              reportDraft.setOptions(options);
+              reportDraft.setMenu(null);
+              if (text) setDraft(draft.trim() ? draft + "\n\n" + text : text);
+              setReportId(undefined);
               requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
-            }}
-            captureFirst={ideasMode === "capture"} onClose={() => setIdeasMode(null)} />
+            }} />
         ) : <>
         <OpenNoteContext.Provider value={openNote}>
           <TraceLookupContext.Provider value={traceLookup}>
@@ -1038,43 +1171,49 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
           <WritingOfferContext.Provider value={offerControls}>
           <div
             ref={scroll}
+            onMouseUp={readQuote}
+            onKeyUp={readQuote}
             className="agent-panel-messages"
             role="log"
             aria-label="Conversation"
             aria-busy={running}
           >
             <WorkingMemory />
-            {!conversation.items.length && !offer && !suggestion && (
+            {!search.busy && !conversation.items.length && !offer && !suggestion && (
               <div className="agent-panel-empty">
                 <h2 className="text-sm font-medium">A second pair of eyes.</h2>
                 <p className="text-xs leading-relaxed text-text-muted">
-                  Ask a question, refine a passage, or work through an idea.
-                  Edits land directly, and the agent follows your changes as you write.
+                  Ask about the draft, develop an idea, or describe an edit. Use Sources to check a claim.
                 </p>
               </div>
             )}
             {turns.map((turn, turnIndex) => (
               <SuggestionContext.Provider key={turn.id} value={turnIndex === lastReplyTurnIndex ? sendSuggestion : null}>
-                {turn.items.map((item, index) => (
+                {replyActivity(turn.items, (item, index) => (
                   // A wrapper that takes no box, so a map step can find the message it came from.
-                  <div key={item.id} data-transcript-item={item.id} className="contents">
-                  <AgentMessage
-                    item={item}
-                    active={running && turnIndex === turns.length - 1}
-                    streaming={
-                      running &&
-                      turnIndex === turns.length - 1 &&
-                      index === turn.items.length - 1 &&
-                      (item.type === "text" || item.type === "thinking")
-                    }
-                    pendingQuestionId={pendingQuestion?.id ?? null}
-                    onAnswer={answer}
-                    onDismissOffer={agent.dismissSkillOffer}
-                    onStopSubagent={(runId, workerId) => void agent.stopSubagent(runId, workerId)}
-                    onStopAllSubagents={(runId) => void agent.stopAllSubagents(runId)}
-                    onDrainSubagents={(runId) => void agent.drainSubagents(runId)}
-                    onCleanupSubagents={(runId, swarmId) => void agent.cleanupSubagents(runId, swarmId)}
-                  />
+                  <div key={item.id} data-transcript-item={item.id} data-latest={item === lastItem || undefined} className="contents">
+                  {item.type === "text" && item.researchId
+                    ? search.view(item.researchId, item.text, item.id)
+                    : <AgentMessage
+                        item={item}
+                        active={!search.busy && writerRun && turnIndex === turns.length - 1}
+                        streaming={
+                          !search.busy && writerRun &&
+                          turnIndex === turns.length - 1 &&
+                          (item.type === "text"
+                            ? conversation.pendingReplies?.has(item.id) ?? index === turn.items.length - 1
+                            : item.type === "thinking" && index === turn.items.length - 1)
+                        }
+                        flowing={flowing && item === lastItem}
+                        onContinue={item === stoppedReply && sendSuggestion ? () => sendSuggestion("Continue from where you stopped.") : undefined}
+                        pendingQuestionId={pendingQuestion?.id ?? null}
+                        onAnswer={answer}
+                        onDismissOffer={agent.dismissSkillOffer}
+                        onStopSubagent={(runId, workerId) => void agent.stopSubagent(runId, workerId)}
+                        onStopAllSubagents={(runId) => void agent.stopAllSubagents(runId)}
+                        onDrainSubagents={(runId) => void agent.drainSubagents(runId)}
+                        onCleanupSubagents={(runId, swarmId) => void agent.cleanupSubagents(runId, swarmId)}
+                      />}
                   </div>
                 ))}
                 <AgentTurnChanges items={turn.items} changes={turn.changes} turn={turnIndex + 1} />
@@ -1115,7 +1254,8 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
               </div>
             </section>
           )}
-          {workingPhase && (
+          {search.status}
+          {!search.busy && workingPhase && (
             <AgentWorking
               state={agent.companionChecking ? "reading" : stalled ? "thinking" : presence.state}
               label={asked && (sending || agent.companionRequested) ? asked
@@ -1125,19 +1265,19 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
               target={workRange ? { name: workTarget?.section ?? "your highlight", onShow: showWorkTarget } : null}
             />
           )}
-          {conversation.cancelled && (
+          {conversation.cancelled && !stoppedReply && (
             <p className="text-xs text-text-muted">
-              Paused. Edits already made are saved; use Undo in the note to undo an editor change.
+              Paused. You can undo any changes in the note.
             </p>
           )}
           {conversation.computerUnavailable && (
-            <section role="status" className="agent-panel-error">
-              <h3 className="text-sm font-medium">Computer access unavailable</h3>
+            <details className="agent-panel-computer-notice">
+              <summary>Computer access unavailable</summary>
               <p className="text-xs text-text-muted leading-relaxed">
                 Chat and note editing are still available. {conversation.computerUnavailable.message}
               </p>
               <ComputerPermissions permissions={conversation.computerUnavailable.permissions} />
-            </section>
+            </details>
           )}
           {conversation.error && (
             <section role="alert" className="agent-panel-error">
@@ -1198,6 +1338,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
           )}
           <PlanNotice />
           </div>
+          {behind && <button type="button" className="agent-panel-link jump-latest" onClick={latest}>Jump to latest</button>}
           </WritingOfferContext.Provider>
           </TraceReopenContext.Provider>
           </TraceLookupContext.Provider>
@@ -1240,6 +1381,27 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
           </div>
         )}
         <div className="agent-panel-composer">
+          {queued.length > 0 && <div className="reply-queue">
+            {queued.map(entry => <div className="reply-stopped" key={entry.key}>
+              <span className="truncate">{entry.paused ? "Paused" : "Queued"} · {entry.text}</span>
+              <button type="button" className="agent-panel-link" disabled={!!draft.trim()} onClick={() => {
+                setDraft(entry.text);
+                reportDraft.setOptions(entry.options);
+                setQueue(previous => previous.filter(item => item.key !== entry.key));
+                composer.current?.focus();
+              }}>Edit</button>
+              <button type="button" className="agent-panel-link" onClick={() =>
+                setQueue(previous => previous.filter(item => item.key !== entry.key))}>Remove</button>
+            </div>)}
+          </div>}
+          {quote && !writerRun && !waiting && <div className="reply-stopped">
+            <span className="truncate">“{quote.text}”</span>
+            {quote.picked ? <button type="button" className="agent-panel-link" onClick={() => setQuote(undefined)}>Remove quote</button>
+              : <button type="button" className="agent-panel-link" onClick={() => {
+                setQuote({ ...quote, picked: true });
+                composer.current?.focus();
+              }}>Quote in chat</button>}
+          </div>}
           {showChatGptSignIn && (
             <div className="mb-3 space-y-2">
               <p className="text-xs text-text-muted leading-relaxed">
@@ -1248,7 +1410,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
               <ContinueWithChatGPT />
             </div>
           )}
-          {reason && !showChatGptSignIn && (
+          {!search.busy && reason && !showChatGptSignIn && (
             <p
               className="mb-2 flex items-center gap-2 text-xs text-text-muted"
               role="status"
@@ -1283,10 +1445,10 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
             </button>
           )}
           {/* Work on the whole note; a highlight or reference brings its own focus instead. */}
-          {!waiting && !draft && !mention.mentions.length && !offer && !reason && !selectionSummary && (
+          {!conversation.items.length && !writerRun && !reportDraft.menu && !requestedReport && !waiting && !draft && !mention.mentions.length && !offer && !reason && !selectionSummary && (
             <>
-              <AgentActions actions={noteActions} label="Work on the whole note"
-                busy={sending || (running && !agent.companionChecking)} />
+              {!agent.writingStarters.length && <AgentActions actions={noteActions} label="Work on the whole note"
+                busy={sending || (running && !agent.companionChecking)} />}
               {/* Once the agent has read the note, a couple of its own next moves for it. */}
               {agent.writingStarters.length > 0 && (
                 <div className="agent-panel-starters" aria-label="Suggested for this note">
@@ -1298,6 +1460,9 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
               )}
             </>
           )}
+          {ideaDocument && !waiting && <ChatSources key={ideaDocument.noteId} doc={ideaDocument} draft={reportDraft}
+            question={draft} disabled={sending} selection={!!selectionSummary} references={mention.mentions.length}
+            onHistory={() => { reportDraft.setMenu(null); setReportId(""); }} />}
           <div className="agent-panel-input-wrap" data-holding={selectionSummary || mention.mentions.length ? "" : undefined}>
             {typedSkill !== null && (
               <SkillMenu
@@ -1352,7 +1517,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
                   ? "Type your answer…"
                   : steering
                     ? "Steer the agent…"
-                    : selectionSummary
+                    : queuing ? "Queue a follow-up…" : selectionSummary
                       ? "Ask about this passage…"
                       : mention.mentions.length
                         ? (mention.mentions.length === 1 ? "Ask about this reference…" : "Ask about these references…")
@@ -1360,7 +1525,9 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
               }
               value={draft}
               readOnly={!currentNote}
+              onFocus={() => agent.prepareReply?.()}
               onChange={(event) => {
+                if (!draft) agent.prepareReply?.();
                 setDraft(event.target.value);
                 setCaret(event.target.selectionStart);
                 setSkillIndex(0);
@@ -1431,7 +1598,8 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
               }}
             />
             <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
-              <span className="min-w-0 text-[10px] text-text-muted">
+              {ideaDocument && !waiting && <SourceButton draft={reportDraft} disabled={sending} />}
+              <span className="min-w-0 truncate text-[10px] text-text-muted">
                 {skillMenuOpen && skillMatches.length
                   ? "↑↓ to choose · Tab to complete · Esc to close"
                   : mentionMenuOpen && mention.matches.length
@@ -1444,7 +1612,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
                     ? draft.trim()
                       ? "Enter to steer · ⇧ Enter for newline"
                       : "Type to steer, or keep editing."
-                    : running
+                    : queuing ? "Enter to queue · ⇧ Enter for newline" : running
                       ? "You can keep editing."
                       : "Enter to send · ⇧ Enter for newline"}
               </span>
@@ -1455,13 +1623,15 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
                     aria-label="Stop agent"
                     title="Stop the agent"
                     onClick={() => {
-                      void agent.stop();
+                      pauseQueue(currentNote?.id);
+                      if (search.busy) search.stop();
+                      else void agent.stop();
                     }}
                   >
                     <StopIcon className="w-4 h-4" />
                   </IconButton>
                 )}
-                {(!running || waiting || (steering && !!draft.trim())) && (
+                {(!writerRun || waiting || !!draft.trim()) && (
                   <IconButton
                     tabIndex={0}
                     aria-label={sendLabel}

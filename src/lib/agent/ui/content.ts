@@ -26,6 +26,8 @@ export function splitReply(text: string, streaming: boolean): ReplySegment[] {
   const lines = text.split("\n");
   let prose: string[] = [];
   let spec: Spec | null = null;
+  let specStart = 0;
+  let literal: string | undefined;
   const flushProse = () => {
     const joined = prose.join("\n");
     if (joined.trim()) segments.push({ type: "text", text: joined });
@@ -34,13 +36,31 @@ export function splitReply(text: string, streaming: boolean): ReplySegment[] {
   lines.forEach((line, index) => {
     const isLast = index === lines.length - 1;
     if (!spec) {
-      if (FENCE_OPEN.test(line)) {
+      if (literal) {
+        prose.push(line);
+        const close = /^ {0,3}(\x60{3,}|~{3,})\s*$/.exec(line)?.[1];
+        if (close?.startsWith(literal)) literal = undefined;
+      } else if (FENCE_OPEN.test(line)) {
         flushProse();
         spec = emptySpec();
-      } else prose.push(line);
+        specStart = index + 1;
+      } else {
+        literal = /^ {0,3}(\x60{3,}|~{3,})/.exec(line)?.[1];
+        prose.push(line);
+      }
       return;
     }
     if (FENCE_CLOSE.test(line)) {
+      // Engine Room sends a complete JSON object, while the other providers
+      // stream patches. Only try the object form once the fence closes.
+      if (!spec.root) {
+        try {
+          const whole = JSON.parse(lines.slice(specStart, index).join("\n"));
+          spec = renderableSpec({ state: {}, ...whole }) ?? spec;
+        } catch {
+          // The renderer handles malformed blocks like incomplete patch streams.
+        }
+      }
       segments.push({ type: "spec", spec, complete: true });
       spec = null;
       return;

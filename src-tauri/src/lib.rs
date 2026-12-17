@@ -153,6 +153,8 @@ pub struct Settings {
     /// Enable priority/fast service tier for GPT models that support it.
     #[serde(rename = "agentPriorityMode")]
     pub agent_priority_mode: Option<bool>,
+    #[serde(rename = "agentQuickReplies")]
+    pub agent_quick_replies: Option<bool>,
     #[serde(rename = "agentPanelWidthPx")]
     pub agent_panel_width_px: Option<u32>,
     #[serde(rename = "agentComputerAccess")]
@@ -3966,6 +3968,7 @@ pub fn run() {
             agent::agent_status,
             agent::computer_permissions::agent_computer_permissions,
             agent::agent_list_models,
+            agent::codex::agent_prepare_reply,
             agent::agent_start_run,
             agent::omlx::agent_local_research_models,
             agent::pi::agent_pi_research_available,

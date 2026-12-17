@@ -2,12 +2,13 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { CitationReview, Claim, IdeaReport, Source } from "../../../lib/agent/ideas/types";
 import { sanitizeIdeaMarkdown } from "../../../lib/agent/ideas/workflow";
+import { checked } from "../../../lib/agent/ideas/guided";
 import { citationSection } from "../../../lib/agent/ideas/passages";
 import { errorMessage, openExternalUrl } from "../../../services/agent";
 import { MarkdownPreview } from "../AgentMarkdown";
 import "./IdeaReportView.css";
 
-const VIEWS = ["Map", "Design", "Evidence"] as const;
+const VIEWS = ["Design", "Evidence", "Map"] as const;
 type View = (typeof VIEWS)[number];
 
 const STATUS: Record<Claim["status"], string> = {
@@ -188,9 +189,10 @@ function claimStatus(claim: Claim, matchingQuotes: number) {
   return STATUS[claim.status];
 }
 
-function EvidenceView({ report, sources, onDevelop, onInsertFinding, onKeep }: {
+function EvidenceView({ report, sources, snapshot, onDevelop, onInsertFinding, onKeep }: {
   report: IdeaReport;
   sources: Map<string, Source>;
+  snapshot?: Source;
   onDevelop?: (focus: string) => void;
   onInsertFinding?: (markdown: string) => void;
   onKeep?: (source: Source) => void;
@@ -264,7 +266,7 @@ function EvidenceView({ report, sources, onDevelop, onInsertFinding, onKeep }: {
                       {source.title}
                     </button>
                   ) : <span>{source.title}</span>}
-                  <small>{SOURCE_KIND[source.kind]}{source.truncated ? " · Excerpt" : ""}</small>
+                  <small>{source === snapshot ? "This note" : SOURCE_KIND[source.kind]}{source.truncated ? " · Excerpt" : ""}</small>
                   {onKeep && url && source.kind === "url" && <button type="button" className="idea-report-button"
                     onClick={() => onKeep(source)}>Save source</button>}
                 </li>
@@ -297,6 +299,14 @@ function citationMarkdown({ source, quote, section, offset }: MatchedQuote) {
 
 function findingMarkdown(claim: Claim, quotes: MatchedQuote[]) {
   return [inlineMarkdown(claim.text), ...quotes.map(quote => "> " + citationMarkdown(quote))].join("\n\n");
+}
+
+export function checkedFindings(report: IdeaReport, sources: Source[]) {
+  const byId = new Map(sources.map(s => [s.id, s]));
+  return report.claims.filter(claim => checked(claim, byId)).map(claim => {
+    const quotes = verifiedQuotes(claim, byId);
+    return { text: claim.text, quotes, markdown: findingMarkdown(claim, quotes) };
+  });
 }
 
 // Rebuild from stored passages. A historic label alone cannot turn a claim into a checked finding.
@@ -353,9 +363,10 @@ export function insertionMarkdown(report: IdeaReport, sources: Map<string, Sourc
   return sections.join("\n\n");
 }
 
-export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = false, research, onKeep }: {
+export function IdeaReportView({ report, sources, snapshot, onDevelop, onInsert, stale = false, research, onKeep }: {
   report: IdeaReport;
   sources: Source[];
+  snapshot?: Source;
   onDevelop?: (focus: string) => void;
   onInsert?: (markdown: string) => void;
   research?: boolean;
@@ -364,8 +375,8 @@ export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = f
 }) {
   const id = useId();
   const map = useMemo(() => parseMap(report.map), [report.map]);
-  const tabs: readonly View[] = research ? ["Design", "Evidence", "Map"] : VIEWS;
-  const [view, setView] = useState<View>(() => !research && map ? "Map" : "Design");
+  const tabs = VIEWS;
+  const [view, setView] = useState<View>("Design");
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const design = useMemo(() => sanitizeIdeaMarkdown(report.markdown), [report.markdown]);
   const sourcesById = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
@@ -427,8 +438,8 @@ export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = f
           {view === "Design" && (design ? <MarkdownPreview text={design} /> : <p className="idea-report-muted">No design draft.</p>)}
         </div>
         <div role="tabpanel" tabIndex={0} id={`${id}-Evidence-panel`} aria-labelledby={`${id}-Evidence-tab`} hidden={view !== "Evidence"}>
-          <EvidenceView report={report} sources={sourcesById} onDevelop={onDevelop}
-            onInsertFinding={research && !stale ? onInsert : undefined} onKeep={onKeep} />
+          <EvidenceView report={report} sources={sourcesById} snapshot={snapshot} onDevelop={onDevelop}
+            onInsertFinding={findings && !stale && (!design || findings.supported.length > 1) ? onInsert : undefined} onKeep={onKeep} />
         </div>
       </div>
       {onInsert && !stale && design && (
@@ -442,7 +453,7 @@ export function IdeaReportView({ report, sources, onDevelop, onInsert, stale = f
             className={research ? "idea-report-button" : "idea-report-button idea-report-insert"}
             onClick={() => onInsert(research ? researchMarkdown(report, sourcesById) : insertionMarkdown(report, sourcesById))}
           >
-            {!findings ? "Insert into note" : caution || !findings.supported.length
+            {!findings ? "Insert full report" : caution || !findings.supported.length
               ? "Append draft with caveats" : "Append report to note"}
           </button>
         </footer>

@@ -75,6 +75,39 @@ function ThinkingMeter({ efforts, current }: { efforts: string[]; current: strin
   );
 }
 
+function ModelSwitch({ title, description, enabled, onToggle, editor = false }: {
+  title: string;
+  description: string;
+  enabled: boolean;
+  onToggle?: (enabled: boolean) => void;
+  editor?: boolean;
+}) {
+  return (
+    <div className="model-picker-section">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        data-active={enabled ? "true" : undefined}
+        data-tone={editor ? "fast" : undefined}
+        className="model-picker-priority-row"
+        onClick={() => onToggle?.(!enabled)}
+      >
+        <span className="model-picker-priority-badge" aria-hidden="true">
+          {editor ? <EngineRoomIcon className="w-3.5 h-3.5" /> : <BoltIcon className="w-3.5 h-3.5" filled={enabled} />}
+        </span>
+        <span className="model-picker-priority-copy">
+          <span className="model-picker-priority-title">{title}</span>
+          <span className="model-picker-priority-desc">{description}</span>
+        </span>
+        <span className="model-picker-switch" aria-hidden="true">
+          <span className="model-picker-switch-thumb" />
+        </span>
+      </button>
+    </div>
+  );
+}
+
 interface PopoverSnapshot {
   model: string;
   tab: AgentProvider;
@@ -83,11 +116,11 @@ interface PopoverSnapshot {
   priorityMode: boolean;
   supportsPriority: boolean;
   priorityDescription: string | null;
-  fastEditor: FastEditor | null;
+  fastEditor: ModelOption | null;
+  quickReplies: ModelOption | null;
 }
 
-/** Engine Room taking a planner's edits: on or off, and the model it would use. */
-export interface FastEditor {
+interface ModelOption {
   enabled: boolean;
   label: string;
 }
@@ -106,8 +139,10 @@ export interface ModelPickerProps {
   supportsPriority: boolean;
   priorityDescription: string | null;
   onTogglePriority?: (enabled: boolean) => void;
+  quickReplies?: ModelOption | null;
+  onToggleQuickReplies?: (enabled: boolean) => void;
   /** Null unless Engine Room is ready with a model to hand edits to. */
-  fastEditor: FastEditor | null;
+  fastEditor: ModelOption | null;
   onToggleFastEditor?: (enabled: boolean) => void;
 }
 
@@ -125,6 +160,8 @@ export function ModelPicker({
   supportsPriority,
   priorityDescription,
   onTogglePriority,
+  quickReplies = null,
+  onToggleQuickReplies,
   fastEditor,
   onToggleFastEditor,
 }: ModelPickerProps) {
@@ -263,6 +300,7 @@ export function ModelPicker({
     supportsPriority,
     priorityDescription,
     fastEditor: handoff,
+    quickReplies,
   };
 
   const visibleGroup = groups.find((group) => group.id === view.tab) ?? groups[0];
@@ -278,6 +316,7 @@ export function ModelPicker({
       supportsPriority,
       priorityDescription,
       fastEditor: handoff,
+      quickReplies,
     });
     if (modelId !== model) {
       onSelectModel(modelId);
@@ -309,12 +348,18 @@ export function ModelPicker({
               </span>
               <span className="model-picker-name">{displayName}</span>
             </span>
-            {((efforts.length > 1 && effort) || handoff?.enabled) && (
+            {((efforts.length > 1 && effort) || handoff?.enabled || quickReplies?.enabled) && (
               <span className="model-picker-meta-line">
                 {efforts.length > 1 && effort && (
                   <span className="model-picker-meta-item">
                     <ThinkingMeter efforts={efforts} current={effort} />
                     <span>{fullEffortLabel(effort)}</span>
+                  </span>
+                )}
+                {quickReplies?.enabled && (
+                  <span className="model-picker-meta-item" title={`Quick replies on ${quickReplies.label} · Low`}>
+                    <BoltIcon className="w-2.5 h-2.5" filled />
+                    <span>Quick replies</span>
                   </span>
                 )}
                 {handoff?.enabled && (
@@ -443,58 +488,18 @@ export function ModelPicker({
             )}
 
             {view.supportsPriority && (
-              <div className="model-picker-section">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={view.priorityMode}
-                  data-active={view.priorityMode ? "true" : undefined}
-                  className="model-picker-priority-row"
-                  onClick={() => onTogglePriority?.(!view.priorityMode)}
-                >
-                  <span className="model-picker-priority-badge" aria-hidden="true">
-                    <BoltIcon className="w-3.5 h-3.5" filled={view.priorityMode} />
-                  </span>
-                  <span className="model-picker-priority-copy">
-                    <span className="model-picker-priority-title">Priority</span>
-                    <span className="model-picker-priority-desc">
-                      {view.priorityDescription || "Faster responses"}
-                    </span>
-                  </span>
-                  <span className="model-picker-switch" aria-hidden="true">
-                    <span className="model-picker-switch-thumb" />
-                  </span>
-                </button>
-              </div>
+              <ModelSwitch title="Priority" enabled={view.priorityMode} onToggle={onTogglePriority}
+                description={view.priorityDescription || "Faster responses"} />
+            )}
+
+            {view.quickReplies && visibleGroup?.id === "antigravity" && (
+              <ModelSwitch title="Quick replies" enabled={view.quickReplies.enabled} onToggle={onToggleQuickReplies}
+                description={view.quickReplies.label + " on Low for short wording and tone questions. Other requests keep your settings."} />
             )}
 
             {view.fastEditor && (
-              <div className="model-picker-section">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={view.fastEditor.enabled}
-                  data-active={view.fastEditor.enabled ? "true" : undefined}
-                  data-tone="fast"
-                  className="model-picker-priority-row"
-                  onClick={() => onToggleFastEditor?.(!view.fastEditor?.enabled)}
-                >
-                  <span className="model-picker-priority-badge" aria-hidden="true">
-                    <EngineRoomIcon className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="model-picker-priority-copy">
-                    <span className="model-picker-priority-title">Fast editor</span>
-                    <span className="model-picker-priority-desc">
-                      {view.fastEditor.enabled
-                        ? `Plans here, edits on ${view.fastEditor.label}`
-                        : "Edits stay with this model"}
-                    </span>
-                  </span>
-                  <span className="model-picker-switch" aria-hidden="true">
-                    <span className="model-picker-switch-thumb" />
-                  </span>
-                </button>
-              </div>
+              <ModelSwitch title="Fast editor" enabled={view.fastEditor.enabled} onToggle={onToggleFastEditor} editor
+                description={view.fastEditor.enabled ? "Plans here, edits on " + view.fastEditor.label : "Edits stay with this model"} />
             )}
           </div>,
           document.body,

@@ -1,0 +1,49 @@
+.local-check {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 12px;
+  color: var(--color-text);
+  line-height: 1.5;
+}
+.local-check-heading,
+.local-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.local-check-heading {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.local-check-heading button { flex-shrink: 0; }
+.local-check-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.local-check-scroll > * + * { margin-top: 10px; }
+.local-check-label { display: block; font-size: 14px; font-weight: 600; }
+.local-check textarea {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  resize: vertical;
+  min-height: 52px;
+  max-height: 25vh;
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+}
+.local-check textarea:focus { outline: 1px solid var(--color-text-muted); }
+.local-check-muted { font-size: 11px; color: var(--color-text-muted); }
+.local-check [role="alert"] { border-left: 2px solid var(--color-accent); padding: 4px 8px; }
+.local-check .agent-panel-link { text-decoration: none; }

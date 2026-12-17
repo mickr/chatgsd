@@ -2,9 +2,7 @@ import { memo, useCallback, useMemo, useRef, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Markdown } from "@pierre/words/react";
-import { createHighlightsPlugin } from "@pierre/words/highlights";
-import pierreDark from "@pierre/highlights/themes/pierre-dark";
-import pierreLight from "@pierre/highlights/themes/pierre-light";
+import { code, diagramRenderer, inlineComponents } from "./replyRendering";
 import { useOptionalAgentDocument } from "../../context/AgentDocumentContext";
 import { errorMessage } from "../../services/agent";
 import { openMarkdownLink } from "../../services/files";
@@ -17,12 +15,6 @@ import {
 import { renderableSpec, splitReply } from "../../lib/agent/ui/content";
 import { AgentSpec } from "./ui/AgentSpec";
 
-const plugins = {
-  code: createHighlightsPlugin({
-    themes: { light: pierreLight, dark: pierreDark },
-    defaultColor: false,
-  }),
-};
 const controls = { code: { copy: true, download: false } };
 /** Replies never load remote images; the CSP would block them anyway. */
 const disallowedElements = ["img"];
@@ -32,6 +24,7 @@ function setCopyLabel(button: HTMLButtonElement, label: string) {
 }
 
 function Prose({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const plugins = useMemo(() => ({ code, mermaid: diagramRenderer() }), []);
   const doc = useOptionalAgentDocument();
   const basePathRef = useRef<string | null>(doc?.currentNote?.path ?? null);
   basePathRef.current = doc?.currentNote?.path ?? null;
@@ -39,6 +32,16 @@ function Prose({ text, streaming = false }: { text: string; streaming?: boolean 
   /** Links and Copy go through Tauri commands; the webview's own handling is unreliable. */
   const handleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return;
+    const toggle = event.target.closest<HTMLButtonElement>("[data-diagram-toggle]");
+    if (toggle) {
+      const figure = toggle.closest(".reply-figure")!;
+      const image = figure.querySelector("img")!;
+      image.hidden = !image.hidden;
+      figure.querySelector("pre")!.hidden = !image.hidden;
+      toggle.textContent = image.hidden ? "Diagram" : "Source";
+      toggle.setAttribute("aria-pressed", String(image.hidden));
+      return;
+    }
     const link = event.target.closest("a[href]");
     if (link) {
       event.preventDefault();
@@ -77,8 +80,9 @@ function Prose({ text, streaming = false }: { text: string; streaming?: boolean 
       className="agent-panel-prose"
       mode={streaming ? "streaming" : "static"}
       isAnimating={streaming}
-      animated={streaming}
+      animated={false}
       plugins={plugins}
+      components={inlineComponents}
       controls={controls}
       lineNumbers={false}
       disallowedElements={disallowedElements}
@@ -105,25 +109,32 @@ export const MarkdownPreview = memo(function MarkdownPreview({
 export const AgentMarkdown = memo(function AgentMarkdown({
   text,
   streaming = false,
+  stopped = false,
+  caret = streaming,
 }: {
   text: string;
   streaming?: boolean;
+  stopped?: boolean;
+  caret?: boolean;
 }) {
   const content = useMemo(
     () =>
-      splitReply(text, streaming).map((segment, index, segments) => {
+      splitReply(text, streaming || stopped).map((segment, index, segments) => {
         if (segment.type === "text")
           return (
             <Prose
               key={index}
               text={segment.text}
-              streaming={streaming && index === segments.length - 1}
+              streaming={(streaming || stopped) && index === segments.length - 1}
             />
           );
+        if (stopped) return null;
         const spec = renderableSpec(segment.spec);
         if (spec)
           return (
-            <AgentSpec key={index} spec={spec} loading={!segment.complete} />
+            <div key={index} inert={streaming || !segment.complete}>
+              <AgentSpec spec={spec} loading={!segment.complete} />
+            </div>
           );
         return segment.complete ? (
           <p key={index} className="text-xs text-text-muted">
@@ -131,12 +142,18 @@ export const AgentMarkdown = memo(function AgentMarkdown({
           </p>
         ) : null;
       }),
-    [text, streaming],
+    [text, streaming, stopped],
   );
   return (
     <div className="agent-panel-markdown">
-      {content}
-      {streaming && <span className="agent-panel-caret" aria-label="Writing" />}
+      <div className="agent-reply-body" data-pending={streaming || stopped || undefined}
+        onClickCapture={streaming || stopped ? event => {
+          if (event.target instanceof Element && event.target.closest("a,button,input,select,textarea")) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        } : undefined}>{content}</div>
+      {caret && <span className="agent-panel-caret" aria-label="Writing" />}
     </div>
   );
 });

@@ -321,7 +321,9 @@ fn readable_transcript(items: &[Value]) -> String {
         match item.get("type").and_then(Value::as_str) {
             Some("user" | "text") => {
                 let is_user = item["type"] == "user";
-                let role = if is_user { "user" } else { "assistant" };
+                let role = if is_user { "user" } else if item["stopped"] == true {
+                    "assistant (stopped early)"
+                } else { "assistant" };
                 if let Some(raw) = item.get("text").and_then(Value::as_str) {
                     let text = if is_user { display_instruction(raw) } else { raw };
                     let _ = write!(result, "\n{role}:\n{text}\n");
@@ -494,6 +496,10 @@ pub async fn mark_external_turn(
 ) -> Result<(), String> {
     let store = Store::open(app, notes_folder).await?;
     let _lock = INDEX_LOCK.lock().await;
+    mark_external_turn_locked(&store, session_id).await
+}
+
+async fn mark_external_turn_locked(store: &Store, session_id: &str) -> Result<(), String> {
     let path = store.session_file(session_id, ".codex")?;
     let Some(mut threads) = store.read::<CodexThreads>(&path).await? else {
         return Ok(());
@@ -524,12 +530,26 @@ pub async fn load_codex(
 ) -> Result<CodexConversation, String> {
     let account = account_key(account)?;
     let store = Store::open(app, notes_folder).await?;
+    load_codex_history(&store, session_id, &account, async {
+        match legacy_account {
+            Some(owner) => Ok(vec![owner.to_owned()]),
+            None => legacy_owners(app, &account).await,
+        }
+    }).await
+}
+
+async fn load_codex_history(
+    store: &Store,
+    session_id: &str,
+    account: &str,
+    legacy_accounts: impl std::future::Future<Output = Result<Vec<String>, String>>,
+) -> Result<CodexConversation, String> {
     let _lock = INDEX_LOCK.lock().await;
     store.index().await?.session_for_save(session_id)?;
     let threads: CodexThreads = store.read(&store.session_file(session_id, ".codex")?).await?
         .unwrap_or_default();
-    threads.check_account(&account)?;
-    let thread = threads.accounts.get(&account);
+    threads.check_account(account)?;
+    let thread = threads.accounts.get(account);
     if thread.is_some_and(|thread| thread.resync_from_transcript) {
         let transcript: Option<Vec<Value>> = store.read(&store.session_file(session_id, "")?).await?;
         let panel_text = readable_transcript(transcript.as_deref().unwrap_or_default());
@@ -559,14 +579,11 @@ pub async fn load_codex(
         .map_err(|error| format!("Couldn't inspect the old conversation history: {error}"))?;
     let owners = if has_legacy_model {
         store.check_scope()?;
-        match legacy_account {
-            Some(owner) => vec![owner.to_owned()],
-            None => legacy_owners(app, &account).await?,
-        }
+        legacy_accounts.await?
     } else {
         Vec::new()
     };
-    let legacy_context = migration_context(&store, session_id, &owners).await?;
+    let legacy_context = migration_context(store, session_id, &owners).await?;
     Ok(CodexConversation {
         thread_id: thread.and_then(|thread| thread.thread_id.clone()),
         tool_catalog_version: thread.map_or(0, |thread| thread.tool_catalog_version),
@@ -920,16 +937,44 @@ pub async fn agent_load_conversation(app: AppHandle, note_id: String, session_id
         .unwrap_or(Value::Array(Vec::new())))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportOrigin {
+    note_id: String,
+    scope_token: String,
+}
+
 #[tauri::command]
-pub async fn agent_save_conversation(app: AppHandle, session_id: String, items: Value) -> Result<(), String> {
+pub async fn agent_save_conversation(
+    app: AppHandle, session_id: String, items: Value, report: Option<ReportOrigin>,
+) -> Result<(), String> {
+    let folder = super::notes_folder(&app).await?;
+    let store = Store::open(&app, &folder).await?;
+    if let Some(origin) = &report {
+        let (_, profile) = super::scope::idea_owner(&app, &folder, &origin.scope_token)?;
+        super::scoped_document_path(&app, &folder, &origin.note_id, &profile).await?;
+    }
+    save_transcript(&store, &session_id, &items, report.as_ref().map(|r| r.note_id.as_str())).await?;
+    if report.is_some() {
+        super::antigravity::invalidate_session(&session_id).await;
+    }
+    Ok(())
+}
+
+async fn save_transcript(store: &Store, session_id: &str, items: &Value, report_note: Option<&str>) -> Result<(), String> {
     if !items.is_array() {
         return Err("A conversation transcript must be a list".into());
     }
-    let store = Store::open(&app, &super::notes_folder(&app).await?).await?;
     let _lock = INDEX_LOCK.lock().await;
     let mut index = store.index().await?;
-    index.session_for_save(&session_id)?.updated_at = now();
-    store.write(&store.session_file(&session_id, "")?, &items).await?;
+    if let Some(note_id) = report_note {
+        index.owned(note_id, session_id)?;
+        // No native thread saw this turn. Invalidate before making it visible
+        // and hold the same lock used by load_codex through both writes.
+        mark_external_turn_locked(store, session_id).await?;
+    }
+    index.session_for_save(session_id)?.updated_at = now();
+    store.write(&store.session_file(session_id, "")?, items).await?;
     store.write(&store.index_path(), &index).await
 }
 
@@ -986,7 +1031,7 @@ async fn memory_view_account(app: &AppHandle, email: &str) -> Result<String, Str
         }
         return Ok(requested);
     }
-    let status = super::codex::account::status(app).await;
+    let status = super::codex::account::status(app, true).await;
     let account = account_key(&status.account.ok_or("Sign in to see this note's working memory.")?.email)?;
     if account != requested { return Err("The signed-in account changed.".into()); }
     Ok(account)
@@ -1068,16 +1113,22 @@ pub async fn agent_observe_wording(app: AppHandle, folder: PathBuf, document_id:
 }
 
 /// Starts a saved conversation for a note that has none, so a record made
-/// outside a message (an argument map) has somewhere to live. The first
-/// message sent in it starts a fresh Codex thread, as any new conversation does.
+/// outside a message (an argument map or a report) has somewhere to live.
 #[tauri::command]
-pub async fn agent_begin_conversation(app: AppHandle, note_id: String, title: String) -> Result<String, String> {
-    let status = super::codex::account::status(&app).await;
+pub async fn agent_begin_conversation(
+    app: AppHandle, note_id: String, title: String, report_scope: Option<String>,
+) -> Result<String, String> {
+    let status = super::codex::account::status(&app, true).await;
     let codex_account = status.account.map(|account| account.email);
-    if codex_account.is_none() && !super::antigravity::is_ready(&app).await {
+    let folder = super::notes_folder(&app).await?;
+    if let Some(token) = report_scope {
+        // Local and Engine Room reports belong to the active document even
+        // when neither Codex nor Antigravity is connected.
+        let (_, profile) = super::scope::idea_owner(&app, &folder, &token)?;
+        super::scoped_document_path(&app, &folder, &note_id, &profile).await?;
+    } else if codex_account.is_none() && !super::antigravity::is_ready(&app).await {
         return Err("Sign in to keep this conversation.".into());
     }
-    let folder = super::notes_folder(&app).await?;
     let session_id = uuid::Uuid::new_v4().to_string();
     begin(&app, &folder, &note_id, &session_id, &title).await?;
     if let Some(account) = codex_account {
@@ -1484,6 +1535,46 @@ mod tests {
         assert!(restored.check_account("third@example.com").is_err());
         assert!(restored.check_account("first@example.com").is_ok());
         assert!(CodexThreads::default().check_account("new@example.com").is_ok());
+    }
+
+    #[tokio::test]
+    async fn report_turn_reaches_codex_after_new_resumed_and_panel_only_chats() {
+        let dir = std::env::temp_dir().join(format!("chatgsd-report-{}", uuid::Uuid::new_v4()));
+        let store = Store::scoped(dir.clone(), None, || Ok(None));
+        let account = "test@example.com";
+        for native in [None, Some(None), Some(Some("previous-thread"))] {
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut index = Index::default();
+            let document_id = index.ensure_document("pilot");
+            index.sessions.push(ConversationSummary {
+                id: session.clone(), document_id, title: "Check".into(), created_at: 1, updated_at: 1,
+            });
+            store.write(&store.index_path(), &index).await.unwrap();
+            if let Some(thread_id) = native {
+                store.write(&store.session_file(&session, ".codex").unwrap(), &serde_json::json!({
+                    "accounts": { (account): { "thread_id": thread_id, "migration_pending": false } }
+                })).await.unwrap();
+            }
+            let items = serde_json::json!([
+                {"type":"user","text":"Check the pilot"},
+                {"type":"text","text":"Design took five days. [1]","researchId":"report-1"}
+            ]);
+            assert!(save_transcript(&store, &session, &items, Some("other")).await.is_err());
+            let load = || load_codex_history(&store, &session, account, async { Ok(vec![]) });
+            save_transcript(&store, &session, &serde_json::json!([]), None).await.unwrap();
+            let before = load().await.unwrap();
+            assert!(!before.resync_transcript);
+            assert!(before.legacy_context.is_none());
+            save_transcript(&store, &session, &items, Some("pilot")).await.unwrap();
+            let after = load().await.unwrap();
+            assert_eq!(after.thread_id.as_deref(), native.flatten());
+            assert_eq!(after.resync_transcript, native.is_some());
+            assert!(after.legacy_context.unwrap().contains("Design took five days. [1]"));
+            if native.is_some() {
+                assert!(load_codex_history(&store, &session, "other@example.com", async { Ok(vec![]) }).await.is_err());
+            }
+        }
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[tokio::test]

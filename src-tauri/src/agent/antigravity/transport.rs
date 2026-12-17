@@ -30,7 +30,7 @@ calling `read_document`). Do NOT call `read_document` first—go straight to `ed
 `<live_note>` is an outline and you need unseen lines, or if an edit fails because the writer \
 typed concurrently.
 - Minimize tool turns: invoke `edit_document` or `replace_selection` as your single first \
-tool call. Never call `set_expression` or `read_document` before an edit.";
+tool call. Never call `read_document` before an edit.";
 
 pub(super) struct WarmSession {
     pub acp_session_id: String,

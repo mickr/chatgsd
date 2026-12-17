@@ -110,6 +110,26 @@ it("offers the fast editor to an Antigravity planner too", () => {
   expect(fastEditorSwitch()).toBeDefined();
 });
 
+it("shows the quick reply model and keeps the selected planner when toggled", () => {
+  const onToggleQuickReplies = vi.fn();
+  const model = "agy:gemini-3";
+  const quickReplies = { label: "Gemini 4 Hydrogen", enabled: false };
+  render({ model, quickReplies, onToggleQuickReplies });
+  openPopover();
+  const toggle = () => [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')]
+    .find(button => button.textContent?.includes("Quick replies"));
+  expect(toggle()?.textContent).toContain("Gemini 4 Hydrogen on Low");
+  expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+  act(() => toggle()!.click());
+  expect(onToggleQuickReplies).toHaveBeenCalledWith(true);
+  expect(onSelectModel).not.toHaveBeenCalled();
+  render({ model, quickReplies: { ...quickReplies, enabled: true }, onToggleQuickReplies });
+  expect(trigger().textContent).toContain("Quick replies");
+  expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+  act(() => tab("ChatGPT").click());
+  expect(toggle()).toBeUndefined();
+});
+
 it("hides the fast editor on an Engine Room model, which makes its own edits, and without Engine Room", () => {
   render({ model: "er:deepseek-v4p1-flash" });
   expect(trigger().querySelector("[data-provider]")!.getAttribute("data-provider")).toBe("engineroom");

@@ -199,8 +199,8 @@ export function WorkerNotes({ workers, sources, models }: { workers: WorkerRepor
   </details>;
 }
 
-export function ResearchRun({ progress, route, models, question, sources }: {
-  progress: ResearchProgress; route: ResearchAssignment; models: ModelInfo[]; question: string; sources: Source[];
+export function ResearchRun({ progress, route, models, sources }: {
+  progress: ResearchProgress; route: ResearchAssignment; models: ModelInfo[]; sources: Source[];
 }) {
   const reads = progress.sources ?? sources;
   const workers = progress.workers;
@@ -220,8 +220,6 @@ export function ResearchRun({ progress, route, models, question, sources }: {
     : verifying ? "Checking citations against the original text" : progress.stage === "revise" ? "Revising the draft"
     : workers ? "Comparing worker notes against the sources" : activityNames[progress.activity ?? ""] ?? "Investigating the question";
   return <div className="research-run">
-    <p className="research-label">Assignment</p>
-    <h2>{question}</h2>
     <p role="status">{message}</p>
     <ol aria-label="Agent progress">
       {workers?.map((worker, i) => <li key={i} className={worker.status === "working" ? "current" : ""}>

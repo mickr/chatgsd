@@ -1,3 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
+import { toast } from "sonner";
+import { errorMessage } from "../../services/agent";
 import { memo, useState } from "react";
 import type { QuestionAnswer, TranscriptItem } from "../../context/AgentContext";
 import { AgentMarkdown } from "./AgentMarkdown";
@@ -164,6 +167,8 @@ function UserMessage({ text, selection, attached }: { text: string; selection?: 
 export const AgentMessage = memo(function AgentMessage({
   item,
   streaming,
+  flowing,
+  onContinue,
   active,
   pendingQuestionId,
   onAnswer,
@@ -175,6 +180,8 @@ export const AgentMessage = memo(function AgentMessage({
 }: {
   item: TranscriptItem;
   streaming: boolean;
+  flowing?: boolean;
+  onContinue?: () => void;
   active: boolean;
   pendingQuestionId: string | null;
   onAnswer: (answer: QuestionAnswer) => void;
@@ -187,7 +194,7 @@ export const AgentMessage = memo(function AgentMessage({
   if (item.type === "changes") return null;
   if (item.type === "thinking")
     return (
-      <details className="agent-panel-thinking" open={streaming || undefined}>
+      <details className="agent-panel-thinking">
         <summary>
           <span
             className={`agent-panel-tool-dot ${streaming ? "bg-accent animate-pulse" : "bg-text-muted"}`}
@@ -251,5 +258,14 @@ export const AgentMessage = memo(function AgentMessage({
     );
   if (item.type === "user")
     return <UserMessage text={item.text} selection={item.selection} attached={item.attached} />;
-  return <AgentMarkdown text={item.text} streaming={streaming} />;
+  return <>
+    <AgentMarkdown text={item.text} streaming={streaming && !item.stopped} stopped={item.stopped} caret={flowing && !item.stopped} />
+    {item.stopped && <div className="reply-stopped">
+      Stopped early
+      <button type="button" className="agent-panel-link" onClick={() => {
+        void invoke("copy_to_clipboard", { text: item.text }).catch(error => toast.error(errorMessage(error)));
+      }}>Copy</button>
+      {onContinue && <button type="button" className="agent-panel-link" onClick={onContinue}>Continue</button>}
+    </div>}
+  </>;
 });
