@@ -70,6 +70,14 @@ export function directSerialize(path, text) {
 
 const RULES = [
   {
+    name: "agent-avatar",
+    files: (path) => /\.(tsx|css)$/.test(path) && !path.endsWith(".test.tsx"),
+    find: (_, text) => text.split("\n").flatMap((line, index) =>
+      /AgentFace|AgentAvatar|agent-face|agent-avatar|gsd-robot\.png/.test(line)
+        ? [{ line: index + 1, text: line.trim() }] : []),
+    fix: "Use AgentIcon for the panel toggle. Keep the editor and agent panel free of avatars.",
+  },
+  {
     name: "theme-color",
     files: (path) => path.endsWith(".css"),
     find: literalColors,

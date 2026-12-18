@@ -28,7 +28,6 @@ import { NoteReadingViews } from "./NoteReadingViews";
 import { AgentChanges, ScratchDocument, setChangeMeta } from "./AgentChanges";
 import { ArgumentMap } from "./ArgumentMap";
 import { Checklist } from "./Checklist";
-import { AgentFace } from "../agent/AgentFace";
 import { AgentFollow } from "./AgentFollow";
 import { ListenPlayer, ListenToggle } from "./ListenPlayer";
 import {
@@ -78,7 +77,7 @@ import { Wikilink, type WikilinkStorage } from "./Wikilink";
 import { WikilinkSuggestion } from "./WikilinkSuggestion";
 import { EditorWidthHandles } from "./EditorWidthHandle";
 import { ScratchBlockMath, normalizeBlockMath } from "./MathExtensions";
-import { cn } from "../../lib/utils";
+import { cn, formatDate } from "../../lib/utils";
 import { plainTextFromMarkdown } from "../../lib/plainText";
 import { Button, IconButton, ToolbarButton, Tooltip } from "../ui";
 import { isFolderNote } from "../../lib/documentId";
@@ -107,7 +106,6 @@ import {
   TableIcon,
   SpinnerIcon,
   AgentIcon,
-  CircleCheckIcon,
   CopyIcon,
   DownloadIcon,
   ShareIcon,
@@ -516,7 +514,7 @@ export function Editor({
     reloadVersion, pinNote, unpinNote, notes, standalone } = notesCtx;
   const [importing, setImporting] = useState(false);
   const { textDirection } = useTheme();
-  const [isSaving, setIsSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "failed">("saved");
   // Force re-render when selection changes to update toolbar active states
   const [, setSelectionKey] = useState(0);
   const [copyMenuOpen, setCopyMenuOpen] = useState(false);
@@ -714,7 +712,7 @@ export function Editor({
       const task = saveQueueRef.current.then(async () => {
         const stillOpen = () => !instance.isDestroyed && instance.storage.scratchDocument.session === session;
         const expectedBase = stillOpen() ? baseRef.current : capturedBase;
-        setIsSaving(true);
+        setSaveStatus("saving");
         try {
           const savingId = stillOpen() ? instance.storage.scratchDocument.noteId ?? noteId : noteId;
           if (stillOpen()) content = sourceModeRef.current ? sourceContentRef.current : getMarkdown(instance);
@@ -745,7 +743,9 @@ export function Editor({
           toast.error("Failed to save note");
         } finally {
           pendingSavesRef.current--;
-          setIsSaving(false);
+          if (stillOpen() && !pendingSavesRef.current && !needsSaveRef.current) {
+            setSaveStatus(saveFailedRef.current ? "failed" : "saved");
+          }
         }
       });
       saveQueueRef.current = task;
@@ -769,6 +769,21 @@ export function Editor({
     }
   }, [saveImmediately, getMarkdown]);
 
+  const saveNow = useCallback(() => {
+    if (saveFailedRef.current && !pendingSavesRef.current) needsSaveRef.current = true;
+    void flushPendingSave();
+  }, [flushPendingSave]);
+
+  useEffect(() => {
+    const handleSave = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      saveNow();
+    };
+    window.addEventListener("keydown", handleSave);
+    return () => window.removeEventListener("keydown", handleSave);
+  }, [saveNow]);
+
   // Schedule a debounced save (markdown computed only when timer fires)
   const scheduleSave = useCallback(() => {
     if (saveTimeoutRef.current) {
@@ -779,6 +794,7 @@ export function Editor({
     if (!savingNoteId) return;
 
     needsSaveRef.current = true;
+    setSaveStatus("saving");
 
     saveTimeoutRef.current = window.setTimeout(async () => {
       if (loadedNoteIdRef.current !== savingNoteId || !needsSaveRef.current) {
@@ -1546,6 +1562,7 @@ export function Editor({
         baseRef.current = currentNote.content;
         needsSaveRef.current = false;
         saveFailedRef.current = false;
+        setSaveStatus("saved");
         clearTimeout(saveTimeoutRef.current ?? undefined);
         sourceContentRef.current = currentNote.content;
         setSourceContent(currentNote.content);
@@ -1575,6 +1592,7 @@ export function Editor({
     const wasEmpty = !isNewNote && currentNote.content?.trim() === "";
     const loadingNoteId = currentNote.id;
     saveFailedRef.current = false;
+    setSaveStatus("saved");
 
     loadedNoteIdRef.current = loadingNoteId;
     loadedModifiedRef.current = currentNote.modified;
@@ -2286,42 +2304,11 @@ export function Editor({
         )}
         <div className="flex-1 flex items-center justify-center pb-8">
           <div className="text-center text-text-muted select-none">
-            <div
-              role="img"
-              aria-label="Robot checking off a task list"
-              className="w-42 aspect-square mx-auto mb-1"
-              style={{
-                backgroundColor: "var(--color-text)",
-                WebkitMaskImage: "url(/gsd-robot.png)",
-                WebkitMaskSize: "contain",
-                WebkitMaskRepeat: "no-repeat",
-                WebkitMaskPosition: "center",
-                maskImage: "url(/gsd-robot.png)",
-                maskSize: "contain",
-                maskRepeat: "no-repeat",
-                maskPosition: "center",
-              }}
-            />
-            <h1 className="text-2xl text-text font-serif mb-1 tracking-[-0.01em] ">
-              What's on your mind?
-            </h1>
-            <p className="text-sm">
-              Pick up where you left off, or start something new
-            </p>
-            {createNote && (
-              <Button
-                onClick={createNote}
-                variant="secondary"
-                size="md"
-                className="mt-4"
-              >
-                New Note{" "}
-                <span className="text-text-muted ml-1">
-                  {mod}
-                  {isMac ? "" : "+"}N
-                </span>
-              </Button>
-            )}
+            <Button onClick={createNote} variant="secondary" size="md">
+              New Note
+              <span className="text-text-muted ml-1">{mod}{isMac ? "" : "+"}N</span>
+            </Button>
+            <p className="mt-3 text-sm">Notes save automatically as you type.</p>
           </div>
         </div>
       </div>
@@ -2354,10 +2341,22 @@ export function Editor({
               <PanelLeftIcon className="w-4.5 h-4.5 stroke-[1.5]" />
             </IconButton>
           )}
-          <span className="text-xs text-text-muted mb-px truncate">
+          <span className="text-xs text-text-muted truncate" title={formatDateTime(currentNote.modified)}>
             {standalone && <span title={currentNote.path}>{currentNote.path.split(/[\\/]/).pop()} · </span>}
-            {formatDateTime(currentNote.modified)}
+            {formatDate(currentNote.modified)}
           </span>
+          <button
+            type="button"
+            className={cn(
+              "shrink-0 rounded-md px-1.5 py-1 text-xs hover:bg-bg-muted",
+              saveStatus === "failed" ? "font-medium text-text underline" : "text-text-muted",
+            )}
+            title={`Save now (${mod}${isMac ? "" : "+"}S)`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={saveNow}
+          >
+            {saveStatus === "failed" ? "Retry save" : saveStatus === "saving" ? "Saving…" : "Saved"}
+          </button>
         </div>
         <div
           className={`titlebar-no-drag flex items-center gap-px shrink-0 transition-opacity duration-400 ${needsSidebarDelay ? "delay-200" : ""} ${focusMode ? "opacity-0 pointer-events-none" : "opacity-100"}`}
@@ -2370,21 +2369,8 @@ export function Editor({
               aria-label="Toggle agent panel"
               aria-pressed={agentPanelOpen}
             >
-              {agentPanelOpen ? <AgentIcon className="w-4.5 h-4.5 stroke-[1.5]" /> : <AgentFace size={21} />}
+              <AgentIcon className="w-4.5 h-4.5 stroke-[1.5]" />
             </IconButton>
-          )}
-          {isSaving ? (
-            <Tooltip content="Saving...">
-              <div className="h-7 w-7 flex items-center justify-center">
-                <SpinnerIcon className="w-4.5 h-4.5 text-text-muted/40 stroke-[1.5] animate-spin" />
-              </div>
-            </Tooltip>
-          ) : (
-            <Tooltip content="All changes saved">
-              <div className="h-7 w-7 flex items-center justify-center rounded-full">
-                <CircleCheckIcon className="w-4.5 h-4.5 mt-px stroke-[1.5] text-text-muted/40" />
-              </div>
-            </Tooltip>
           )}
           {currentNote && isFolderNote(currentNote.id) && pinNote && unpinNote && (
             <Tooltip content={isPinned ? "Unpin note" : "Pin note"}>

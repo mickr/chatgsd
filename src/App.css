@@ -3097,8 +3097,3 @@ table.not-prose th {
 .reply-research button:hover { text-decoration: underline; }
 .reply-research button:disabled { opacity: .55; cursor: default; }
 .reply-research blockquote { margin: 5px 0 8px; padding-left: 10px; border-left: 2px solid var(--color-border); }
-.agent-face { flex-shrink: 0; display: block; }
-.agent-face [data-looking] { transform: translate(-2px, 1px); }
-@media (prefers-reduced-motion: no-preference) {
-  .agent-face g { transition: transform 120ms ease-out; }
-}

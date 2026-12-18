@@ -173,34 +173,36 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const createNote = useCallback(async () => {
+  const createNoteInFolder = useCallback(async (targetFolder?: string) => {
     try {
-      // Derive target folder from the selected note's parent path
-      let targetFolder: string | undefined;
-      if (selectedNoteIdRef.current && isFolderNote(selectedNoteIdRef.current)) {
-        const lastSlash = selectedNoteIdRef.current.lastIndexOf("/");
-        if (lastSlash > 0) {
-          targetFolder = selectedNoteIdRef.current.substring(0, lastSlash);
-        }
-      }
       const note = await notesService.createNote(targetFolder);
       selectRequestIdRef.current += 1;
       pendingNewNoteIdRef.current = note.id;
-      // Mark as recently saved to ignore file-change events from our own creation
       recentlySavedRef.current.add(note.id);
-      await refreshNotes();
       setCurrentNote(note);
       setSelectedNoteId(note.id);
-      // Clear search when creating a new note
+      setExternalChange(null);
+      // The file is already on disk. Let the writer type while the sidebar refreshes.
+      void refreshNotes();
+      searchRequestIdRef.current++;
+      setIsSearching(false);
       setSearchQuery("");
       setSearchResults([]);
       setTimeout(() => {
         recentlySavedRef.current.delete(note.id);
       }, 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create note");
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      toast.error(`Couldn't create the note: ${message}`);
     }
   }, [refreshNotes]);
+
+  const createNote = useCallback(() => {
+    const id = selectedNoteIdRef.current;
+    const slash = id && isFolderNote(id) ? id.lastIndexOf("/") : -1;
+    return createNoteInFolder(id && slash > 0 ? id.slice(0, slash) : undefined);
+  }, [createNoteInFolder]);
 
   const consumePendingNewNote = useCallback((id: string) => {
     if (pendingNewNoteIdRef.current !== id) {
@@ -369,30 +371,6 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         await refreshNotes();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to unpin note");
-      }
-    },
-    [refreshNotes]
-  );
-
-  const createNoteInFolder = useCallback(
-    async (folderPath: string) => {
-      try {
-        const note = await notesService.createNote(folderPath);
-        selectRequestIdRef.current += 1;
-        pendingNewNoteIdRef.current = note.id;
-        recentlySavedRef.current.add(note.id);
-        await refreshNotes();
-        setCurrentNote(note);
-        setSelectedNoteId(note.id);
-        setSearchQuery("");
-        setSearchResults([]);
-        setTimeout(() => {
-          recentlySavedRef.current.delete(note.id);
-        }, 1000);
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to create note"
-        );
       }
     },
     [refreshNotes]

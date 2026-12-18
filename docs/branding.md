@@ -4,8 +4,7 @@ The robot and icon variants were created with the built-in imagegen tool.
 Keep the loose, thin pen strokes and seated checklist pose. The approved direction
 is a hand-drawn character, not a geometric robot head or completion badge.
 
-- `public/gsd-robot.png` contains only the robot's ink on transparency. The editor
-  uses its alpha channel as a mask, colored with the current theme's text color.
+- `public/gsd-robot.png` contains only the robot's ink on transparency. Use it for the native app icon only.
 - `app-icon.png` is the dark Mac icon source. `app-icon-light.png` is the ivory
   alternative. Both include transparent corners and margins.
 - `src-tauri/icons/AppIcon.icon/icon.json` defines the native Mac icon's light and
@@ -14,9 +13,7 @@ is a hand-drawn character, not a geometric robot head or completion badge.
   follows macOS icon appearance settings, independently of ChatGSD's editor theme.
 - `src-tauri/icons/icon.icns` remains the static fallback for older macOS versions.
   `icon-light.icns` is the matching standalone light alternative.
-- `src/assets/agent-face.png` is the inline robot's empty head, ears and antenna.
-  Its mask uses the theme's text color; SVG eyes and mouth retain expressions,
-  pointer attention and activity animations, including reduced-motion behavior.
+- `src/assets/agent-face.png` is retained for historical design prototypes only.
 - The README and browser favicon select light or dark artwork by system appearance.
 
 Generate icon sizes with `npm run tauri icon -- app-icon.png --output <directory>`.

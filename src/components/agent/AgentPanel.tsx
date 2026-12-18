@@ -1,4 +1,3 @@
-import { AgentFace } from "./AgentFace";
 import { useChatResearch } from "./ideas/useChatResearch";
 import { useReplyScroll } from "./useReplyScroll";
 import { watchReply } from "./replyTiming";
@@ -424,7 +423,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     ...turn,
     items: turn.items.map((item) => item.type === "user" ? { ...item, text: displayInstruction(item.text) } : item),
   })), [conversation.items]);
-  const home = useRef<HTMLSpanElement>(null);
+  const panelHeader = useRef<HTMLElement>(null);
   const [pointerReplay, setPointerReplay] = useState(0);
   const offerInTranscript = useMemo(() => !!agent.writingOffer && hasWritingOfferCard(conversation.items, agent.writingOffer.id), [conversation.items, agent.writingOffer?.id]);
   const running = search.busy || conversation.runId !== null;
@@ -580,8 +579,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     const timer = setTimeout(() => setFlowing(false), FLOW_PAUSE_MS);
     return () => clearTimeout(timer);
   }, [running, lastText]);
-  // A background check shows only on the face in the header; the transcript
-  // shows work the writer asked for.
+  // Keep background checks out of the transcript.
   // Requested help shows from the click, before its run starts.
   const working = (running || sending || agent.companionRequested) && !waiting &&
     (!agent.companionChecking || agent.companionRequested);
@@ -1003,7 +1001,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
           key="writing-companion-pointer"
           editor={agent.editor} range={pointer} kind={agent.writingFocus ?? "clarity"}
           preparedOffer={offer && !offer.stale ? offer.prepared : null}
-          originRef={home} replayTrigger={pointerReplay + agent.writingOfferReplay}
+          originRef={panelHeader} replayTrigger={pointerReplay + agent.writingOfferReplay}
           followTarget={agent.argumentMap && offer && !offer.stale
             ? mapStepBlock(agent.editor.state.doc, offer.prepared, agent.argumentMap.active) : null} />
       )}
@@ -1013,9 +1011,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
           onSelect={agent.focusArgumentStep} />
       )}
       <div className="agent-panel-inner" style={{ width: agent.width }}>
-        <header className="agent-panel-header">
-          {/* Where the writing pointer starts when it travels to a passage. */}
-          <span ref={home} className="shrink-0" aria-hidden="true"><AgentFace looking={!!pointer} /></span>
+        <header ref={panelHeader} className="agent-panel-header">
           {hasReport ? <div className="research-heading">
             <SearchIcon className="size-4" />
             <span>Report</span>

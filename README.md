@@ -17,7 +17,7 @@ ChatGSD is a fork of [Scratch](https://github.com/erictli/scratch) by Eric Li.
 
 - **Offline-first** - No cloud, no account, no internet required
 - **Markdown-based** - Notes stored as plain `.md` files you own
-- **WYSIWYG editing** - Rich text editing that saves as markdown
+- **WYSIWYG editing** - Click **+** or press `Cmd/Ctrl+N` to start a note. ChatGSD saves Markdown automatically as you type. Press `Cmd/Ctrl+S` to save immediately.
 - **Standalone files** - Open `.md` or `.markdown` files in the same editor as Notes. The sidebar keeps them available for the session, even without a notes folder.
 - **Markdown source mode** - Toggle to view and edit raw markdown (`Cmd+Shift+M`)
 - **Syntax highlighting** - 20 languages with GitHub-inspired color scheme
@@ -27,7 +27,7 @@ ChatGSD is a fork of [Scratch](https://github.com/erictli/scratch) by Eric Li.
 - **Slash commands** - Type `/` to quickly insert headings, lists, code blocks, diagrams, and more
 - **Focus mode** - Distraction-free writing with animated sidebar/toolbar fade (`Cmd+Shift+Enter`)
 - **Listen** - Play a note aloud like a podcast (`Cmd+Shift+L`): play and pause, skip by sentence, scrub, change speed and voice. The spoken sentence and word are highlighted and kept in view until you scroll. Audio is rendered on your Mac with the system voices, including Enhanced and Premium voices you download in System Settings, and works offline. Media keys and Now Playing control it too
-- **Agent panel** - Co-edit with Codex through Sign in with ChatGPT (`Cmd+J`). Edits apply directly to the live note or other notes in the workspace, without approval cards. A separate agent caret and subtle working-range highlight show where it is working without taking your selection. Follow agent keeps its work in view until you scroll or type. While the panel is open it follows your edits: a cheap classifier decides after each pause whether to stay quiet, offer a suggestion, or continue an edit you asked for. Its face shows what it is doing and stays on a launcher when the panel is closed. Each note keeps its conversation history
+- **Agent panel** - Co-edit with Codex through Sign in with ChatGPT (`Cmd+J`). Edits apply directly to the live note or other notes in the workspace, without approval cards. A separate agent caret and subtle working-range highlight show where it is working without taking your selection. Follow agent keeps its work in view until you scroll or type. While the panel is open it follows your edits: a cheap classifier decides after each pause whether to stay quiet, offer a suggestion, or continue an edit you asked for. Each note keeps its conversation history
 - **Web research** - With internet access on, the agent hands questions your notes can't answer to a researcher: a separate Codex role that searches the web, reads pages and reports back with sources. Its model and brief are yours to change in Settings → Integrations
 - **MCP servers** - Connect the agent to services you use (an issue tracker, a calendar, a document store) by pasting a remote MCP server's address. ChatGSD reads the server's name and tools, signs in through your browser with OAuth when the server asks, and lets the agent look things up there while it reads the note you're working on. Tools that may change something ask you first. Add, edit, switch off, reconnect, re-authorize and remove servers, and choose Allow, Ask first or Off per tool, in Settings → MCP Servers; the agent panel shows which are connected
 - **Skills** - Save [Agent Skills](https://agentskills.io) for the agent to follow. When a site the researcher reads publishes a skill that fits your work, the agent offers it on a card with its full instructions, and you decide whether to save it. Manage, switch off, remove or add skills by address in Settings → Skills
@@ -320,16 +320,13 @@ Keyboard focus only crosses between the note and the sidebar when you move it:
 `Cmd+Option+←` returns to the note where you left your cursor. Account checks,
 coediting check-ins, and agent edits never move focus.
 
-The panel is the one place to talk to the agent. Its header carries the
-agent's face and a status line, and **Pause** stops assistance in the current
+The panel is the one place to talk to the agent. **Pause** stops assistance in the current
 note until **Write with me** or your next message resumes it. `Cmd+Option+Enter`
 in the note opens the composer with the current selection or cursor as context.
 Enter sends; Shift+Enter adds a newline. Closing the panel keeps the draft, the
-conversation and any work in progress, and leaves the face on a small launcher
-below the note that reports what the agent is doing and reopens the panel. The
-launcher also shows in focus mode.
+conversation and any work in progress. Use the toolbar icon or `Cmd+J` to reopen it.
 
-Opening the panel starts writing check-ins, which continue from the launcher
+Opening the panel starts writing check-ins, which continue
 after it closes. The agent takes one look at the whole note as soon as it is
 following: a short note is read in full, a long one as up to 24 paragraph
 openings spread from start to finish. After that it checks three seconds after
@@ -358,9 +355,9 @@ typing reveal as any agent edit, as one undo step, and the panel says what
 changed with **Undo** and **Keep**. An undone change is not made again. Longer
 rewrites, the sentence you are in, questions, moves and evidence stay offers.
 
-A concern changes the face's expression and labels the reason: a claim
+The panel explains what the agent noticed, such as a claim
 worth checking, a passage worth another look, or an idea to explore. A small
-agent cursor glides from the face in the panel to the prose gutter beside the identified paragraph.
+agent cursor glides from the panel header to the prose gutter beside the identified paragraph.
 It never moves the user's mouse, typing cursor, or scroll position. **Show
 passage** scrolls there and replays the gesture on request. Reduced motion skips the travel. Offscreen pointers hide instead of pointing
 at unrelated text. Findings and pointers clear when the note changes or the
@@ -409,11 +406,6 @@ offers that model and effort. It starts off. The quicker model keeps your
 conversation and selection, and can read the live draft. Edits, research and
 requests with attached sources keep their usual settings.
 See [native timing measurements](docs/chat-dynamics.md#where-the-time-goes).
-
-The agent's face reflects its activity. When it points to a passage, the
-pointer travels from the face to the words under discussion. The writer keeps
-control of the mouse, selection and typing cursor. The face stays on the
-launcher when the panel closes. Reduced motion is respected.
 
 Small gutter markers identify passages changed in the latest editing turn.
 Hover, click, or focus a marker to inspect a read-only, word-level before/after

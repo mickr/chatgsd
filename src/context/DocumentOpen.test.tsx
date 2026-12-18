@@ -136,3 +136,19 @@ it("keeps every path in a batch, distinguishes duplicate names and removes only 
   expect(notes.standaloneFiles).toEqual([file, "/drafts/List.md"]);
   expect(native.invoke.mock.calls.some(([name]) => name === "delete_note")).toBe(false);
 });
+
+it("opens a new note for typing before the notes list has refreshed", async () => {
+  await act(async () => notes.setNotesFolder("/notes"));
+  await act(async () => notes.selectNote("Travel/Diary"));
+  let finishRefresh!: () => void;
+  const refresh = new Promise<[]>(resolve => { finishRefresh = () => resolve([]); });
+  native.invoke.mockResolvedValueOnce({ id: "Travel/Untitled" }).mockReturnValueOnce(refresh);
+  await act(async () => { void notes.createNote(); });
+  try {
+    expect(native.invoke).toHaveBeenCalledWith("create_note", { targetFolder: "Travel" });
+    expect(notes.currentNote?.id).toBe("Travel/Untitled");
+    expect(notes.consumePendingNewNote("Travel/Untitled")).toBe(true);
+  } finally {
+    await act(async () => finishRefresh());
+  }
+});

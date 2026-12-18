@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   DndContext,
   DragOverlay,
@@ -20,7 +19,6 @@ import {
   XIcon,
   SearchIcon,
   SearchOffIcon,
-  AddNoteIcon,
   FolderPlusIcon,
   NoteIcon,
 } from "../icons";
@@ -60,7 +58,6 @@ function WorkspaceSidebar({ onOpenSettings }: SidebarProps) {
   const selectedNoteId = selection && isFolderNote(selection) ? selection : null;
   const [searchOpen, setSearchOpen] = useState(false);
   const [inputValue, setInputValue] = useState(searchQuery);
-  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [folderDialogParent, setFolderDialogParent] = useState("");
   const [foldersEnabled, setFoldersEnabled] = useState(true);
@@ -346,56 +343,17 @@ function WorkspaceSidebar({ onOpenSettings }: SidebarProps) {
               <SearchIcon className="w-4.25 h-4.25 stroke-[1.5]" />
             )}
           </IconButton>
-          {foldersEnabled ? (
-            <DropdownMenu.Root
-              open={plusMenuOpen}
-              onOpenChange={setPlusMenuOpen}
-            >
-              <DropdownMenu.Trigger asChild>
-                <IconButton
-                  variant="ghost"
-                  title="New Note or Folder"
-                >
-                  <PlusIcon className="w-5.25 h-5.25 stroke-[1.4]" />
-                </IconButton>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content
-                  className="min-w-40 bg-bg border border-border rounded-md shadow-lg py-1 z-50"
-                  sideOffset={5}
-                  align="end"
-                  onCloseAutoFocus={(e) => e.preventDefault()}
-                >
-                  <DropdownMenu.Item
-                    className="px-3 py-1.5 text-sm text-text cursor-pointer outline-none hover:bg-bg-muted focus:bg-bg-muted flex items-center gap-2"
-                    onSelect={() => createNote()}
-                  >
-                    <AddNoteIcon className="w-4 h-4 stroke-[1.6]" />
-                    <span className="flex-1">New Note</span>
-                    <kbd className="text-xs text-text-muted ml-2">
-                      {mod}
-                      {isMac ? "" : "+"}N
-                    </kbd>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className="px-3 py-1.5 text-sm text-text cursor-pointer outline-none hover:bg-bg-muted focus:bg-bg-muted flex items-center gap-2"
-                    onSelect={handleNewFolder}
-                  >
-                    <FolderPlusIcon className="w-4 h-4 stroke-[1.6]" />
-                    New Folder
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-          ) : (
-            <IconButton
-              variant="ghost"
-              onClick={() => createNote()}
-              title={`New Note (${mod}${isMac ? "" : "+"}N)`}
-            >
-              <PlusIcon className="w-5.25 h-5.25 stroke-[1.4]" />
+          {foldersEnabled && (
+            <IconButton onClick={handleNewFolder} title="New Folder">
+              <FolderPlusIcon className="w-4.25 h-4.25 stroke-[1.5]" />
             </IconButton>
           )}
+          <IconButton
+            onClick={() => createNote()}
+            title={`New Note (${mod}${isMac ? "" : "+"}N)`}
+          >
+            <PlusIcon className="w-5.25 h-5.25 stroke-[1.4]" />
+          </IconButton>
         </div>
       </div>
       {/* Scrollable area with search and notes */}

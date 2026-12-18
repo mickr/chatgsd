@@ -33,6 +33,7 @@ export const shortcutCategories: ShortcutCategory[] = [
     title: "Notes",
     shortcuts: [
       { keys: [mod, "N"], description: "New note" },
+      { keys: [mod, "S"], description: "Save now" },
       { keys: [mod, "D"], description: "Duplicate note" },
       { keys: [mod, "R"], description: "Reload note" },
       { keys: ["Delete"], description: "Delete note" },
