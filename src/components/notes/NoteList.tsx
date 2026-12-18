@@ -423,7 +423,7 @@ export function NoteList({
                 title={match.title}
                 subtitle={passageSubtitle(match, match.projectName)}
                 meta={formatDate(match.modified)}
-                isSelected={false}
+                isSelected={selectedNoteId === match.docId}
                 onClick={() => void openFile(match.docId).catch(() => {})}
               />
             ))}

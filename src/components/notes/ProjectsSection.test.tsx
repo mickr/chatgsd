@@ -17,9 +17,13 @@ const handbookContents = (): ProjectsService.FolderContents => ({
   folders: ["guides", "guides/drafts", "guides/setup"],
 });
 const state = vi.hoisted(() => ({
+  selection: null as string | null,
   projects: [] as unknown[],
   changed: null as ((projects: unknown[]) => void) | null,
   contents: null as unknown as ProjectsService.FolderContents,
+}));
+vi.mock("../../context/NotesContext", () => ({
+  useOptionalNotes: () => ({ selectedNoteId: state.selection }),
 }));
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
@@ -79,6 +83,7 @@ const click = (element: HTMLElement) => act(async () => element.click());
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  state.selection = null;
   state.contents = handbookContents();
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
@@ -107,6 +112,15 @@ it("shows each linked folder's place, file count and last change without opening
   expect(row("archive").textContent).toContain("Not found · /Volumes/Old/archive");
   expect(projects.folderContents).toHaveBeenCalledTimes(1);
   expect(projects.folderContents).toHaveBeenCalledWith("p1", "handbook");
+});
+
+it("marks the active document in a nested project folder", async () => {
+  state.selection = "project:Client Work/handbook/guides/style";
+  await render([handbook]);
+  await click(row("handbook"));
+  await click(row("guides"));
+  expect(row("style").getAttribute("aria-current")).toBe("page");
+  expect(row("readme").hasAttribute("aria-current")).toBe(false);
 });
 
 it("opens a linked folder into its tree and opens a file by its project ID", async () => {

@@ -299,12 +299,12 @@ pub async fn projects_read_file(app: tauri::AppHandle, id: String) -> Result<Str
     blocking(move || std::fs::read_to_string(&path).map_err(|error| format!("Couldn't read {id}: {error}"))).await
 }
 
-/// Opens a project file, by its `project:` ID, in its own window, where the
+/// Opens a project file, by its `project:` ID, in the main editor, where the
 /// agent co-edits it under that ID.
 #[tauri::command]
 pub async fn projects_open_file(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let path = note_path(&app, &id).await?;
-    crate::open_project_file(&app, &path, &id)
+    crate::open_resolved_markdown(&app, &path, Some(id)).await
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {

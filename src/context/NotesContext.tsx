@@ -8,9 +8,11 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { toast } from "sonner";
 import { listen } from "@tauri-apps/api/event";
 import type { Note, NoteMetadata } from "../types/note";
 import * as notesService from "../services/notes";
+import { isFolderNote, isStandaloneFile } from "../lib/documentId";
 import type { SearchResult } from "../services/notes";
 import type { ExternalChange } from "../lib/agent/merge";
 
@@ -20,6 +22,8 @@ interface NotesDataContextValue {
   notes: NoteMetadata[];
   selectedNoteId: string | null;
   currentNote: Note | null;
+  standalone: boolean;
+  standaloneFiles: string[];
   notesFolder: string | null;
   isLoading: boolean;
   error: string | null;
@@ -32,6 +36,8 @@ interface NotesDataContextValue {
 
 // Actions context: stable references, rarely causes re-renders
 interface NotesActionsContextValue {
+  openDocuments: (ids: string[]) => void;
+  removeStandaloneFile: (path: string) => void;
   selectNote: (id: string) => Promise<void>;
   createNote: () => Promise<void>;
   consumePendingNewNote: (id: string) => boolean;
@@ -59,6 +65,7 @@ const NotesActionsContext = createContext<NotesActionsContextValue | null>(null)
 
 export function NotesProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<NoteMetadata[]>([]);
+  const [standaloneFiles, setStandaloneFiles] = useState<string[]>([]);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [currentNote, setCurrentNote] = useState<Note | null>(null);
   const [notesFolder, setNotesFolderState] = useState<string | null>(null);
@@ -116,12 +123,11 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       if (pendingNewNoteIdRef.current !== id) {
         pendingNewNoteIdRef.current = null;
       }
-      // Set selected ID immediately for responsive UI
-      setSelectedNoteId(id);
-      setExternalChange(null);
+      // Keep the current selection if an external file cannot be opened.
+      if (isFolderNote(id)) setSelectedNoteId(id);
       // Expand parent folders so the note is visible in the tree
       const lastSlash = id.lastIndexOf("/");
-      if (lastSlash > 0) {
+      if (lastSlash > 0 && isFolderNote(id)) {
         window.dispatchEvent(
           new CustomEvent("expand-folder", {
             detail: id.substring(0, lastSlash),
@@ -130,17 +136,35 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       }
       const note = await notesService.readNote(id);
       if (requestId !== selectRequestIdRef.current) return;
+      setSelectedNoteId(id);
+      setExternalChange(null);
       setCurrentNote(note);
     } catch (err) {
       if (requestId !== selectRequestIdRef.current) return;
+      if (!isFolderNote(id)) toast.error(`Couldn't open the document: ${err}`);
       setError(err instanceof Error ? err.message : "Failed to load note");
     }
+  }, []);
+
+  // Keep paths for this session only. Read just the last file in a batch.
+  const openDocuments = useCallback((ids: string[]) => {
+    const paths = ids.filter(isStandaloneFile);
+    if (paths.length) {
+      setStandaloneFiles(previous => [...new Set([...previous, ...paths])]);
+    }
+    if (ids.length) void selectNote(ids[ids.length - 1]);
+  }, [selectNote]);
+
+  const removeStandaloneFile = useCallback((path: string) => {
+    setStandaloneFiles(previous => previous.filter(file => file !== path));
   }, []);
 
   const reloadCurrentNote = useCallback(async () => {
     if (!selectedNoteIdRef.current) return;
     try {
+      const request = selectRequestIdRef.current;
       const note = await notesService.readNote(selectedNoteIdRef.current);
+      if (request !== selectRequestIdRef.current) return;
       setCurrentNote(note);
       setExternalChange(null);
       setReloadVersion((v) => v + 1);
@@ -153,7 +177,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     try {
       // Derive target folder from the selected note's parent path
       let targetFolder: string | undefined;
-      if (selectedNoteIdRef.current) {
+      if (selectedNoteIdRef.current && isFolderNote(selectedNoteIdRef.current)) {
         const lastSlash = selectedNoteIdRef.current.lastIndexOf("/");
         if (lastSlash > 0) {
           targetFolder = selectedNoteIdRef.current.substring(0, lastSlash);
@@ -238,7 +262,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         });
 
         // Schedule refresh with debounce - avoids blocking typing during rapid saves
-        scheduleRefresh();
+        if (isFolderNote(savingNoteId)) scheduleRefresh();
 
         // Clear the recently saved flag after a short delay
         // (longer than the file watcher debounce of 500ms)
@@ -631,13 +655,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     let unlisten: (() => void) | undefined;
 
     let readSequence = 0;
-    listen<{ changed_ids: string[] }>("file-change", async (event) => {
-      if (isCancelled) return;
-      const changedIds = event.payload.changed_ids || [];
-      if (changedIds.some((id) => !recentlySavedRef.current.has(id))) refreshNotes();
-
-      const currentId = selectedNoteIdRef.current;
-      if (!currentId || !changedIds.includes(currentId)) return;
+    const readChange = async (currentId: string) => {
       const sequence = ++readSequence;
       try {
         const note = await notesService.readNote(currentId);
@@ -646,6 +664,20 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (!isCancelled) setError(err instanceof Error ? err.message : "Failed to read external changes");
       }
+    };
+
+    // The Notes watcher doesn't cover linked folders. Recheck them on return.
+    const onFocus = () => {
+      const id = selectedNoteIdRef.current;
+      if (id && !isFolderNote(id)) void readChange(id);
+    };
+    window.addEventListener("focus", onFocus);
+    listen<{ changed_ids: string[] }>("file-change", (event) => {
+      if (isCancelled) return;
+      const changedIds = event.payload.changed_ids || [];
+      if (changedIds.some((id) => !recentlySavedRef.current.has(id))) refreshNotes();
+      const id = selectedNoteIdRef.current;
+      if (id && changedIds.includes(id)) void readChange(id);
     }).then((fn) => {
       if (isCancelled) {
         // Effect was cleaned up before listener registered, clean up immediately
@@ -657,23 +689,12 @@ export function NotesProvider({ children }: { children: ReactNode }) {
 
     return () => {
       isCancelled = true;
+      window.removeEventListener("focus", onFocus);
       if (unlisten) {
         unlisten();
       }
     };
   }, [refreshNotes]);
-
-  // Listen for "select-note" events from the backend (CLI, drag-drop, Open With, import from preview)
-  useEffect(() => {
-    const unlisten = listen<string>("select-note", (event) => {
-      // Refresh the notes list so the sidebar shows the new note immediately
-      refreshNotes();
-      selectNote(event.payload);
-    });
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, [selectNote, refreshNotes]);
 
   // Refresh notes when folder changes
   useEffect(() => {
@@ -686,8 +707,10 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const dataValue = useMemo<NotesDataContextValue>(
     () => ({
       notes,
+      standaloneFiles,
       selectedNoteId,
       currentNote,
+      standalone: !!currentNote && isStandaloneFile(currentNote.id),
       notesFolder,
       isLoading,
       error,
@@ -699,6 +722,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     }),
     [
       notes,
+      standaloneFiles,
       selectedNoteId,
       currentNote,
       notesFolder,
@@ -716,6 +740,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const actionsValue = useMemo<NotesActionsContextValue>(
     () => ({
       selectNote,
+      openDocuments,
+      removeStandaloneFile,
       createNote,
       consumePendingNewNote,
       saveNote,
@@ -738,6 +764,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     }),
     [
       selectNote,
+      openDocuments,
+      removeStandaloneFile,
       createNote,
       consumePendingNewNote,
       saveNote,
@@ -794,7 +822,7 @@ export function useNotes() {
   return { ...data, ...actions };
 }
 
-// Optional hook that returns null when outside a NotesProvider (for preview mode)
+// Optional hook that returns null when outside a NotesProvider
 export function useOptionalNotes() {
   const data = useContext(NotesDataContext);
   const actions = useContext(NotesActionsContext);

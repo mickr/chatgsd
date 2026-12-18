@@ -53,6 +53,7 @@ import {
   HeadphonesIcon,
 } from "../icons";
 import { semanticSearch, type SemanticMatch } from "../../services/semantic";
+import { isFolderNote } from "../../lib/documentId";
 import { openFile } from "../../services/projects";
 import { bestPassages, passageSubtitle } from "../../lib/passage";
 import { mod, shift } from "../../lib/platform";
@@ -169,7 +170,8 @@ export function CommandPalette({
           { id: "agent-reject", label: "Agent: Reject all changes", icon: <AgentIcon className="w-4.5 h-4.5" />, action: () => { agent.editor?.commands.rejectAllAgentChanges(); onClose(); } },
         );
       }
-      baseCommands.push(
+      const folderNote = isFolderNote(currentNote.id);
+      if (folderNote) baseCommands.push(
         {
           id: isPinned ? "unpin-note" : "pin-note",
           label: isPinned ? "Unpin Current Note" : "Pin Current Note",
@@ -188,7 +190,9 @@ export function CommandPalette({
             }
           },
         },
-        ...agentCommands,
+      );
+      baseCommands.push(...agentCommands);
+      if (folderNote) baseCommands.push(
         {
           id: "duplicate-note",
           label: "Duplicate Current Note",
@@ -213,6 +217,8 @@ export function CommandPalette({
             setDeleteDialogOpen(true);
           },
         },
+      );
+      baseCommands.push(
         {
           id: "copy-markdown",
           label: "Copy Markdown",

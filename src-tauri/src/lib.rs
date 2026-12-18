@@ -10,8 +10,7 @@ use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
 use tantivy::schema::*;
 use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
-use tauri::webview::WebviewWindowBuilder;
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -1048,7 +1047,10 @@ async fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteMetadata>, Str
 }
 
 #[tauri::command]
-async fn read_note(id: String, state: State<'_, AppState>) -> Result<Note, String> {
+async fn read_note(app: AppHandle, id: String, state: State<'_, AppState>) -> Result<Note, String> {
+    if let Some(path) = direct_document_path(&app, &id).await? {
+        return Ok(read_file_direct(path).await?.into_note(id));
+    }
     let folder = {
         let app_config = state.app_config.read().expect("app_config read lock");
         app_config
@@ -1142,6 +1144,12 @@ async fn save_note(
     expected_hash: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<SaveResult<Note>, String> {
+    // Project and standalone files keep their filename even when the H1 changes.
+    if let Some(id) = &id {
+        if let Some(path) = direct_document_path(&app, id).await? {
+            return save_direct_note(id.clone(), path, content, expected_hash).await;
+        }
+    }
     let folder = {
         let app_config = state.app_config.read().expect("app_config read lock");
         app_config
@@ -1953,7 +1961,14 @@ fn preview_note_name(template: String) -> Result<String, String> {
     Ok(preview)
 }
 
-// Preview mode: file content returned by read_file_direct / save_file_direct
+async fn direct_document_path(app: &AppHandle, id: &str) -> Result<Option<String>, String> {
+    if id.starts_with(agent::projects::ID_PREFIX) {
+        let path = agent::projects::note_path(app, id).await?;
+        return Ok(Some(path.to_string_lossy().into_owned()));
+    }
+    Ok(Path::new(id).is_absolute().then(|| id.to_owned()))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileContent {
     pub path: String,
@@ -1962,7 +1977,26 @@ pub struct FileContent {
     pub modified: i64,
 }
 
-/// Validate a file path for preview mode direct file operations.
+impl FileContent {
+    fn into_note(self, id: String) -> Note {
+        let Self { path, content, title, modified } = self;
+        Note { id, path, content, title, modified }
+    }
+}
+
+async fn save_direct_note(
+    id: String,
+    path: String,
+    content: String,
+    expected_hash: Option<String>,
+) -> Result<SaveResult<Note>, String> {
+    Ok(match save_file_direct(path, content, expected_hash).await? {
+        SaveResult::Saved { note } => SaveResult::Saved { note: note.into_note(id) },
+        SaveResult::Conflict { disk_content, disk_modified } => SaveResult::Conflict { disk_content, disk_modified },
+    })
+}
+
+/// Validate a path for direct Markdown file operations.
 /// Ensures the path is a markdown file and resolves symlinks.
 fn validate_preview_path(path: &str, allow_missing: bool) -> Result<PathBuf, String> {
     let file_path = PathBuf::from(path);
@@ -2150,12 +2184,7 @@ async fn import_file_to_folder(
         cache.insert(metadata.id.clone(), metadata.clone());
     }
 
-    // Tell the main window to select the imported note and focus it
-    let _ = app.emit_to("main", "select-note", &metadata.id);
-    if let Some(main_window) = app.get_webview_window("main") {
-        let _ = main_window.set_focus();
-    }
-
+    select_in_main(&app, &metadata.id)?;
     Ok(metadata)
 }
 
@@ -3111,7 +3140,6 @@ fn uninstall_cli() -> Result<(), String> {
 
 /// Check if a markdown file is inside the configured notes folder.
 /// If so, emit a "select-note" event to the main window and focus it, returning true.
-/// Returns false on any failure so callers can fall back to create_preview_window.
 fn try_select_in_notes_folder(app: &AppHandle, path: &Path) -> bool {
     let state = match app.try_state::<AppState>() {
         Some(s) => s,
@@ -3151,12 +3179,28 @@ fn try_select_in_notes_folder(app: &AppHandle, path: &Path) -> bool {
         None => return false,
     };
 
-    let _ = app.emit_to("main", "select-note", note_id);
+    select_in_main(app, &note_id).is_ok()
+}
+
+// The OS can open a file before the webview has registered its listener.
+// Keep the whole batch so every standalone file reaches the sidebar.
+#[derive(Default)]
+struct PendingSelection(Mutex<Vec<String>>);
+
+#[tauri::command]
+fn take_pending_selections(pending: State<'_, PendingSelection>) -> Vec<String> {
+    std::mem::take(&mut *pending.0.lock().expect("pending selection lock"))
+}
+
+fn select_in_main(app: &AppHandle, id: &str) -> Result<(), String> {
+    app.state::<PendingSelection>().0.lock().expect("pending selection lock").push(id.to_owned());
+    app.emit_to("main", "select-note", ()).map_err(|error| error.to_string())?;
     if let Some(main_window) = app.get_webview_window("main") {
+        let _ = main_window.unminimize();
         let _ = main_window.show();
         let _ = main_window.set_focus();
     }
-    true
+    Ok(())
 }
 
 /// Check if a file extension is a supported markdown extension.
@@ -3170,69 +3214,15 @@ fn is_markdown_extension(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-// Preview mode: create a window for editing a single file with the agent panel.
-// A project file's window also carries its `project:` ID for conversation history.
-fn create_preview_window(app: &AppHandle, file_path: &str, project_id: Option<&str>) -> Result<(), String> {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-
-    let canonical_path = Path::new(file_path)
-        .canonicalize()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
-    let file_path = canonical_path.as_deref().unwrap_or(file_path);
-
-    let mut hasher = DefaultHasher::new();
-    file_path.hash(&mut hasher);
-    let label = format!("preview-{:x}", hasher.finish());
-
-    // If window already exists for this file, focus it
-    if let Some(window) = app.get_webview_window(&label) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        window.set_focus().map_err(|e| e.to_string())?;
-        return Ok(());
+fn open_external_markdown(app: &AppHandle, path: &Path) {
+    if !is_markdown_extension(path) || !path.is_file() {
+        return;
     }
-
-    // Extract filename for the window title
-    let filename = PathBuf::from(file_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Preview".to_string());
-
-    let encoded_path = urlencoding::encode(file_path);
-    let mut url = format!("index.html?mode=preview&file={}", encoded_path);
-    if let Some(id) = project_id {
-        url.push_str(&format!("&project={}", urlencoding::encode(id)));
+    if let Ok(canonical) = path.canonicalize() {
+        if !try_select_in_notes_folder(app, &canonical) {
+            let _ = select_in_main(app, &canonical.to_string_lossy());
+        }
     }
-
-    // Leave room for the agent panel beside the note.
-    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-        .title(format!("{} — ChatGSD", filename))
-        .inner_size(1160.0, 720.0)
-        .min_inner_size(400.0, 300.0)
-        .resizable(true)
-        .decorations(true);
-
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
-
-    let window = builder
-        .build()
-        .map_err(|e| format!("Failed to create preview window: {}", e))?;
-
-    // Focus the preview window so it appears on top of the main window.
-    // Use a short delay because during cold start the main window may steal
-    // focus after its WebView finishes loading.
-    let win = window.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let _ = win.set_focus();
-    });
-
-    Ok(())
 }
 
 async fn open_resolved_markdown(
@@ -3252,7 +3242,10 @@ async fn open_resolved_markdown(
             Some(id) => Some(id),
             None => agent::projects::id_for_path(app, canonical).await,
         };
-        create_preview_window(app, &canonical.to_string_lossy(), project_id.as_deref())?;
+        if let Some(id) = project_id {
+            return select_in_main(app, &id);
+        }
+        select_in_main(app, &canonical.to_string_lossy())?;
     }
     Ok(())
 }
@@ -3685,19 +3678,7 @@ async fn open_markdown_link(
     open_resolved_markdown(&app, &canonical, None).await
 }
 
-fn open_project_file(app: &AppHandle, path: &Path, id: &str) -> Result<(), String> {
-    if !try_select_in_notes_folder(app, path) {
-        create_preview_window(app, &path.to_string_lossy(), Some(id))?;
-    }
-    Ok(())
-}
-
-// Handle CLI arguments: open .md files in preview mode.
-// Returns true if a standalone preview window was created (file outside notes folder).
-fn handle_cli_args(app: &AppHandle, args: &[String], cwd: &str) -> bool {
-    let mut opened_file = false;
-    let mut opened_preview = false;
-
+fn handle_cli_args(app: &AppHandle, args: &[String], cwd: &str) {
     for arg in args.iter().skip(1) {
         // Skip flags
         if arg.starts_with('-') {
@@ -3711,12 +3692,7 @@ fn handle_cli_args(app: &AppHandle, args: &[String], cwd: &str) -> bool {
         };
 
         if is_markdown_extension(&path) && path.is_file() {
-            opened_file = true;
-            if !try_select_in_notes_folder(app, &path)
-                && create_preview_window(app, &path.to_string_lossy(), None).is_ok()
-            {
-                opened_preview = true;
-            }
+            open_external_markdown(app, &path);
         } else if path.is_dir() {
             let canonical = path.canonicalize().unwrap_or(path.clone());
             let state = app.state::<AppState>();
@@ -3726,28 +3702,17 @@ fn handle_cli_args(app: &AppHandle, args: &[String], cwd: &str) -> bool {
                 Ok(normalized_path) => {
                     // Emit event for when app is already running (single-instance)
                     let _ = app.emit("set-notes-folder", normalized_path);
-                    opened_file = true;
                 }
                 Err(e) => {
                     eprintln!("Failed to initialize notes folder {:?}: {}", canonical, e);
                 }
             }
-            if let Some(main_window) = app.get_webview_window("main") {
-                let _ = main_window.show();
-                let _ = main_window.set_focus();
-            }
         }
     }
-
-    // If no files were opened, show and focus the main window
-    if !opened_file {
-        if let Some(main_window) = app.get_webview_window("main") {
-            let _ = main_window.show();
-            let _ = main_window.set_focus();
-        }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
     }
-
-    opened_preview
 }
 
 // On macOS, WKWebView reads per-app preferences from NSUserDefaults to decide
@@ -3781,6 +3746,7 @@ pub fn run() {
     enable_webview_spellcheck_defaults();
 
     let app = tauri::Builder::default()
+        .manage(PendingSelection::default())
         // Single-instance: forward CLI args from subsequent launches to the running instance
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             handle_cli_args(app, &args, &cwd);
@@ -3869,43 +3835,9 @@ pub fn run() {
                 let _ = app.asset_protocol_scope().allow_directory(folder, true);
             }
 
-            // Handle CLI args on first launch; determine whether to show the main window.
-            // When a standalone preview is opened (file outside the notes folder) and the
-            // notes folder is already configured, the main window is closed so users only
-            // see the preview. When no notes folder is configured yet, the main window is
-            // always shown so new users can complete onboarding via the FolderPicker.
             let args: Vec<String> = std::env::args().collect();
-            let opened_preview = if args.len() > 1 {
-                let cwd = std::env::current_dir()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                handle_cli_args(app.handle(), &args, &cwd)
-            } else {
-                false
-            };
-
-            if let Some(main_window) = app.get_webview_window("main") {
-                let has_notes_folder = app
-                    .state::<AppState>()
-                    .app_config
-                    .read()
-                    .expect("app_config read lock")
-                    .notes_folder
-                    .is_some();
-
-                if opened_preview && has_notes_folder {
-                    // Existing user: notes folder is configured and a standalone preview
-                    // was opened. Close the hidden main window so only the preview is visible.
-                    let _ = main_window.hide();
-                } else {
-                    // Show the main window when:
-                    // - No standalone preview was opened (normal launch), OR
-                    // - No notes folder is configured yet (new user needs FolderPicker
-                    //   for onboarding, even if a preview is also showing).
-                    let _ = main_window.show();
-                }
-            }
+            let cwd = std::env::current_dir().unwrap_or_default();
+            handle_cli_args(app.handle(), &args, &cwd.to_string_lossy());
 
             Ok(())
         })
@@ -3914,16 +3846,12 @@ pub fn run() {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 let app = window.app_handle();
                 for path in paths {
-                    if is_markdown_extension(path)
-                        && path.is_file()
-                        && !try_select_in_notes_folder(app, path)
-                    {
-                        let _ = create_preview_window(app, &path.to_string_lossy(), None);
-                    }
+                    open_external_markdown(app, path);
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            take_pending_selections,
             get_notes_folder,
             set_notes_folder,
             list_notes,
@@ -4086,12 +4014,7 @@ pub fn run() {
         if let tauri::RunEvent::Opened { urls } = _event {
             for url in urls {
                 if let Ok(path) = url.to_file_path() {
-                    if is_markdown_extension(&path)
-                        && path.is_file()
-                        && !try_select_in_notes_folder(_app_handle, &path)
-                    {
-                        let _ = create_preview_window(_app_handle, &path.to_string_lossy(), None);
-                    }
+                    open_external_markdown(_app_handle, &path);
                 }
             }
         }
@@ -4165,7 +4088,7 @@ fn set_title_bar_theme(
     #[cfg(target_os = "windows")]
     {
         for (label, window) in app.webview_windows() {
-            if label == "main" || label.starts_with("preview-") {
+            if label == "main" {
                 windows_title_bar::apply_title_bar_theme(&window, is_dark, (r, g, b));
             }
         }
@@ -4242,6 +4165,25 @@ mod save_tests {
         for other in [&stem[..], "Hypotheses/hypothesis-ideas", "Hypotheses/Notes"] {
             assert_eq!(note_filename(Some(other), &title), sanitize_filename(&title));
         }
+    }
+
+    #[tokio::test]
+    async fn project_edits_keep_the_linked_path_and_reject_stale_writes() {
+        let dir = std::env::temp_dir().join(format!("project-save-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("plan.md");
+        fs::write(&path, "base").await.unwrap();
+        let id = "project:Work/docs/plan".to_string();
+        let hash = format!("{:x}", Sha256::digest(b"base"));
+        let result = save_direct_note(id.clone(), path.to_string_lossy().into_owned(), "# Renamed".into(), Some(hash.clone())).await.unwrap();
+        let SaveResult::Saved { note } = result else { panic!("expected a save") };
+        assert_eq!(note.id, id);
+        assert_eq!(note.title, "Renamed");
+        assert_eq!(Path::new(&note.path), path);
+        let stale = save_direct_note(id, path.to_string_lossy().into_owned(), "stale".into(), Some(hash)).await.unwrap();
+        assert!(matches!(stale, SaveResult::Conflict { disk_content, .. } if disk_content == "# Renamed"));
+        assert_eq!(fs::read_to_string(path).await.unwrap(), "# Renamed");
+        fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[tokio::test]

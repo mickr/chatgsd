@@ -10,6 +10,7 @@ import {
   type DragStartEvent,
   type DragEndEvent,
 } from "@dnd-kit/core";
+import { isFolderNote } from "../../lib/documentId";
 import { useNotes } from "../../context/NotesContext";
 import { NoteList } from "../notes/NoteList";
 import { Footer } from "./Footer";
@@ -26,13 +27,25 @@ import {
 import { mod, shift, isMac, isWindows } from "../../lib/platform";
 import * as notesService from "../../services/notes";
 import { FolderNameDialog } from "../notes/FolderNameDialog";
+import { StandaloneFiles } from "../notes/StandaloneFiles";
 import { ProjectsSection } from "../notes/ProjectsSection";
 
 interface SidebarProps {
   onOpenSettings?: () => void;
 }
 
-export function Sidebar({ onOpenSettings }: SidebarProps) {
+export function Sidebar(props: SidebarProps) {
+  const { notesFolder } = useNotes();
+  if (notesFolder) return <WorkspaceSidebar {...props} />;
+  return (
+    <div className="flex h-full flex-col border-r border-border bg-bg-secondary select-none">
+      {!isWindows && <div className="h-11 shrink-0" data-tauri-drag-region />}
+      <StandaloneFiles />
+    </div>
+  );
+}
+
+function WorkspaceSidebar({ onOpenSettings }: SidebarProps) {
   const {
     createNote,
     createFolder,
@@ -40,10 +53,11 @@ export function Sidebar({ onOpenSettings }: SidebarProps) {
     search,
     searchQuery,
     clearSearch,
-    selectedNoteId,
+    selectedNoteId: selection,
     moveNote,
     moveFolder,
   } = useNotes();
+  const selectedNoteId = selection && isFolderNote(selection) ? selection : null;
   const [searchOpen, setSearchOpen] = useState(false);
   const [inputValue, setInputValue] = useState(searchQuery);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
@@ -420,6 +434,8 @@ export function Sidebar({ onOpenSettings }: SidebarProps) {
           setLastClickedNoteId={setLastClickedNoteId}
         />
       </div>
+
+      <StandaloneFiles />
 
       {/* Folders linked from elsewhere, always in view below the notes */}
       <ProjectsSection />

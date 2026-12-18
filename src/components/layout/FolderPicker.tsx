@@ -4,11 +4,11 @@ import { useTheme } from "../../context/ThemeContext";
 import { Button } from "../ui";
 import { isWindows } from "../../lib/platform";
 
-export function FolderPicker() {
+export function useChooseNotesFolder() {
   const { setNotesFolder } = useNotes();
   const { reloadSettings } = useTheme();
 
-  const handleSelectFolder = async () => {
+  return async () => {
     try {
       const selected = await open({
         directory: true,
@@ -25,7 +25,10 @@ export function FolderPicker() {
       console.error("Failed to select folder:", err);
     }
   };
+}
 
+export function FolderPicker() {
+  const handleSelectFolder = useChooseNotesFolder();
   return (
     <div className="h-full flex flex-col bg-bg-secondary">
       {/* Draggable title bar area */}

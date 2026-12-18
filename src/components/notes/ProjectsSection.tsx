@@ -3,6 +3,7 @@ import * as ContextMenu from "@radix-ui/react-context-menu";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
+import { useOptionalNotes } from "../../context/NotesContext";
 import * as projectsService from "../../services/projects";
 import type { FolderContents, Project, ProjectFolder } from "../../services/projects";
 import { errorMessage } from "../../services/agent";
@@ -245,6 +246,7 @@ function NewNoteButton({ folder, onNewNote }: Pick<AddToFolderProps, "folder" | 
 }
 
 interface TreeProps {
+  selectedFile: string | null;
   node: ProjectTreeNode;
   depth: number;
   /** Prefixes this linked folder's keys in the toggled set. */
@@ -258,6 +260,7 @@ interface TreeProps {
 
 /** The subfolders and markdown files directly inside one folder. */
 function TreeContents({
+  selectedFile,
   node,
   depth,
   scope,
@@ -306,6 +309,7 @@ function TreeContents({
                 scope={scope}
                 toggled={toggled}
                 onToggle={onToggle}
+                selectedFile={selectedFile}
                 onOpenFile={onOpenFile}
                 onNewNote={onNewNote}
                 onAddFiles={onAddFiles}
@@ -317,7 +321,8 @@ function TreeContents({
       {node.files.map((file) => (
         <div
           key={file.id}
-          className={rowClass}
+          aria-current={selectedFile === file.id ? "page" : undefined}
+          className={`${rowClass} aria-[current=page]:bg-bg-muted`}
           style={indent}
           onClick={() => onOpenFile(file.id)}
           title={`Changed ${formatDate(file.modified)}`}
@@ -365,6 +370,8 @@ const LinkedFolder = memo(function LinkedFolder({
 }: LinkedFolderProps) {
   const key = folderKey(project, folder);
   const expanded = toggled.has(key);
+  const selection = useOptionalNotes()?.selectedNoteId;
+  const prefix = projectsService.projectFileId(project, folder, "");
   const listed = files && !("error" in files) ? files : null;
   const tree = useMemo(
     () => (listed ? buildProjectTree(listed.files, listed.folders) : null),
@@ -510,6 +517,7 @@ const LinkedFolder = memo(function LinkedFolder({
       </ContextMenu.Root>
       {expanded && tree && (
         <TreeContents
+          selectedFile={selection?.startsWith(prefix) ? selection.slice(prefix.length) : null}
           node={tree}
           depth={3}
           scope={key}
@@ -633,7 +641,7 @@ const ProjectItem = memo(function ProjectItem({
 /**
  * Projects in the sidebar: collections of folders linked from anywhere on
  * this Mac. Each folder shows where it lives, how many markdown files it
- * holds and when one last changed; its files open in their own window. The
+ * holds and when one last changed. The
  * agent reads the same folders through `list_projects` and `search_projects`.
  * The section sizes to its content until its top edge is dragged.
  */

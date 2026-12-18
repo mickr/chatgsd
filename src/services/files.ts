@@ -1,27 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { SaveResult } from "./notes";
+import { listen } from "@tauri-apps/api/event";
+import { toast } from "sonner";
 
-export interface FileContent {
-  path: string;
-  content: string;
-  title: string;
-  modified: number;
-}
-
-export async function readFileDirect(path: string): Promise<FileContent> {
-  return invoke("read_file_direct", { path });
-}
-
-export async function saveFileDirect(
-  path: string,
-  content: string,
-  expectedHash: string | null,
-): Promise<SaveResult<FileContent>> {
-  return invoke("save_file_direct", { path, content, expectedHash });
-}
-
-export async function openFilePreview(path: string): Promise<void> {
-  return invoke("open_file_preview", { path });
+/** Subscribe before draining the OS launch request so a cold open cannot be lost. */
+export function onDocumentOpen(select: (ids: string[]) => void) {
+  let disposed = false;
+  const receive = async () => {
+    if (disposed) return;
+    try {
+      const ids = await invoke<string[]>("take_pending_selections");
+      if (ids.length) select(ids);
+    } catch (error) {
+      toast.error(`Couldn't open the document: ${error}`);
+    }
+  };
+  const stop = listen("select-note", receive);
+  void stop.then(receive);
+  return () => {
+    disposed = true;
+    void stop.then(unlisten => unlisten());
+  };
 }
 
 export async function openMarkdownLink(

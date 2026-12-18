@@ -8,7 +8,7 @@ import { cn } from "../../../lib/utils";
 import { isProjectFileId, openFile } from "../../../services/projects";
 import { TraceOutcomeView, TraceStepView, WritingSuggestionView } from "./writingOfferContext";
 
-/** Lets NoteLink open a note without the model wiring an action. Project files open in their own window. */
+/** Lets NoteLink open a note without the model wiring an action. */
 export const OpenNoteContext = createContext<(id: string) => void>(() => {});
 
 /**

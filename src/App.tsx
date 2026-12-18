@@ -5,12 +5,13 @@ import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { listen } from "@tauri-apps/api/event";
 import { GitProvider } from "./context/GitContext";
 import { TooltipProvider, Toaster } from "./components/ui";
+import { isFolderNote } from "./lib/documentId";
 import { Sidebar } from "./components/layout/Sidebar";
 import { SidebarResizeHandle } from "./components/layout/SidebarResizeHandle";
 import { SIDEBAR_DEFAULT_PX } from "./lib/sidebar";
 import { Editor } from "./components/editor/Editor";
 import type { Editor as TiptapEditor } from "@tiptap/react";
-import { FolderPicker } from "./components/layout/FolderPicker";
+import { FolderPicker, useChooseNotesFolder } from "./components/layout/FolderPicker";
 import { CommandPalette } from "./components/command-palette/CommandPalette";
 import { SettingsPage, type SettingsTab } from "./components/settings";
 import { SpinnerIcon } from "./components/icons";
@@ -20,27 +21,11 @@ import { McpProvider } from "./context/McpContext";
 import { AgentPanel } from "./components/agent/AgentPanel";
 import { useAgentPanelShortcut } from "./components/agent/useAgentPanelShortcut";
 import { KeyboardShortcutsModal } from "./components/shortcuts/KeyboardShortcutsModal";
-import { PreviewApp } from "./components/preview/PreviewApp";
+import { onDocumentOpen } from "./services/files";
 import { showUpdateToast } from "./lib/updateToast";
 import { useUpdateMenu } from "./lib/useUpdateMenu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isMac, isWindows } from "./lib/platform";
-
-// Detect preview mode from URL search params
-function getWindowMode(): {
-  isPreview: boolean;
-  previewFile: string | null;
-  previewProject: string | null;
-} {
-  const params = new URLSearchParams(window.location.search);
-  const mode = params.get("mode");
-  const file = params.get("file");
-  return {
-    isPreview: mode === "preview" && !!file,
-    previewFile: file,
-    previewProject: params.get("project"),
-  };
-}
 
 type ViewState = "notes" | "settings";
 
@@ -69,6 +54,9 @@ function AppWorkspace({ editorRef, onEditorReady }: {
   const agent = useAgent();
   const {
     notesFolder,
+    standalone,
+    openDocuments,
+    refreshNotes,
     isLoading,
     createNote,
     duplicateNote,
@@ -81,6 +69,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
     currentNote,
     syncNotesFolder,
   } = useNotes();
+  const chooseFolder = useChooseNotesFolder();
   const { interfaceZoom, setInterfaceZoom, reloadSettings } = useTheme();
   const interfaceZoomRef = useRef(interfaceZoom);
   interfaceZoomRef.current = interfaceZoom;
@@ -103,6 +92,14 @@ function AppWorkspace({ editorRef, onEditorReady }: {
     agent.focusPanel();
   }, [agent.focusPanel]);
   useAgentPanelShortcut(view !== "settings", toggleAgentPanel, focusAgentPanel, agent.focusNote);
+
+  useEffect(() => onDocumentOpen((ids) => {
+    setView("notes");
+    setPaletteOpen(false);
+    setShortcutsOpen(false);
+    if (ids.some(isFolderNote)) void refreshNotes();
+    openDocuments(ids);
+  }), [openDocuments, refreshNotes]);
 
   // Listen for set-notes-folder event from CLI (scratch .)
   // Placed here in AppContent where both NotesContext and ThemeContext are available
@@ -314,7 +311,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
 
       // Delete current note (note list focused, or editor on empty note)
       if (
-        selectedNoteId &&
+        selectedNoteId && isFolderNote(selectedNoteId) &&
         !isInInput &&
         (e.key === "Delete" ||
           (e.key === "Backspace" && (e.metaKey || e.ctrlKey))) &&
@@ -333,7 +330,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
         e.key.toLowerCase() === "d" &&
         !isInEditor &&
         !isInInput &&
-        selectedNoteId
+        selectedNoteId && isFolderNote(selectedNoteId)
       ) {
         e.preventDefault();
         duplicateNote(selectedNoteId);
@@ -451,7 +448,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
     );
   }
 
-  if (!notesFolder) {
+  if (!notesFolder && !standalone) {
     return <FolderPicker />;
   }
 
@@ -474,13 +471,14 @@ function AppWorkspace({ editorRef, onEditorReady }: {
               <Editor
                 onToggleSidebar={toggleSidebar}
                 sidebarVisible={sidebarVisible}
+                onChooseWorkspace={notesFolder ? undefined : chooseFolder}
                 focusMode={focusMode}
                 onEditorReady={onEditorReady}
                 agentPanelOpen={agent.open && !focusMode}
                 onToggleAgentPanel={toggleAgentPanel}
               />
             </div>
-            <AgentPanel visible={agent.open && !focusMode} onManageServers={manageMcpServers} />
+            <AgentPanel visible={agent.open && !focusMode} onManageServers={manageMcpServers} onChooseWorkspace={notesFolder ? undefined : chooseFolder} />
           </>
         )}
       </div>
@@ -517,10 +515,9 @@ function AppWorkspace({ editorRef, onEditorReady }: {
 export { showUpdateToast };
 
 function App() {
-  const { isPreview, previewFile, previewProject } = useMemo(getWindowMode, []);
   useUpdateMenu(showUpdateToast);
 
-  // Cmd/Ctrl+W — close window (works in both preview and folder mode)
+  // Cmd/Ctrl+W — close window
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "w") {
@@ -538,26 +535,12 @@ function App() {
     document.documentElement.classList.add(`platform-${os}`);
   }, []);
 
-  // Check for app updates on startup (folder mode only)
+  // Check for app updates on startup
   useEffect(() => {
-    if (isPreview) return;
     const timer = setTimeout(() => showUpdateToast(), 3000);
     return () => clearTimeout(timer);
-  }, [isPreview]);
+  }, []);
 
-  // Preview mode: lightweight editor without sidebar, search, git
-  if (isPreview && previewFile) {
-    return (
-      <ThemeProvider>
-        <Toaster />
-        <TooltipProvider>
-          <PreviewApp filePath={previewFile} projectId={previewProject} />
-        </TooltipProvider>
-      </ThemeProvider>
-    );
-  }
-
-  // Folder mode: full app with sidebar, search, git, etc.
   return (
     <ThemeProvider>
       <Toaster />

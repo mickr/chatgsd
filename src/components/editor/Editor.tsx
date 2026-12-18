@@ -40,7 +40,7 @@ import {
   serializeMarkdownJson,
   trimTrailingEmptyParagraph,
 } from "../../lib/agent/documentTools";
-import { markdownHash, mergeExternalContent, type ExternalChange } from "../../lib/agent/merge";
+import { markdownHash, mergeExternalContent } from "../../lib/agent/merge";
 import { Extension, InputRule } from "@tiptap/core";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import {
@@ -65,7 +65,7 @@ import { errorMessage } from "../../services/agent";
 import * as filesService from "../../services/files";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
-import { useOptionalNotes } from "../../context/NotesContext";
+import { useNotes } from "../../context/NotesContext";
 import { useTheme } from "../../context/ThemeContext";
 import { Frontmatter } from "./Frontmatter";
 import { HtmlComment, HtmlCommentLine } from "./HtmlComment";
@@ -81,6 +81,7 @@ import { ScratchBlockMath, normalizeBlockMath } from "./MathExtensions";
 import { cn } from "../../lib/utils";
 import { plainTextFromMarkdown } from "../../lib/plainText";
 import { Button, IconButton, ToolbarButton, Tooltip } from "../ui";
+import { isFolderNote } from "../../lib/documentId";
 import * as notesService from "../../services/notes";
 import { downloadPdf, downloadMarkdown } from "../../services/pdf";
 import type { Settings } from "../../types/note";
@@ -436,28 +437,12 @@ function FormatBar({
   );
 }
 
-// Data source for preview mode — bypasses NotesContext
-export interface PreviewModeData {
-  content: string | null;
-  title: string;
-  /** The document's ID: the file path, or a project file's `project:` ID. */
-  noteId: string;
-  filePath: string;
-  modified: number;
-  externalChange: ExternalChange | null;
-  reloadVersion: number;
-  save: (content: string, expectedHash: string) => Promise<notesService.SaveResult<{ content: string; title: string; modified: number }>>;
-  reload: () => Promise<void>;
-}
-
 interface EditorProps {
   onToggleSidebar?: () => void;
   sidebarVisible?: boolean;
   focusMode?: boolean;
-  previewMode?: PreviewModeData;
   onEditorReady?: (editor: TiptapEditor | null) => void;
-  onSaveToFolder?: () => void;
-  saveToFolderDisabled?: boolean;
+  onChooseWorkspace?: () => void;
   agentPanelOpen?: boolean;
   onToggleAgentPanel?: () => void;
 }
@@ -520,44 +505,16 @@ export function Editor({
   sidebarVisible,
   focusMode,
   onEditorReady,
-  previewMode,
-  onSaveToFolder,
-  saveToFolderDisabled,
+  onChooseWorkspace,
   agentPanelOpen,
   onToggleAgentPanel,
 }: EditorProps) {
   // Always call the hook (rules of hooks), but it returns null outside NotesProvider
-  const notesCtx = useOptionalNotes();
+  const notesCtx = useNotes();
 
-  const currentNote = previewMode
-    ? previewMode.content !== null
-      ? {
-          id: previewMode.noteId,
-          title: previewMode.title,
-          content: previewMode.content,
-          path: previewMode.filePath,
-          modified: previewMode.modified,
-        }
-      : null
-    : (notesCtx?.currentNote ?? null);
-
-  const saveNote = previewMode
-    ? async (content: string, _noteId: string | undefined, expectedHash: string) => {
-        return previewMode.save(content, expectedHash);
-      }
-    : notesCtx!.saveNote;
-
-  const createNote = notesCtx?.createNote;
-  const consumePendingNewNote = notesCtx?.consumePendingNewNote;
-  const externalChange = previewMode
-    ? previewMode.externalChange
-    : notesCtx!.externalChange;
-  const reloadVersion = previewMode
-    ? previewMode.reloadVersion
-    : notesCtx!.reloadVersion;
-  const pinNote = notesCtx?.pinNote;
-  const unpinNote = notesCtx?.unpinNote;
-  const notes = notesCtx?.notes;
+  const { currentNote, saveNote, createNote, consumePendingNewNote, externalChange,
+    reloadVersion, pinNote, unpinNote, notes, standalone } = notesCtx;
+  const [importing, setImporting] = useState(false);
   const { textDirection } = useTheme();
   const [isSaving, setIsSaving] = useState(false);
   // Force re-render when selection changes to update toolbar active states
@@ -610,6 +567,7 @@ export function Editor({
   // Track if we need to save (use ref to avoid computing markdown on every keystroke)
   const needsSaveRef = useRef(false);
   const baseRef = useRef("");
+  const saveFailedRef = useRef(false);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const scheduleSaveRef = useRef<() => void>(() => {});
   const pendingSavesRef = useRef(0);
@@ -638,7 +596,7 @@ export function Editor({
 
   // Load settings when note changes or notes are refreshed (e.g., after pin/unpin)
   useEffect(() => {
-    if (currentNote?.id && !previewMode) {
+    if (currentNote?.id) {
       notesService
         .getSettings()
         .then(setSettings)
@@ -646,7 +604,7 @@ export function Editor({
           console.error("Failed to load settings:", error);
         });
     }
-  }, [currentNote?.id, notes, previewMode]);
+  }, [currentNote?.id, notes]);
 
   // Calculate if current note is pinned
   const isPinned =
@@ -772,6 +730,7 @@ export function Editor({
             if (sourceModeRef.current) setSourceContent(getMarkdown(instance));
             scheduleSaveRef.current();
           } else {
+            saveFailedRef.current = false;
             baseRef.current = content;
             if ("id" in result.note && typeof result.note.id === "string" && result.note.id !== loadedNoteIdRef.current) {
               loadedNoteIdRef.current = result.note.id;
@@ -781,6 +740,7 @@ export function Editor({
             }
           }
         } catch (error) {
+          if (stillOpen()) saveFailedRef.current = true;
           console.error("Failed to save note:", error);
           toast.error("Failed to save note");
         } finally {
@@ -1540,7 +1500,9 @@ export function Editor({
     if (!isSameNote) {
       const lastSave = lastSaveRef.current;
       if (
+        isFolderNote(currentNote.id) &&
         lastSave?.noteId === loadedNoteIdRef.current &&
+        isFolderNote(lastSave.noteId) &&
         lastSave?.content === currentNote.content
       ) {
         loadedNoteIdRef.current = currentNote.id;
@@ -1583,6 +1545,7 @@ export function Editor({
         isLoadingRef.current = true;
         baseRef.current = currentNote.content;
         needsSaveRef.current = false;
+        saveFailedRef.current = false;
         clearTimeout(saveTimeoutRef.current ?? undefined);
         sourceContentRef.current = currentNote.content;
         setSourceContent(currentNote.content);
@@ -1611,6 +1574,7 @@ export function Editor({
     const isNewNote = loadedNoteIdRef.current === null;
     const wasEmpty = !isNewNote && currentNote.content?.trim() === "";
     const loadingNoteId = currentNote.id;
+    saveFailedRef.current = false;
 
     loadedNoteIdRef.current = loadingNoteId;
     loadedModifiedRef.current = currentNote.modified;
@@ -1686,6 +1650,7 @@ export function Editor({
 
   useEffect(() => {
     if (!editor || !externalChange || externalChange.noteId !== loadedNoteIdRef.current) return;
+    if (externalChange.content === baseRef.current) return;
     try {
       const ownSave = lastSaveRef.current;
       if (ownSave?.noteId !== externalChange.noteId || ownSave.content !== externalChange.content) {
@@ -2270,24 +2235,28 @@ export function Editor({
     [editor, scheduleSave],
   );
 
-  if (!currentNote) {
-    // Preview mode: show loading state (content not yet loaded)
-    if (previewMode) {
-      return (
-        <div className="flex-1 flex flex-col bg-bg">
-          {!isWindows && (
-            <div
-              className="h-10 shrink-0 flex items-end px-4 pb-1"
-              data-tauri-drag-region
-            ></div>
-          )}
-          <div className="flex-1 flex items-center justify-center">
-            <SpinnerIcon className="w-6 h-6 text-text-muted animate-spin" />
-          </div>
-        </div>
-      );
+  const saveToFolder = async () => {
+    if (onChooseWorkspace) return onChooseWorkspace();
+    if (!currentNote || importing) return;
+    setImporting(true);
+    try {
+      await flushPendingSave();
+      await saveQueueRef.current;
+      if (loadedNoteIdRef.current !== currentNote.id) return;
+      if (saveFailedRef.current || needsSaveRef.current) {
+        toast.error("The latest edits haven’t saved yet. Try again once they’re saved.");
+        return;
+      }
+      await filesService.importFileToFolder(currentNote.path);
+    } catch (error) {
+      toast.error(`Failed to save to folder: ${error}`);
+    } finally {
+      setImporting(false);
     }
+  };
+  const folderAction = onChooseWorkspace ? "Choose a notes folder" : "Save in Folder";
 
+  if (!currentNote) {
     // A note is selected but not yet loaded — show loading spinner to avoid empty state flash
     if (notesCtx?.selectedNoteId) {
       return (
@@ -2386,6 +2355,7 @@ export function Editor({
             </IconButton>
           )}
           <span className="text-xs text-text-muted mb-px truncate">
+            {standalone && <span title={currentNote.path}>{currentNote.path.split(/[\\/]/).pop()} · </span>}
             {formatDateTime(currentNote.modified)}
           </span>
         </div>
@@ -2416,7 +2386,7 @@ export function Editor({
               </div>
             </Tooltip>
           )}
-          {currentNote && pinNote && unpinNote && (
+          {currentNote && isFolderNote(currentNote.id) && pinNote && unpinNote && (
             <Tooltip content={isPinned ? "Unpin note" : "Pin note"}>
               <IconButton
                 onClick={async () => {
@@ -2544,14 +2514,14 @@ export function Editor({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
-          {onSaveToFolder && (
-            <Tooltip content="Save in Folder">
+          {standalone && (
+            <Tooltip content={folderAction}>
               <IconButton
-                onClick={onSaveToFolder}
-                aria-label="Save in Folder"
-                disabled={saveToFolderDisabled}
+                onClick={saveToFolder}
+                aria-label={folderAction}
+                disabled={importing}
               >
-                {saveToFolderDisabled ? (
+                {importing ? (
                   <SpinnerIcon className="w-4.25 h-4.25 animate-spin" />
                 ) : (
                   <FolderPlusIcon className="w-4.25 h-4.25 stroke-[1.6]" />

@@ -13,7 +13,7 @@ export interface AgentDocument {
 
 const AgentDocumentContext = createContext<AgentDocument | null>(null);
 
-/** Gives a project or standalone window its own document. */
+/** Supplies an explicit document outside the workspace editor. */
 export const AgentDocumentProvider = AgentDocumentContext.Provider;
 
 /** The window's own document when one is provided, otherwise the selected note, or null outside providers. */

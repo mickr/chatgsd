@@ -69,7 +69,7 @@ export interface ProjectHit {
 export const search = (query: string) => invoke<ProjectHit[]>("projects_search", { query });
 /** A project file's text, by its `project:` ID. */
 export const readFile = (id: string) => invoke<string>("projects_read_file", { id });
-/** Opens a project file in its own window. */
+/** Opens a project file in the main editor. */
 export const openFile = (id: string) => invoke<void>("projects_open_file", { id });
 
 export const onProjectsChanged = (handler: (projects: Project[]) => void) =>

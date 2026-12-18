@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, useEffect, useRef, memo } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import { useDroppable, useDraggable } from "@dnd-kit/core";
+import { isFolderNote } from "../../lib/documentId";
 import { useNotes } from "../../context/NotesContext";
 import {
   buildFolderTree,
@@ -492,7 +493,7 @@ export function FolderTreeView({
 }: FolderTreeViewProps) {
   const {
     notes,
-    selectedNoteId,
+    selectedNoteId: selection,
     selectNote,
     createNoteInFolder,
     createFolder,
@@ -505,6 +506,7 @@ export function FolderTreeView({
     moveNote,
     moveFolder,
   } = useNotes();
+  const selectedNoteId = selection && isFolderNote(selection) ? selection : null;
 
   const [collapsedFolders, setCollapsedFolders] =
     useState<Set<string>>(loadCollapsedFolders);

@@ -458,7 +458,7 @@ fn non_project_document_path(notes_folder: &std::path::Path, note_id: &str) -> R
 }
 
 /// Resolves the open document: a note in the notes folder, a `project:` file,
-/// or a standalone markdown file opened in a preview window.
+/// or a standalone Markdown file identified by its absolute path.
 pub(crate) async fn document_path(app: &tauri::AppHandle, notes_folder: &std::path::Path, note_id: &str) -> Result<PathBuf, String> {
     if note_id.starts_with(projects::ID_PREFIX) {
         projects::note_path(app, note_id).await
