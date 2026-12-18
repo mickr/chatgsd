@@ -54,7 +54,6 @@ function AppWorkspace({ editorRef, onEditorReady }: {
   const agent = useAgent();
   const {
     notesFolder,
-    standalone,
     openDocuments,
     refreshNotes,
     isLoading,
@@ -448,7 +447,7 @@ function AppWorkspace({ editorRef, onEditorReady }: {
     );
   }
 
-  if (!notesFolder && !standalone) {
+  if (!notesFolder && (!currentNote || isFolderNote(currentNote.id))) {
     return <FolderPicker />;
   }
 

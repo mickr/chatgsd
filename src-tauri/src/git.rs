@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
 
+pub mod project;
+
 /// Create a `Command` for git that hides the console window on Windows.
 fn git_cmd() -> Command {
     let cmd = Command::new("git");

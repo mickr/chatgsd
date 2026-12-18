@@ -39,6 +39,7 @@ export function Sidebar(props: SidebarProps) {
     <div className="flex h-full flex-col border-r border-border bg-bg-secondary select-none">
       {!isWindows && <div className="h-11 shrink-0" data-tauri-drag-region />}
       <StandaloneFiles />
+      <ProjectsSection />
     </div>
   );
 }
@@ -399,7 +400,7 @@ function WorkspaceSidebar({ onOpenSettings }: SidebarProps) {
       <ProjectsSection />
 
       {/* Footer with git status, commit, and settings */}
-      <Footer onOpenSettings={onOpenSettings} />
+      <Footer onOpenSettings={onOpenSettings} showNotesGit={!selection || isFolderNote(selection)} />
 
       {/* Folder name dialog */}
       <FolderNameDialog

@@ -40,6 +40,8 @@ import {
   trimTrailingEmptyParagraph,
 } from "../../lib/agent/documentTools";
 import { markdownHash, mergeExternalContent } from "../../lib/agent/merge";
+import { onFlushProjectSave, projectMarkdown } from "../../lib/projectSave";
+import { isProjectFileId } from "../../services/projects";
 import { Extension, InputRule } from "@tiptap/core";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import {
@@ -577,7 +579,6 @@ export function Editor({
   const notesCtxRef = useRef(notesCtx);
   notesCtxRef.current = notesCtx;
   const currentNotePathRef = useRef<string | null>(currentNote?.path ?? null);
-  currentNotePathRef.current = currentNote?.path ?? null;
 
   // Get markdown from editor
   const getMarkdown = useCallback(
@@ -716,6 +717,7 @@ export function Editor({
         try {
           const savingId = stillOpen() ? instance.storage.scratchDocument.noteId ?? noteId : noteId;
           if (stillOpen()) content = sourceModeRef.current ? sourceContentRef.current : getMarkdown(instance);
+          if (isProjectFileId(savingId)) content = projectMarkdown(content, expectedBase, sourceModeRef.current);
           lastSaveRef.current = { noteId: savingId, content };
           const result = await saveNote(content, savingId, await markdownHash(expectedBase));
           if (!stillOpen()) {
@@ -1503,6 +1505,7 @@ export function Editor({
       if (editor.storage.scratchDocument.noteId !== null) {
         editor.storage.scratchDocument = { noteId: null, title: "", session: editor.storage.scratchDocument.session + 1 };
         loadedNoteIdRef.current = null;
+        currentNotePathRef.current = null;
         editor.view.dispatch(setChangeMeta(editor.state.tr, { clear: true }).setMeta("addToHistory", false));
       }
       return;
@@ -1522,6 +1525,7 @@ export function Editor({
         lastSave?.content === currentNote.content
       ) {
         loadedNoteIdRef.current = currentNote.id;
+        currentNotePathRef.current = currentNote.path;
         loadedModifiedRef.current = currentNote.modified;
         lastSaveRef.current = null;
         editor.storage.scratchDocument.noteId = currentNote.id;
@@ -1545,6 +1549,8 @@ export function Editor({
       });
       return;
     }
+    // Keep the path with the loaded document until the old save finishes.
+    currentNotePathRef.current = currentNote.path;
     // Reset source mode and close the player when genuinely switching notes (renames return early above)
     if (!isSameNote) {
       setSourceMode(false);
@@ -2062,7 +2068,12 @@ export function Editor({
 
     if (!sourceMode) {
       // === Entering source mode (TipTap → textarea) ===
-      const md = getMarkdown(editor);
+      // Show the original source of a saved project file, including Markdown
+      // constructs the visual editor may render differently.
+      const project = isProjectFileId(loadedNoteIdRef.current ?? "");
+      const md = project && !needsSaveRef.current && !pendingSavesRef.current && !saveFailedRef.current
+        ? baseRef.current.replace(/\r\n/g, "\n")
+        : getMarkdown(editor);
 
       // Find which top-level block is at the viewport top
       let topBlockIndex = 0;
@@ -2220,6 +2231,17 @@ export function Editor({
     window.addEventListener("toggle-listen", handler);
     return () => window.removeEventListener("toggle-listen", handler);
   }, []);
+
+  // Git must see the latest saved draft. A failed save resolves the queue too.
+  useEffect(() => onFlushProjectSave(async (root) => {
+    const path = currentNotePathRef.current;
+    if (!path?.startsWith(root + "/") && !path?.startsWith(root + "\\")) return;
+    await flushPendingSave();
+    await saveQueueRef.current;
+    if (saveFailedRef.current || needsSaveRef.current || pendingSavesRef.current) {
+      throw new Error("The latest edits haven’t saved yet. Retry the save, then refresh.");
+    }
+  }), [flushPendingSave]);
 
   // Flush pending and in-flight saves before an update-triggered app restart
   useEffect(() => {

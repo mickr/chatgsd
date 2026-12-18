@@ -8,6 +8,8 @@ export interface ProjectFolder {
   path: string;
   /** Moved, deleted, or on a disconnected drive. */
   missing: boolean;
+  /** The linked folder is a Git working tree, including linked worktrees. */
+  repository?: boolean;
 }
 /** A named collection of linked folders. */
 export interface Project {
@@ -16,7 +18,7 @@ export interface Project {
   folders: ProjectFolder[];
 }
 export interface ProjectFile {
-  /** Path relative to the linked folder, without `.md`. */
+  /** Relative file ID. Ordinary .md files omit their extension. */
   id: string;
   /** Seconds since the Unix epoch. */
   modified: number;

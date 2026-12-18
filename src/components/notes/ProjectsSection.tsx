@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useOptionalNotes } from "../../context/NotesContext";
 import * as projectsService from "../../services/projects";
 import type { FolderContents, Project, ProjectFolder } from "../../services/projects";
+import type { LinkedRepository } from "../../services/projectGit";
 import { errorMessage } from "../../services/agent";
 import {
   buildProjectTree,
@@ -22,6 +23,7 @@ import {
   ChevronRightIcon,
   FolderIcon,
   FolderPlusIcon,
+  GitBranchIcon,
   NoteIcon,
   PencilIcon,
   PlusIcon,
@@ -30,6 +32,8 @@ import {
   UploadIcon,
 } from "../icons";
 import { FolderNameDialog } from "./FolderNameDialog";
+import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import { ProjectGitDialog } from "./ProjectGitDialog";
 
 const TOGGLED_KEY = "scratch:projectsToggled";
 const SECTION_KEY = "scratch:projectsCollapsed";
@@ -370,12 +374,15 @@ const LinkedFolder = memo(function LinkedFolder({
 }: LinkedFolderProps) {
   const key = folderKey(project, folder);
   const expanded = toggled.has(key);
+  const [reviewing, setReviewing] = useState(false);
   const selection = useOptionalNotes()?.selectedNoteId;
   const prefix = projectsService.projectFileId(project, folder, "");
   const listed = files && !("error" in files) ? files : null;
   const tree = useMemo(
-    () => (listed ? buildProjectTree(listed.files, listed.folders) : null),
-    [listed],
+    // Source trees can have thousands of code-only folders. Show just the
+    // paths leading to Markdown in a repository.
+    () => (listed ? buildProjectTree(listed.files, folder.repository ? [] : listed.folders) : null),
+    [listed, folder.repository],
   );
 
   /** Re-reads the folder and opens it down to `path`, so what was added there shows. */
@@ -458,7 +465,7 @@ const LinkedFolder = memo(function LinkedFolder({
             style={{ paddingLeft: "20px", paddingRight: "8px" }}
             onClick={handleToggle}
             title={folder.path}
-            role="button"
+            role={folder.repository ? "group" : "button"}
             tabIndex={-1}
           >
             <span className="mt-0.5">
@@ -467,11 +474,27 @@ const LinkedFolder = memo(function LinkedFolder({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <FolderIcon className="w-4 h-4 stroke-[1.6] opacity-50 shrink-0" />
-                <span className="text-sm text-text truncate flex-1">{folder.label}</span>
+                {folder.repository ? (
+                  <button type="button" aria-label={`Markdown files in ${folder.label}`} aria-expanded={expanded}
+                    className="text-sm text-text truncate flex-1 cursor-pointer text-left">
+                    {project.name === folder.label ? "Markdown" : folder.label}
+                  </button>
+                ) : <span className="text-sm text-text truncate flex-1">{folder.label}</span>}
                 {listed && (
                   <span className="ml-auto shrink-0 text-2xs font-medium text-text-muted">
                     {listed.files.length}
                   </span>
+                )}
+                {folder.repository && !folder.missing && (
+                  <button
+                    type="button"
+                    title="Review Markdown changes, commit and push"
+                    aria-label={`Git changes for ${folder.label}`}
+                    className="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs text-text-muted hover:bg-bg-emphasis hover:text-text"
+                    onClick={(event) => { event.stopPropagation(); setReviewing(true); }}
+                  >
+                    <GitBranchIcon className="h-3.5 w-3.5" /> Git
+                  </button>
                 )}
                 {!folder.missing && <NewNoteButton folder="" onNewNote={handleNewNote} />}
               </div>
@@ -485,6 +508,12 @@ const LinkedFolder = memo(function LinkedFolder({
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
           <ContextMenu.Content className={menuContentClass}>
+            {folder.repository && !folder.missing && (
+              <ContextMenu.Item className={menuItemClass} onSelect={() => setReviewing(true)}>
+                <GitBranchIcon className="w-4 h-4 stroke-[1.6]" />
+                Review Git changes…
+              </ContextMenu.Item>
+            )}
             <AddToFolderItems
               folder=""
               disabled={folder.missing}
@@ -515,6 +544,13 @@ const LinkedFolder = memo(function LinkedFolder({
           </ContextMenu.Content>
         </ContextMenu.Portal>
       </ContextMenu.Root>
+      {reviewing && (
+        <ProjectGitDialog
+          id={project.id}
+          folder={folder}
+          onClose={() => { setReviewing(false); onRefresh(project, folder); }}
+        />
+      )}
       {expanded && tree && (
         <TreeContents
           selectedFile={selection?.startsWith(prefix) ? selection.slice(prefix.length) : null}
@@ -538,6 +574,7 @@ interface ProjectItemProps {
   toggled: Set<string>;
   onToggle: (key: string) => void;
   onAddFolders: (project: Project) => void;
+  onAddRepository: (project: Project) => void;
   onRename: (project: Project) => void;
   onRefresh: (project: Project, folder: ProjectFolder) => void;
   onExpand: (keys: string[]) => void;
@@ -549,6 +586,7 @@ const ProjectItem = memo(function ProjectItem({
   toggled,
   onToggle,
   onAddFolders,
+  onAddRepository,
   onRename,
   onRefresh,
   onExpand,
@@ -598,6 +636,10 @@ const ProjectItem = memo(function ProjectItem({
             >
               <FolderPlusIcon className="w-4 h-4 stroke-[1.6]" />
               Add Folders…
+            </ContextMenu.Item>
+            <ContextMenu.Item className={menuItemClass} onSelect={() => onAddRepository(project)}>
+              <GitBranchIcon className="w-4 h-4 stroke-[1.6]" />
+              Add repository…
             </ContextMenu.Item>
             <ContextMenu.Item className={menuItemClass} onSelect={() => onRename(project)}>
               <PencilIcon className="w-4 h-4 stroke-[1.6]" />
@@ -654,6 +696,7 @@ export function ProjectsSection() {
   );
   const [height, setHeight] = useState(loadHeight);
   const [naming, setNaming] = useState<{ project: Project | null } | null>(null);
+  const [addingRepo, setAddingRepo] = useState<{ project: Project | null } | null>(null);
   const requested = useRef(new Set<string>());
 
   useEffect(() => {
@@ -751,6 +794,25 @@ export function ProjectsSection() {
 
   const handleRename = useCallback((project: Project) => setNaming({ project }), []);
 
+  const handleAddRepository = useCallback((project: Project | null) => setAddingRepo({ project }), []);
+
+  const handleLinked = ({ projectId, path }: LinkedRepository) => {
+    setAddingRepo(null);
+    setCollapsed(false);
+    try {
+      localStorage.removeItem(SECTION_KEY);
+    } catch {
+      // The repository is linked even if sidebar preferences can't be saved.
+    }
+    setToggled((current) => {
+      const next = new Set(current);
+      next.delete(projectId);
+      next.add(`${projectId}|${path}`);
+      saveToggled(next);
+      return next;
+    });
+  };
+
   const handleNamed = useCallback(
     async (name: string) => {
       try {
@@ -788,16 +850,22 @@ export function ProjectsSection() {
             </span>
           )}
         </button>
-        <IconButton size="xs" title="New Project" onClick={() => setNaming({ project: null })}>
-          <PlusIcon className="w-4.5 h-4.5 stroke-[1.4]" />
-        </IconButton>
+        <div className="flex items-center gap-0.5">
+          <IconButton size="xs" tabIndex={0} title="Add Git repository" onClick={() => handleAddRepository(null)}>
+            <GitBranchIcon className="w-4 h-4 stroke-[1.6]" />
+          </IconButton>
+          <IconButton size="xs" title="New Project" onClick={() => setNaming({ project: null })}>
+            <PlusIcon className="w-4.5 h-4.5 stroke-[1.4]" />
+          </IconButton>
+        </div>
       </div>
       {!collapsed && (
         <div className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-0.5 px-1.5 pb-1.5">
           {projects?.length === 0 && (
             <p className="px-2 pb-1 text-sm text-text-muted/70">
-              Link folders from anywhere on your Mac. ChatGPT can search and read
-              the markdown files in them.
+              Link folders from anywhere on your Mac or{" "}
+              <button type="button" className="cursor-pointer text-text hover:underline"
+                onClick={() => handleAddRepository(null)}>add a Git repository</button>.
             </p>
           )}
           {projects?.map((project) => (
@@ -808,12 +876,16 @@ export function ProjectsSection() {
               toggled={toggled}
               onToggle={handleToggle}
               onAddFolders={handleAddFolders}
+              onAddRepository={handleAddRepository}
               onRename={handleRename}
               onRefresh={readFolder}
               onExpand={handleExpand}
             />
           ))}
         </div>
+      )}
+      {addingRepo && (
+        <AddRepositoryDialog project={addingRepo.project} onAdded={handleLinked} onClose={() => setAddingRepo(null)} />
       )}
       <FolderNameDialog
         open={naming !== null}

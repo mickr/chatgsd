@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager};
 
+pub mod repository;
+
 const FILE: &str = "projects.json";
 /// Starts every project file ID: `project:<name>/<folder label>/<path>`.
 pub const ID_PREFIX: &str = "project:";
@@ -52,6 +54,7 @@ pub struct FolderView {
     path: String,
     /// The folder was moved, deleted, or is on a disconnected drive.
     missing: bool,
+    repository: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -74,6 +77,7 @@ fn views(projects: &[Project]) -> Vec<ProjectView> {
                     label: folder.label.clone(),
                     path: folder.path.clone(),
                     missing: !Path::new(&folder.path).is_dir(),
+                    repository: crate::git::is_git_repo(Path::new(&folder.path)),
                 })
                 .collect(),
         })
@@ -112,20 +116,20 @@ pub(crate) async fn read(app: &tauri::AppHandle) -> Result<Vec<Project>, String>
 
 /// Loads the projects, applies `change`, saves them and tells the sidebar, as
 /// one step. A change that fails saves nothing.
-async fn update(
+async fn update<T>(
     app: &tauri::AppHandle,
-    change: impl FnOnce(&mut Vec<Project>) -> Result<(), String>,
-) -> Result<(), String> {
+    change: impl FnOnce(&mut Vec<Project>) -> Result<T, String>,
+) -> Result<T, String> {
     let path = store_path(app)?;
-    let projects = {
+    let (projects, result) = {
         let _guard = LOCK.lock().await;
         let mut projects = load(&path).await?;
-        change(&mut projects)?;
+        let result = change(&mut projects)?;
         save(&path, &projects).await?;
-        projects
+        (projects, result)
     };
     announce(app, &projects);
-    Ok(())
+    Ok(result)
 }
 
 /// Tells the sidebar, and has the next search look at the folders again.
@@ -228,17 +232,17 @@ pub async fn projects_add_folder(app: tauri::AppHandle, id: String, path: String
     if !canonical.is_dir() {
         return Err("Choose a folder, not a file".into());
     }
-    update(&app, |projects| {
-        let project = project_mut(projects, &id)?;
-        let path = canonical.to_string_lossy().into_owned();
-        if project.folders.iter().any(|folder| folder.path == path) {
-            return Err("This folder is already in the project".into());
-        }
-        let label = unique_label(&project.folders, &canonical);
-        project.folders.push(Folder { label, path });
-        Ok(())
-    })
-    .await
+    update(&app, |projects| link_folder(project_mut(projects, &id)?, &canonical)).await
+}
+
+fn link_folder(project: &mut Project, canonical: &Path) -> Result<(), String> {
+    let path = canonical.to_str().ok_or("This folder's name can't be read.")?.to_owned();
+    if project.folders.iter().any(|folder| folder.path == path) {
+        return Err("This folder is already in the project".into());
+    }
+    let label = unique_label(&project.folders, canonical);
+    project.folders.push(Folder { label, path });
+    Ok(())
 }
 
 /// Unlinks the folder. The folder and its files are left as they are.
@@ -254,7 +258,7 @@ pub async fn projects_remove_folder(app: tauri::AppHandle, id: String, label: St
 
 #[derive(Serialize)]
 pub struct FileView {
-    /// Path relative to the linked folder, without `.md`.
+    /// Relative file ID. Ordinary .md files omit their extension.
     id: String,
     /// Seconds since the Unix epoch.
     modified: i64,
@@ -280,7 +284,10 @@ pub async fn projects_folder_contents(app: tauri::AppHandle, id: String, label: 
         .ok_or_else(|| "This folder was removed from the project".to_owned())?;
     let ignored = ignored_dirs(&app);
     blocking(move || {
-        let scanned = scan(&root_of(&folder)?, &ignored, true);
+        let root = root_of(&folder)?;
+        // The sidebar builds repository folders from the matching files.
+        // Avoid sending thousands of empty source directories to the webview.
+        let scanned = scan(&root, &ignored, !crate::git::is_git_repo(&root));
         Ok(ContentsView {
             files: scanned.files.into_iter().map(|file| FileView { id: file.id, modified: file.modified }).collect(),
             folders: scanned.folders,
@@ -412,7 +419,7 @@ pub async fn projects_create_note(
         let root = root_of(&linked)?;
         let dir = target_dir(&root, &folder, &ignored)?;
         let path = write_unique(&dir, &stem, |name| format!("# {}\n\n", crate::extract_title_from_id(name)))?;
-        crate::id_from_abs_path(&root, &path, &ignored).ok_or_else(|| "The new note isn't visible in the project.".to_owned())
+        file_id(&root, &path, &ignored).ok_or_else(|| "The new note isn't visible in the project.".to_owned())
     })
     .await?;
     written(&app);
@@ -458,7 +465,7 @@ fn copy_into(linked: &Folder, folder: &str, paths: &[String], ignored: &[String]
         let bytes = std::fs::read(&canonical).map_err(|error| format!("Couldn't read {source}: {error}"))?;
         let stem = crate::sanitize_filename(canonical.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Untitled"));
         let path = write_unique(&dir, &stem, |_| &bytes[..])?;
-        rels.push(crate::id_from_abs_path(&root, &path, ignored).ok_or("The copied file isn't visible in the project.")?);
+        rels.push(file_id(&root, &path, ignored).ok_or("The copied file isn't visible in the project.")?);
     }
     Ok(())
 }
@@ -483,10 +490,41 @@ fn root_of(folder: &Folder) -> Result<PathBuf, String> {
 }
 
 struct Found {
-    /// Path relative to the linked folder, without `.md`.
+    /// Relative file ID. Ordinary .md files omit their extension.
     id: String,
     path: PathBuf,
     modified: i64,
+}
+
+fn file_id(root: &Path, file: &Path, ignored: &[String]) -> Option<String> {
+    markdown_id(file.strip_prefix(root).ok()?, ignored)
+}
+
+/// The editor, sidebar and Git review share one set of eligible paths. Keep
+/// existing extensionless IDs for ordinary .md files. Other extensions and
+/// double extensions stay explicit so "guide.markdown" and "guide.markdown.md"
+/// are distinct even on case-sensitive filesystems.
+pub(crate) fn markdown_id(relative: &Path, ignored: &[String]) -> Option<String> {
+    if !crate::is_markdown_extension(relative) || relative.components().count() > MAX_DEPTH {
+        return None;
+    }
+    let path = relative.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+    if path.contains('\\') || path.chars().any(char::is_control) || relative.is_absolute() {
+        return None;
+    }
+    for part in relative.parent()?.components() {
+        let std::path::Component::Normal(dir) = part else { return None };
+        let dir = dir.to_str()?;
+        if dir.starts_with('.') || crate::EXCLUDED_DIRS.contains(&dir) || ignored.iter().any(|name| dir == name) {
+            return None;
+        }
+    }
+    if let Some(stem) = path.strip_suffix(".md") {
+        if stem.trim_end() == stem && Path::new(stem).file_name().is_some() && !crate::is_markdown_extension(Path::new(stem)) {
+            return Some(stem.to_owned());
+        }
+    }
+    Some(path)
 }
 
 /// A linked folder can be a whole code repository, so hidden directories are
@@ -526,7 +564,7 @@ fn scan(root: &Path, ignored: &[String], with_folders: bool) -> Scanned {
             if scanned.files.len() == MAX_FILES_PER_FOLDER {
                 break;
             }
-            let Some(id) = crate::id_from_abs_path(root, entry.path(), ignored) else { continue };
+            let Some(id) = file_id(root, entry.path(), ignored) else { continue };
             let modified = entry.metadata().map(|metadata| workspace::modified_secs(&metadata)).unwrap_or(0);
             scanned.files.push(Found { id, path: entry.into_path(), modified });
         } else if with_folders
@@ -632,14 +670,21 @@ fn resolve(projects: &[Project], id: &str) -> Result<PathBuf, String> {
     let label = target.label.filter(|_| !target.rest.is_empty()).ok_or_else(not_a_file)?;
     let folder = find_folder(find_project(projects, target.project)?, label)?;
     let root = root_of(folder)?;
-    let path = crate::abs_path_from_id(&root, target.rest)?;
+    let path = if crate::is_markdown_extension(Path::new(target.rest)) {
+        root.join(target.rest)
+    } else {
+        crate::abs_path_from_id(&root, target.rest)?
+    };
+    file_id(&root, &path, &[]).ok_or_else(not_a_file)?;
     let canonical = std::fs::canonicalize(&path)
         .map_err(|_| "No project file has this ID. Use list_projects or search_projects to find IDs.".to_owned())?;
-    if canonical.starts_with(&root) {
-        Ok(canonical)
-    } else {
-        Err("This file is outside the project's folder".into())
+    if !canonical.starts_with(&root) {
+        return Err("This file is outside the project's folder".into());
     }
+    if canonical != path || !canonical.is_file() {
+        return Err("Open a regular Markdown file inside the project.".into());
+    }
+    Ok(canonical)
 }
 
 /// The file behind a `project:` ID, for `read_notes` and `find_in_note`.
@@ -656,7 +701,7 @@ fn project_id_for_path(projects: &[Project], canonical: &Path, ignored: &[String
             if !canonical.starts_with(&root) {
                 continue;
             }
-            if let Some(rel) = crate::id_from_abs_path(&root, canonical, ignored) {
+            if let Some(rel) = file_id(&root, canonical, ignored) {
                 return Some(format!("{ID_PREFIX}{}/{}/{rel}", project.name, folder.label));
             }
         }
@@ -1262,6 +1307,35 @@ mod tests {
         assert!(guides.contains("- project:Docs/handbook/guides/style — Style guide (modified "), "{guides}");
         assert!(!guides.contains("install —"), "files in subfolders are not listed: {guides}");
         assert!(missing.unwrap_err().contains("\"Docs\""));
+    }
+
+    #[test]
+    fn project_markdown_extensions_round_trip_without_renaming_or_aliasing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let projects = [project("Docs", vec![folder("repo", &root)])];
+        for (name, relative_id) in [
+            ("README.md", "README"),
+            ("Intro.MD", "Intro.MD"),
+            ("guide.markdown", "guide.markdown"),
+            ("guide.markdown.md", "guide.markdown.md"),
+            ("guide.md.md", "guide.md.md"),
+        ] {
+            let path = root.join(name);
+            std::fs::write(&path, "text").unwrap();
+            let id = project_id_for_path(&projects, &path, &ignored()).unwrap();
+            assert_eq!(id, format!("project:Docs/repo/{relative_id}"));
+            assert_eq!(resolve(&projects, &id).unwrap(), path);
+        }
+        assert_eq!(walk(&root, &ignored()).len(), 5);
+        for path in [".git/README.md", "../secret.markdown", "src/code.rs", "node_modules/pkg/README.md"] {
+            assert!(markdown_id(Path::new(path), &ignored()).is_none(), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("README.md"), root.join("alias.md")).unwrap();
+            assert!(resolve(&projects, "project:Docs/repo/alias").is_err());
+        }
     }
 
     #[test]

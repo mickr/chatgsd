@@ -15,9 +15,10 @@ import { mod, isMac } from "../../lib/platform";
 
 interface FooterProps {
   onOpenSettings?: () => void;
+  showNotesGit?: boolean;
 }
 
-export const Footer = memo(function Footer({ onOpenSettings }: FooterProps) {
+export const Footer = memo(function Footer({ onOpenSettings, showNotesGit = true }: FooterProps) {
   const {
     status,
     isLoading,
@@ -157,7 +158,7 @@ export const Footer = memo(function Footer({ onOpenSettings }: FooterProps) {
     showCommitButton || showSyncButton || renderGitStatus() !== null;
 
   // When there's no git content, show a floating settings button
-  if (!hasGitFooterContent) {
+  if (!showNotesGit || !hasGitFooterContent) {
     return (
       <div className="absolute bottom-3 right-3">
         <IconButton

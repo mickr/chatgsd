@@ -1990,6 +1990,14 @@ async fn save_direct_note(
     content: String,
     expected_hash: Option<String>,
 ) -> Result<SaveResult<Note>, String> {
+    // An in-place write through a hard link could also edit a source file.
+    #[cfg(unix)]
+    if id.starts_with(agent::projects::ID_PREFIX) {
+        use std::os::unix::fs::MetadataExt;
+        if fs::metadata(&path).await.map_err(|e| e.to_string())?.nlink() > 1 {
+            return Err("The project file has other hard links. Save a separate copy before editing it.".into());
+        }
+    }
     Ok(match save_file_direct(path, content, expected_hash).await? {
         SaveResult::Saved { note } => SaveResult::Saved { note: note.into_note(id) },
         SaveResult::Conflict { disk_content, disk_modified } => SaveResult::Conflict { disk_content, disk_modified },
@@ -3237,12 +3245,13 @@ async fn open_resolved_markdown(
         return Err("Only .md and .markdown files can be opened in ChatGSD".to_string());
     }
 
+    // An explicit project selection must keep its filename, even when the
+    // working tree happens to live beneath the Notes folder.
+    if let Some(id) = known_project_id {
+        return select_in_main(app, &id);
+    }
     if !try_select_in_notes_folder(app, canonical) {
-        let project_id = match known_project_id {
-            Some(id) => Some(id),
-            None => agent::projects::id_for_path(app, canonical).await,
-        };
-        if let Some(id) = project_id {
+        if let Some(id) = agent::projects::id_for_path(app, canonical).await {
             return select_in_main(app, &id);
         }
         select_in_main(app, &canonical.to_string_lossy())?;
@@ -3944,6 +3953,12 @@ pub fn run() {
             agent::projects::projects_rename,
             agent::projects::projects_remove,
             agent::projects::projects_add_folder,
+            agent::projects::repository::projects_add_repository,
+            agent::projects::repository::projects_git_status,
+            agent::projects::repository::projects_git_preview,
+            agent::projects::repository::projects_git_commit,
+            agent::projects::repository::projects_git_review_push,
+            agent::projects::repository::projects_git_push,
             agent::projects::projects_remove_folder,
             agent::projects::projects_folder_contents,
             agent::projects::projects_search,
@@ -4184,6 +4199,21 @@ mod save_tests {
         assert!(matches!(stale, SaveResult::Conflict { disk_content, .. } if disk_content == "# Renamed"));
         assert_eq!(fs::read_to_string(path).await.unwrap(), "# Renamed");
         fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn project_edits_cannot_modify_code_through_a_hard_link() {
+        let folder = tempfile::tempdir().unwrap();
+        let code = folder.path().join("code.rs");
+        let note = folder.path().join("plan.md");
+        fs::write(&code, "original").await.unwrap();
+        fs::hard_link(&code, &note).await.unwrap();
+        let result = save_direct_note(
+            "project:Work/docs/plan".into(), note.to_string_lossy().into_owned(), "changed".into(), None,
+        ).await;
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(code).await.unwrap(), "original");
     }
 
     #[tokio::test]

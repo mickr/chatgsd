@@ -325,8 +325,8 @@ export function CommandPalette({
       );
     }
 
-    // Add git commands when git integration is visible and initialized
-    if (gitEnabled && gitAvailable && status?.isRepo) {
+    // Quick commit stages the entire Notes folder. Projects have their own review.
+    if ((!currentNote || isFolderNote(currentNote.id)) && gitEnabled && gitAvailable && status?.isRepo) {
       const hasChanges = (status?.changedCount ?? 0) > 0;
       const canSync = status?.hasRemote && status?.hasUpstream && !isSyncing;
 

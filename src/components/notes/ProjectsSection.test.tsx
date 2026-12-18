@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import type * as ProjectsService from "../../services/projects";
 import type { Project } from "../../services/projects";
 import { TooltipProvider } from "../ui";
@@ -97,6 +99,46 @@ afterEach(() => {
 it("explains projects when there are none", async () => {
   await render([]);
   expect(container.textContent).toContain("Link folders from anywhere on your Mac");
+});
+
+it("links a local repository and expands the Markdown tree, omitting code-only folders", async () => {
+  await render([]);
+  await click(container.querySelector<HTMLElement>('[aria-label="Add Git repository"]')!);
+  vi.mocked(open).mockResolvedValueOnce("/work/book");
+  vi.mocked(invoke).mockResolvedValueOnce({ projectId: "p2", path: "/work/book" });
+  await click(document.querySelector<HTMLElement>("#local-repository")!);
+  expect(invoke).toHaveBeenCalledWith("projects_add_repository", { path: "/work/book", id: null, url: null });
+  await act(async () => state.changed!([{
+    id: "p2", name: "book", folders: [{ label: "book", path: "/work/book", repository: true, missing: false }],
+  }]));
+  expect(row("readme")).toBeTruthy();
+  await click(row("guides"));
+  expect(row("style")).toBeTruthy();
+  expect(row("drafts")).toBeUndefined();
+  expect(container.querySelector('[aria-label="Git changes for book"]')).toBeTruthy();
+});
+
+it("asks where to clone a pasted GitHub URL and keeps it editable on failure", async () => {
+  await render([]);
+  await click(container.querySelector<HTMLElement>('[aria-label="Add Git repository"]')!);
+  const input = document.querySelector<HTMLInputElement>("#github-repository")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " https://github.com/example/book ");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const clone = [...document.querySelectorAll("button")].find((button) => button.textContent === "Clone to…")!;
+  vi.mocked(open).mockResolvedValueOnce(null);
+  await click(clone);
+  expect(invoke).not.toHaveBeenCalled();
+  vi.mocked(open).mockResolvedValueOnce("/work");
+  vi.mocked(invoke).mockRejectedValueOnce("Folder already exists.");
+  await click(clone);
+  expect(invoke).toHaveBeenCalledWith("projects_add_repository", {
+    id: null, path: "/work", url: "https://github.com/example/book",
+  });
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Folder already exists.");
+  expect(input.value.trim()).toBe("https://github.com/example/book");
+  expect(input.disabled).toBe(false);
 });
 
 it("shows each linked folder's place, file count and last change without opening it", async () => {

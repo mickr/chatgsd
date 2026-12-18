@@ -19,6 +19,7 @@ ChatGSD is a fork of [Scratch](https://github.com/erictli/scratch) by Eric Li.
 - **Markdown-based** - Notes stored as plain `.md` files you own
 - **WYSIWYG editing** - Click **+** or press `Cmd/Ctrl+N` to start a note. ChatGSD saves Markdown automatically as you type. Press `Cmd/Ctrl+S` to save immediately.
 - **Standalone files** - Open `.md` or `.markdown` files in the same editor as Notes. The sidebar keeps them available for the session, even without a notes folder.
+- **Git repositories in Projects** - Open a local checkout or clone a GitHub repository. Edit Markdown in place, review diffs and commit selected files without staging unrelated code.
 - **Markdown source mode** - Toggle to view and edit raw markdown (`Cmd+Shift+M`)
 - **Syntax highlighting** - 20 languages with GitHub-inspired color scheme
 - **Mermaid diagrams** - Render flowcharts, sequence diagrams, and more in fenced code blocks
@@ -74,6 +75,15 @@ npm install
 npm run tauri dev      # Development
 npm run tauri build    # Production build
 ```
+
+## Edit Markdown in a Git repository
+
+1. Click **Add Git repository** beside **Projects**. Choose a local repository’s root folder, or paste a GitHub HTTPS or SSH URL and choose **Clone to…**. ChatGSD creates a new folder for the clone and uses your existing Git credentials.
+2. Open a file in the sidebar. ChatGSD saves edits to the original `.md` or `.markdown` file, even if you change its heading. Removing the project leaves the checkout on disk.
+3. Click **Git** beside the repository. Use **Diff** to check an edit, select the files you want, enter a message and click **Commit selected**. Other staged, unstaged and untracked changes stay where they are. If a file is partially staged, finish staging it or unstage it in Git first.
+4. Choose **Review push** to see the outgoing commits and paths. Confirm the push to the same branch name on the remote. ChatGSD stops if the remote has diverged or the push would include a merge or non-Markdown changes. Resolve those in Git and refresh.
+
+You can commit offline. Pushing requires a configured remote. The Notes folder’s **Quick Commit** and **Sync** commands are separate from project Git.
 
 ## Computer-assisted coediting
 

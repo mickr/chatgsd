@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { FileDiff } from "@pierre/diffs";
 
-/** Both the gutter popover and saved turns use the same read-only renderer. */
-export function mountChangeDiff(container: HTMLElement, before: string, after: string, name: string) {
+/** Passage excerpts omit end-of-file newline warnings. Git previews keep them. */
+export function mountChangeDiff(container: HTMLElement, before: string, after: string, name: string, wholeFile = false) {
   let disposed = false;
   let viewer: FileDiff | undefined;
   container.textContent = "Loading diff…";
@@ -20,10 +20,14 @@ export function mountChangeDiff(container: HTMLElement, before: string, after: s
       overflow: "wrap",
       hunkSeparators: "line-info-basic",
     });
+    const file = (contents: string) => ({
+      name: wholeFile ? name : `${name}.md`,
+      contents: !wholeFile && contents && !contents.endsWith("\n") ? `${contents}\n` : contents,
+      lang: "markdown" as const,
+    });
     viewer.render({
-      // These are passage excerpts, not files. Omit end-of-file newline warnings.
-      oldFile: { name: `${name}.md`, contents: before && !before.endsWith("\n") ? `${before}\n` : before, lang: "markdown" },
-      newFile: { name: `${name}.md`, contents: after && !after.endsWith("\n") ? `${after}\n` : after, lang: "markdown" },
+      oldFile: file(before),
+      newFile: file(after),
       containerWrapper: container,
     });
   }).catch((error: unknown) => {
@@ -32,10 +36,10 @@ export function mountChangeDiff(container: HTMLElement, before: string, after: s
   return () => { disposed = true; viewer?.cleanUp(); };
 }
 
-export function ChangeDiff({ before, after, name }: { before: string; after: string; name: string }) {
+export function ChangeDiff({ before, after, name, wholeFile }: { before: string; after: string; name: string; wholeFile?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (ref.current) return mountChangeDiff(ref.current, before, after, name);
-  }, [before, after, name]);
+    if (ref.current) return mountChangeDiff(ref.current, before, after, name, wholeFile);
+  }, [before, after, name, wholeFile]);
   return <div ref={ref} className="agent-change-diff" />;
 }
