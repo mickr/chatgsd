@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import {
   AgentChanges,
   ScratchDocument,
   activeFocusRange,
+  attachRange,
   attachedRange,
   detachSelection,
 } from "../../components/editor/AgentChanges";
@@ -87,6 +89,109 @@ describe("clipPreview", () => {
 describe("attached selection", () => {
   const highlight = (editor: Editor) =>
     Array.from(editor.view.dom.querySelectorAll(".agent-selection"), (node) => node.textContent).join("") || null;
+
+  // Unique letters let us identify survivors independently of ProseMirror's position maps.
+  const draft = "abcd";
+  function* edits() {
+    yield { start: 0, end: 0, insert: "" };
+    for (let start = 0; start <= draft.length; start++) {
+      for (let end = start; end <= draft.length; end++) {
+        yield { start, end, insert: "X" };
+        if (start < end) yield { start, end, insert: "" };
+      }
+    }
+  }
+
+  it.each(["keep", "cursor", "Escape", "clear"])(
+    "checks the passage sent after every single edit with action %s",
+    (action) => {
+      const editor = openNote(draft);
+      editor.storage.scratchDocument.noteId = "note";
+      let cases = 0;
+      for (let left = 0; left < draft.length; left++) {
+        for (let right = left + 1; right <= draft.length; right++) {
+          const selected = draft.slice(left, right);
+          for (const { start, end, insert } of edits()) {
+            const trace = `select "${selected}", replace [${start},${end}) with "${insert}", ${action}`;
+            editor.commands.setContent(`<p>${draft}</p>`);
+            editor.commands.setTextSelection({ from: left + 1, to: right + 1 });
+            const { tr, schema } = editor.state;
+            if (insert) tr.replaceWith(start + 1, end + 1, schema.text(insert));
+            else if (start !== end) tr.delete(start + 1, end + 1);
+            editor.view.dispatch(tr);
+
+            const text = draft.slice(0, start) + insert + draft.slice(end);
+            // A replacement belongs to the passage if all replaced letters did.
+            // A pure insertion belongs only between two selected letters.
+            const inside = start === end
+              ? left < start && start < right
+              : selected.includes(draft.slice(start, end));
+            const passage = [...text].filter(char => char === "X" ? inside : selected.includes(char)).join("");
+            const from = text.indexOf(passage) + 1;
+            const range = passage ? { from, to: from + passage.length } : null;
+            expect(attachedRange(editor), trace).toEqual(range);
+
+            if (action === "cursor") editor.commands.setTextSelection(1);
+            if (action === "clear") detachSelection(editor);
+            if (action === "Escape")
+              editor.view.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            editor.view.dom.dispatchEvent(new FocusEvent("blur"));
+            const expected = action === "keep" && passage ? passage : null;
+            expect(attachedRange(editor), trace).toEqual(action === "keep" ? range : null);
+            expect(highlight(editor), trace).toBe(expected);
+            const binding = captureRunBinding(editor, "run")!;
+            expect(binding.selectionMarkdown?.trim() ?? null, trace).toBe(expected);
+            expect(attachedRange(editor), trace).toBeNull();
+            expect(!!binding.focusRangeId, trace).toBe(!!expected);
+            releaseRunBinding(editor, binding);
+            expect(attachedRange(editor), trace).toBeNull();
+            cases++;
+          }
+        }
+      }
+      expect(cases).toBe(260);
+    },
+  );
+
+  it("doesn't consume a backwards selection during background observation", () => {
+    const editor = openNote(NOTE);
+    editor.storage.scratchDocument.noteId = "trip";
+    const range = find(editor, "rain jacket");
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.to, range.from)));
+    const observation = captureRunBinding(editor, "observe", false)!;
+    expect(observation.selectionMarkdown).toBeNull();
+    releaseRunBinding(editor, observation);
+    expect(editor.state.selection.anchor).toBe(range.to);
+    expect(attachedRange(editor)).toEqual(range);
+    expect(captureRunBinding(editor, "writer")!.selectionMarkdown?.trim()).toBe("rain jacket");
+  });
+
+  it("keeps a new selection when the previous run finishes after dismissal", () => {
+    const editor = openNote(NOTE);
+    editor.storage.scratchDocument.noteId = "trip";
+    editor.commands.setTextSelection(find(editor, "rain jacket"));
+    const first = captureRunBinding(editor, "first")!;
+    detachSelection(editor);
+    expect(activeFocusRange(editor)?.cardDismissed).toBe(true);
+    editor.commands.setTextSelection(find(editor, "Charger"));
+    expect(activeFocusRange(editor)?.id).toBe(first.focusRangeId);
+    releaseRunBinding(editor, first);
+    expect(activeFocusRange(editor)).toBeNull();
+    expect(captureRunBinding(editor, "next")!.selectionMarkdown?.trim()).toBe("Charger");
+  });
+
+  it("clears a pinned passage at a stationary cursor even on repeated dismissal", () => {
+    const editor = openNote(NOTE);
+    editor.storage.scratchDocument.noteId = "trip";
+    const cursor = find(editor, "Charger").to;
+    editor.commands.setTextSelection(cursor);
+    attachRange(editor, find(editor, "rain jacket"));
+    expect(highlight(editor)).toBe("rain jacket");
+    detachSelection(editor);
+    detachSelection(editor);
+    expect(editor.state.selection.from).toBe(cursor);
+    expect(captureRunBinding(editor, "run")!.selectionMarkdown).toBeNull();
+  });
 
   it("stays attached when focus moves to the sidebar and maps through edits", () => {
     const editor = openNote(NOTE);
