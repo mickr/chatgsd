@@ -28,6 +28,7 @@ import { NoteReadingViews } from "./NoteReadingViews";
 import { AgentChanges, ScratchDocument, setChangeMeta } from "./AgentChanges";
 import { ArgumentMap } from "./ArgumentMap";
 import { Checklist } from "./Checklist";
+import { protectSelectionDrag } from "./selectionDrag";
 import { AgentFollow } from "./AgentFollow";
 import { ListenPlayer, ListenToggle } from "./ListenPlayer";
 import {
@@ -1319,6 +1320,10 @@ export function Editor({
     // Prevent flash of unstyled content during initial render
     immediatelyRender: false,
   });
+
+  useEffect(() => {
+    if (editor && !sourceMode) return protectSelectionDrag(editor.view.dom);
+  }, [editor, sourceMode]);
 
   // Track which note's content is currently loaded in the editor
   const loadedNoteIdRef = useRef<string | null>(null);
