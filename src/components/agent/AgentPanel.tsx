@@ -40,6 +40,7 @@ import { MentionMenu, MentionPills, mentionOptionId } from "./MentionMenu";
 import { useMentions } from "./useMentions";
 import { resolvedReferencesToContext, unverifiedReferenceAttached } from "../../lib/agent/mentionToken";
 import { resolveNoteReferences, type ReferenceToken } from "../../services/semantic";
+import { AgentPanelFrame } from "./AgentPanelFrame";
 import { isProjectFileId, openFile } from "../../services/projects";
 import {
   activeFocusRange,
@@ -988,13 +989,7 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
     },
   } : null;
   return (
-    <aside
-      className={`agent-panel ${visible ? "agent-panel-open" : ""}`}
-      style={{ width: visible ? agent.width : 0 }}
-      aria-label="Agent"
-      aria-hidden={!visible}
-      inert={!visible}
-    >
+    <AgentPanelFrame editor={agent.editor} width={visible ? agent.width : 0}>
       {visible && <ResizeHandle />}
       {visible && agent.editor && pointer && (
         <WritingCompanionPointer
@@ -1686,6 +1681,6 @@ function WorkspacePanel({ visible, onManageServers, onChooseWorkspace }: PanelPr
         </div>
         </>}
       </div>
-    </aside>
+    </AgentPanelFrame>
   );
 }
